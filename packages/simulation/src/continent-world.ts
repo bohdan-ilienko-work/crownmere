@@ -7,10 +7,38 @@ export interface WorldContinent {
   ring: readonly Point[];
 }
 
-export const worldDimensions: Point = [840, 600];
+export interface WorldIsland {
+  id: 'cedar' | 'amber' | 'crags';
+  name: string;
+  ring: readonly Point[];
+}
+
+export type WorldLandmass = WorldContinent | WorldIsland;
+
+export const worldDimensions: Point = [1270, 780];
 export const westernFactions = [1, 5, 6] as const;
 export const easternFactions = [2, 3, 4] as const;
-export const shippingExits: readonly Point[] = [[478, 22], [503, 108], [237, 386], [232, 470], [229, 559], [810, 564]];
+export const shippingExits: readonly Point[] = [[491, 60], [641, 173], [329, 357], [286, 508], [621, 680], [1255, 700]];
+
+export const worldIslands: readonly WorldIsland[] = [
+  { id: 'cedar', name: 'Кедровый остров', ring: [
+    [480, 328], [493, 313], [499, 294], [515, 279], [533, 278], [546, 283], [557, 272], [572, 279],
+    [579, 291], [598, 295], [610, 313], [600, 330], [583, 331], [576, 344], [561, 354], [541, 351],
+    [530, 363], [508, 360], [498, 348], [485, 346],
+  ] },
+  { id: 'amber', name: 'Янтарный остров', ring: [
+    [454, 556], [473, 548], [490, 530], [507, 526], [520, 535], [532, 529], [550, 538], [554, 554],
+    [546, 570], [532, 576], [522, 593], [508, 587], [488, 601], [475, 589], [457, 584], [448, 570],
+  ] },
+  { id: 'crags', name: 'Три Зубца', ring: [
+    [323, 580], [318, 566], [326, 552], [341, 548], [347, 530], [364, 533], [372, 522], [386, 534],
+    [382, 549], [397, 557], [398, 570], [383, 576], [370, 589], [352, 581], [338, 594],
+  ] },
+];
+
+export function relocateEasternPoint([x, z]: Point): Point {
+  return [x + 80 + z * 0.70, z + 130];
+}
 
 function interpolate(a: Point, b: Point, t: number): Point {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -19,20 +47,28 @@ function interpolate(a: Point, b: Point, t: number): Point {
 export function buildContinentWorld(authoredBanks: readonly Point[]): readonly WorldContinent[] {
   const southwestWest = interpolate(authoredBanks[24], authoredBanks[23], 0.21);
 
-  // The smaller western mass protects the Willow valley with a narrow
-  // northeast headland. Its south coast withdraws well before the open sea.
+  // The western mainland tapers to a long slate peninsula. Its northeast
+  // headland retains the Willow valley and the approaches to the old ports.
   const west: readonly Point[] = [
-    [43, 150], [31, 123], [51, 101], [74, 103], [89, 72], [122, 60], [143, 63], [166, 42], [204, 38],
-    [220, 48], [242, 43], [256, 28], [282, 27], [298, 17], [325, 20], [343, 9], [373, 11], [386, 20],
+    [43, 150], [31, 123], [24, 108], [34, 86], [18, 68], [31, 37], [55, 48], [74, 42], [91, 52],
+    [107, 30], [132, 26], [157, 38], [176, 21], [207, 27], [220, 34], [236, 24], [254, 30], [282, 27],
+    [298, 17], [325, 20], [343, 9], [373, 11], [386, 20],
     [409, 24], [423, 20], [441, 35], [445, 49], [454, 55], [457, 67], [450, 82], [444, 98], [450, 113],
     [436, 131], [443, 149], ...authoredBanks.slice(0, 5).reverse(), ...authoredBanks.slice(24).reverse(), southwestWest,
-    [205, 356], [195, 373], [181, 382], [185, 396], [172, 408], [178, 422], [164, 439], [145, 445],
-    [129, 440], [116, 447], [94, 433], [77, 437], [56, 424], [48, 412], [49, 404], [36, 391],
-    [37, 365], [28, 346], [27, 323], [39, 302], [25, 279], [34, 259], [26, 226], [36, 202], [31, 180],
+    [205, 356], [195, 373], [181, 382], [185, 396], [186, 416], [174, 435], [159, 447], [170, 463],
+    [149, 477], [138, 499], [114, 509], [90, 523], [78, 509], [93, 478], [83, 460], [63, 462],
+    [46, 445], [48, 412], [35, 405], [24, 389], [44, 366], [40, 350], [21, 336], [34, 319],
+    [21, 293], [28, 271], [19, 255], [22, 234], [32, 215], [29, 192], [31, 180],
   ];
-  // The eastern mainland reaches far beyond the old shore, with separate
-  // eastern peninsulas and an extended southern coast around the delta.
-  const east: readonly Point[] = [
+  const east = previousEasternCoast(authoredBanks).map(relocateEasternPoint);
+  return [
+    { id: 'west', name: 'Западный материк', factionIds: westernFactions, ring: west },
+    { id: 'east', name: 'Восточный материк', factionIds: easternFactions, ring: east },
+  ];
+}
+
+export function previousEasternCoast(authoredBanks: readonly Point[]): readonly Point[] {
+  return [
     [617, 35], [646, 30], [669, 45], [683, 35], [714, 46], [735, 63],
     [730, 85], [751, 99], [768, 94], [787, 105], [801, 121], [805, 147], [828, 157], [829, 182],
     [811, 194], [817, 223], [799, 230], [806, 253], [823, 264], [825, 285], [809, 305], [786, 307],
@@ -45,10 +81,6 @@ export function buildContinentWorld(authoredBanks: readonly Point[]): readonly W
     [500, 315], [491, 300], [495, 289], [474, 281], [476, 272], [489, 266], [493, 253], [507, 252],
     ...authoredBanks.slice(6, 10).reverse(), [512, 190], [525, 181], [533, 165], [543, 152], [544, 131],
     [555, 114], [553, 97], [575, 84], [581, 66], [606, 57], [603, 46],
-  ];
-  return [
-    { id: 'west', name: 'Западный материк', factionIds: westernFactions, ring: west },
-    { id: 'east', name: 'Восточный материк', factionIds: easternFactions, ring: east },
   ];
 }
 

@@ -5,6 +5,7 @@ import { releaseHero } from './heroes';
 import { calculateTrade, fleetDockedAt, fleetTransportCapacity, FLEET_CONTACT_RANGE, planFleetApproach, planFleetMarch, waterLineCost } from './naval-navigation';
 import type { Fleet, TradeVoyage, WaterRouteOptions } from './naval-navigation';
 import { atWar, directLegal, distance, province, realmArmyInContact, realmCanEnter, realmFaction } from './realm-land';
+import { realmCitiesIntel, realmEventWitnesses } from './realm-intel';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
 import type { RealmAction, RealmArmy, RealmState } from './realm-model';
 import { clearRealmSiege, forecastRealmTrade, leaveRealmCity, noteRealm, realmPorts, removeRealmArmy } from './realm-turn';
@@ -32,14 +33,16 @@ export function realmWaterRestrictions(state: RealmState, fleet: Fleet, visibleO
   return {
     blocked: coastal.filter((other) => atWar(state, fleet.faction, other.faction)).map(({ position }) => position),
     occupied: coastal.map(({ position }) => position),
-    forbiddenDocks: realmPorts(state).filter(({ owner }) => !allowsRealmDock(state, fleet.faction, owner)).map(({ dock }) => dock),
+    forbiddenDocks: realmPorts(state, visibleOnly ? fleet.faction : undefined, true)
+      .filter(({ owner }) => !allowsRealmDock(state, fleet.faction, owner)).map(({ dock }) => dock),
   };
 }
 
 export function planRealmSeaPassage(state: RealmState, fleet: Fleet, target: Point, visibleOnly = true) {
   const options = realmWaterRestrictions(state, fleet, visibleOnly);
   const contact = options.blocked?.some((point) => distance(point, target) < 0.1)
-    || realmPorts(state).some(({ owner, dock }) => owner !== fleet.faction && atWar(state, fleet.faction, owner) && distance(dock, target) < 0.1);
+    || realmPorts(state, visibleOnly ? fleet.faction : undefined, true)
+      .some(({ owner, dock }) => owner !== fleet.faction && atWar(state, fleet.faction, owner) && distance(dock, target) < 0.1);
   return contact ? planFleetApproach(fleet, target, options) : planFleetMarch(fleet, target, options);
 }
 
@@ -66,8 +69,8 @@ export function realmEmbarkProblem(state: RealmState, armyId: string, fleetId: s
   const fleet = ownFleet(state, fleetId);
   const port = portState(state, portId);
   if (state.phase !== 'orders' || state.report || !army || !realmArmyOnLand(army) || !fleet || !port) return 'Выберите свою армию, флот и порт.';
-  if (!allowsRealmDock(state, army.faction, port.city.owner)) return 'Для посадки нужен свой порт или договор о проходе.';
   if (!fleetDockedAt(fleet, port.dock) || distance(army.position, port.port.gate) > 0.1) return 'Армия должна быть у ворот, а флот у причала одного порта.';
+  if (!allowsRealmDock(state, army.faction, port.city.owner)) return 'Для посадки нужен свой порт или договор о проходе.';
   if (army.movement <= 0) return 'У армии закончились очки пути.';
   if (army.siegeCityId || port.city.siegeArmyId || realmArmyInContact(state, army, visibleOnly)) return 'Посадка недоступна во время осады или контакта.';
   if (state.blockades.some(({ portId }) => portId === port.city.id) || navalThreat(state, fleet, fleet.position, visibleOnly)) return 'Сначала освободите причал от противника.';
@@ -96,7 +99,8 @@ function landingPoint(state: RealmState, army: RealmArmy, port: ReturnType<typeo
   const observed = new Set((state.seen[army.faction] ?? []).filter(({ visible }) => visible).map(({ id }) => id));
   const armies = state.armies.filter((other) => realmArmyOnLand(other) && other.id !== army.id
     && (!visibleOnly || other.faction === army.faction || observed.has(other.id)));
-  const available = (point: Point) => realmCanEnter(state, army.faction, point)
+  const known = visibleOnly ? realmCitiesIntel(state, army.faction) : undefined;
+  const available = (point: Point) => realmCanEnter(state, army.faction, point, known)
     && state.cities.every(({ id }) => distance(province(id).gate, point) >= 0.1)
     && armies.every((other) => distance(other.position, point) >= 0.1
       && (other.cityId || !atWar(state, army.faction, other.faction) || distance(other.position, point) > FLEET_CONTACT_RANGE + EPSILON))
@@ -125,6 +129,7 @@ function disembark(state: RealmState, armyId: string, fleetId: string, portId: s
   const fleet = ownFleet(state, fleetId);
   const port = portState(state, portId);
   if (state.phase !== 'orders' || state.report || !army || army.embarkedOn !== fleetId || !fleet || !port) return { error: 'Выберите армию на борту и порт высадки.' };
+  if (distance(fleet.position, port.dock) > FLEET_CONTACT_RANGE + EPSILON) return { error: 'Подведите флот к месту высадки.' };
   const hostile = !allowsRealmDock(state, army.faction, port.city.owner);
   if (hostile && !atWar(state, army.faction, port.city.owner)) return { error: 'Высадка требует права прохода либо войны с владельцем порта.' };
   const reachable = hostile
@@ -161,7 +166,8 @@ export function finishRealmDisembark(state: RealmState, action: Extract<RealmAct
   army.position = landing.plan.position;
   army.movement = 0;
   fleet.movement = Math.max(0, fleet.movement - landing.plan.movementCost);
-  noteRealm(state, 'naval', `Армия высадилась у порта ${province(action.portId).name}.`, army.faction);
+  noteRealm(state, 'naval', `Армия высадилась у порта ${province(action.portId).name}.`, army.faction,
+    realmEventWitnesses(state, army.position, army.faction));
 }
 
 export function realmCargoTransferProblem(state: RealmState, armyId: string, fromFleetId: string, toFleetId: string, visibleOnly = true): string | null {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
-  BATTLE_TICK_MS, LAND_UNITS, NAVAL_SHIPS, tacticalToWorld, worldToTactical,
+  battleUnitVisibleTo, BATTLE_TICK_MS, LAND_UNITS, NAVAL_SHIPS, tacticalToWorld, terrainBlocksSight, worldForestAt, worldToTactical,
 } from "@crownmere/simulation";
 import type {
   BattleOrder, BattleSide, BattleState, BattleWindow, NavalBattleState, NavalOrder, Point,
@@ -30,6 +30,7 @@ type UnitView = {
   path?: readonly Point[];
   shipWeight?: number;
   shipTask?: string;
+  cover?: "forest" | "ambush";
 };
 
 export interface CombatLocation {
@@ -46,14 +47,21 @@ export function remainingTime(tick: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function unitList(combat: Combat): UnitView[] {
+function unitList(combat: Combat, location: CombatLocation): UnitView[] {
   if (combat.kind === "land") {
-    return combat.state.units.map((unit) => ({
+    const world = (point: Point) => tacticalToWorld(point, location.field);
+    const terrain = {
+      costAt: () => 1,
+      forestAt: (point: Point) => worldForestAt(world(point)),
+      blocksSight: (from: Point, to: Point) => terrainBlocksSight(world(from), world(to)),
+    };
+    return combat.state.units.filter((unit) => battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => ({
       id: unit.id, type: unit.kind,
       label: unit.kind === "L" ? "Мечники" : unit.kind === "H" ? "Тяж. мечники" : LAND_UNITS[unit.kind].name,
       side: unit.side, point: unit.position, strength: unit.strength, morale: unit.morale,
       path: combat.state.pending.find(({ unitId }) => unitId === unit.id)?.path ?? unit.path,
       moving: unit.destination !== null, heading: Math.atan2(unit.facing[0], -unit.facing[1]),
+      cover: unit.ambushReady ? "ambush" : terrain.forestAt(unit.position) ? "forest" : undefined,
     }));
   }
   return combat.state.ships.map((ship) => ({
@@ -112,7 +120,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const [confirm, setConfirm] = useState(false);
   const cardGesture = useRef<{ pointer: number; x: number; y: number; ids: Set<string>; moved: boolean } | null>(null);
   const suppressCardClick = useRef(false);
-  const units = unitList(combat);
+  const units = unitList(combat, location);
   const friendly = units.filter((unit) => unit.side === location.playerSide);
   const living = friendly.filter((unit) => unit.strength > 0 && unit.morale !== 0);
   const selection = picked?.filter((id) => living.some((unit) => unit.id === id)) ?? living.slice(0, 1).map(({ id }) => id);
@@ -260,6 +268,8 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
     </div>
     {!combat.auto && <div className="combat-touch">
       {notice && <span className="combat-message" role="status">{notice}</span>}
+      {!notice && selected?.cover && <span className="combat-message">{selected.type === "R" ? "В лесу конница медленнее и слабее."
+        : selected.cover === "ambush" ? "Засада готова" : "Удерживайте отряд в лесу для засады."}</span>}
       <div className="orders combat-orders" aria-label="Приказы">
         <button className={tool === null ? "active camera-command" : "camera-command"} aria-label="Камера" title="Перетащите поле, чтобы двигать камеру"
           onClick={() => { setTool(null); controls.message("Перетащите поле, чтобы двигать камеру."); }}><Icon name="map" /></button>

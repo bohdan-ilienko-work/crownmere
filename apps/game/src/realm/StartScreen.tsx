@@ -46,7 +46,8 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
     label: province.name,
     kind: "city" as const,
     imperial: province.id === imperialCapitalId,
-    color: factionColor(province.sector),
+    color: factionColor(null),
+    intel: "unknown" as const,
     selected: inspected === province.id,
   }));
 

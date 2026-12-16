@@ -12,6 +12,7 @@ import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
 import { battleBackdrop, boardSurfaceHeight, drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
+import { paintFog, type FogArea } from './Fog';
 
 export type { BoardBounds, BoardMarker };
 
@@ -36,6 +37,7 @@ export interface BoardProps {
   ownership?: readonly ProvinceColor[];
   tradeRoute?: readonly Point[];
   tradeRouteOpen?: boolean;
+  fog?: readonly FogArea[];
   paused?: boolean;
   renderProfile?: RenderProfile;
   adaptiveQuality?: boolean;
@@ -80,9 +82,9 @@ interface BoardChoices {
 }
 
 function labelPriority(marker: BoardMarker) {
-  const priority = { city: 50, gate: 45, army: 40, fleet: 30, landmark: 20, unit: 0 }[marker.kind];
+  const priority = { city: 50, gate: 45, army: 40, fleet: 30, agent: 29, landmark: 20, unit: 0 }[marker.kind];
   // The main crossing should stay legible if two landmarks share a row.
-  return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : 0) + (marker.id === 'bridge' ? 2 : 0);
+  return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : marker.prominent ? 9 : 0) + (marker.id === 'bridge' ? 2 : 0);
 }
 
 function overlap(a: LabelBox, b: LabelBox) {
@@ -168,6 +170,9 @@ class BoardView {
   private viewKey?: string;
   private cameraConfigured = false;
   private approach?: ApproachAnimation;
+  private fogContext?: CanvasRenderingContext2D | null;
+  private fogAreas: readonly FogArea[] = [];
+  private fogDirty = false;
   private markers: readonly BoardMarker[] = [];
   private drag: { pointerId: number; start: Point; last: Point; moved: boolean; formation?: string } | undefined;
   private pointers = new Map<number, Point>();
@@ -314,6 +319,13 @@ class BoardView {
     this.invalidate();
   }
 
+  setFog(areas: readonly FogArea[] | undefined, canvas: HTMLCanvasElement | null) {
+    this.fogAreas = areas ?? [];
+    this.fogContext = canvas?.getContext('2d');
+    this.fogDirty = Boolean(this.fogContext);
+    this.invalidate();
+  }
+
   setQuality(profile: RenderProfile, adaptive: boolean, continuous: boolean, onMetrics?: BoardProps['onMetrics']) {
     this.profile = profile;
     this.adaptive = adaptive;
@@ -419,6 +431,11 @@ class BoardView {
     // Some WebGL drivers compile a newly introduced material asynchronously.
     const ready = this.scene.isReady();
     this.dirty ||= !ready;
+    if (this.fogDirty && this.fogContext) {
+      paintFog(this.fogContext, this.width, this.height, this.fogAreas, (point) => this.pixelAt(point),
+        pixelsPerStep, pixelsPerStep * sin);
+      this.fogDirty = false;
+    }
     this.projectLabels();
     if (!ready || (!this.adaptive && !this.onMetrics)) return;
     this.meter.firstFrame(afterRender);
@@ -553,6 +570,7 @@ class BoardView {
     this.camera.orthoRight = halfWidth;
     this.camera.orthoTop = halfHeight;
     this.camera.orthoBottom = -halfHeight;
+    this.fogDirty = Boolean(this.fogContext);
     this.invalidate();
   }
 
@@ -590,7 +608,7 @@ class BoardView {
     for (const { marker, label, width, height } of labels) {
       const [x, y] = this.labelPosition(marker);
       const type = marker.kind === 'city' ? cityTypes.get(marker.id) : undefined;
-      const hasDetail = this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.selected;
+      const hasDetail = this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.prominent || marker.selected;
       const inFrame = x >= 0 && x <= this.width && y >= -6 && y < this.height;
       const box = inFrame && hasDetail ? this.placeLabel(x, y, width, height, marker.kind) : undefined;
       label.style.visibility = box ? 'visible' : 'hidden';
@@ -795,21 +813,23 @@ function choiceName(marker: BoardMarker, options: readonly BoardMarker[]) {
 function markerStyle(marker: BoardMarker): CSSProperties {
   const selected = marker.selected;
   const landmark = marker.kind === 'landmark';
+  const agent = marker.kind === 'agent';
   return {
     position: 'absolute', whiteSpace: 'nowrap', fontSize: landmark ? 11 : 12, lineHeight: '16px',
     fontFamily: 'Manrope, sans-serif', fontWeight: 750, visibility: 'hidden', letterSpacing: '0.01em',
-    background: selected ? '#f0d7a1' : landmark ? '#493d2d' : '#26382fe8',
+    background: selected ? '#f0d7a1' : agent ? '#343249' : landmark ? '#493d2d' : '#26382fe8',
     color: selected ? '#2b3728' : landmark ? '#f3d9a8' : '#fff3d4', display: 'flex', alignItems: 'center',
     gap: 5, padding: '1px 6px', borderRadius: 4, textShadow: selected ? undefined : '0 1px 1px #172b23',
     boxShadow: '0 1px 4px #10231d5c', border: `1px solid ${selected ? '#fbebc1' : '#e5cc8d42'}`,
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, ownership, tradeRoute, tradeRouteOpen,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, ownership, tradeRoute, tradeRouteOpen, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
   pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const fogCanvas = useRef<HTMLCanvasElement>(null);
   const approachOutline = useRef<HTMLDivElement>(null);
   const view = useRef<BoardView>(null);
   const labelNodes = useRef(new Map<string, HTMLSpanElement>());
@@ -880,6 +900,10 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
   }, [mode, minX, minY, maxX, maxY, ownership]);
 
   useLayoutEffect(() => {
+    view.current?.setFog(fog, fogCanvas.current);
+  }, [mode, minX, minY, maxX, maxY, fog]);
+
+  useLayoutEffect(() => {
     view.current?.setBattleApproach(approach, approachOutline.current);
   }, [mode, minX, minY, maxX, maxY, approach]);
 
@@ -888,6 +912,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
       <canvas ref={canvas} tabIndex={0} style={{ ...fill, display: 'block', touchAction: 'none', cursor: 'crosshair' }}
         aria-label={mode === 'campaign' ? 'Карта плёса. Стрелки перемещают камеру, плюс и минус меняют масштаб.' :
           'Поле боя. Стрелки перемещают камеру, плюс и минус меняют масштаб.'} />
+      {fog && <canvas ref={fogCanvas} aria-hidden="true" style={{ ...fill, pointerEvents: 'none' }} />}
       {approaching && <div ref={approachOutline} aria-hidden="true" data-battle-approach-frame=""
         style={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, pointerEvents: 'none',
           border: '2px dashed #F0DBA8', boxShadow: '0 0 0 1px #423b2a7f, inset 0 0 52px #f0dbab29' }} />}
@@ -897,11 +922,14 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);
           }}>
-            {marker.imperial ? <span style={{ color: marker.selected ? '#334031' : '#F3CC79' }}>♜</span>
+            {marker.sign ? <span style={{ color: marker.selected ? '#334031' : marker.color }}>{marker.sign}</span>
+              : marker.intel === 'unknown' ? <span style={{ color: marker.selected ? '#334031' : '#BACBC7' }}>?</span>
+              : marker.imperial ? <span style={{ color: marker.selected ? '#334031' : '#F3CC79' }}>♜</span>
               : marker.kind === 'city' || marker.faction != null ? <span style={{ color: marker.selected ? '#334031' : marker.color,
               fontSize: 13, lineHeight: '12px', textShadow: 'none' }}>{factionSigns[marker.faction ?? 0] ?? factionSigns[0]}</span> :
               <span style={{ display: 'inline-block', width: 5, height: 5, background: marker.color, transform: 'rotate(45deg)' }} />}
             {marker.label}
+            {marker.intel === 'remembered' && <span style={{ opacity: 0.7, fontSize: 10 }}>◷</span>}
             {marker.count !== undefined && <span style={{ background: marker.selected ? '#344735' : '#f0d7a1',
               color: marker.selected ? '#fff3d4' : '#2b3728', minWidth: 13, padding: '0 3px', borderRadius: 3,
               fontSize: 10, lineHeight: '13px', textAlign: 'center', textShadow: 'none' }}>{marker.count}</span>}

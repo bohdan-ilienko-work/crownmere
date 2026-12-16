@@ -12,9 +12,12 @@ export interface BoardMarker {
   point: Point;
   label?: string;
   color: string;
-  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark';
+  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'agent';
   faction?: number | null;
   imperial?: boolean;
+  intel?: 'unknown' | 'remembered';
+  prominent?: boolean;
+  sign?: string;
   radius?: number;
   side?: 'friendly' | 'enemy';
   selected?: boolean;
@@ -83,6 +86,10 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
       const angle = index * Math.PI / 6;
       surface.disc([Math.cos(angle) * marker.radius, Math.sin(angle) * marker.radius], 0.4, 0.41, '#9CB06E', 6);
     }
+  } else if (kind === 'agent') {
+    surface.disc(origin, 1.55, 0.22, dark, 6);
+    surface.prism(ring(1.05, 4), 0.32, 0.86, color);
+    if (selected) surface.ribbon(joinRing(ring(2.03, 12)), 0.23, 0.22, ivory);
   } else if (kind === 'landmark') {
     surface.disc(origin, selected ? 1.17 : 0.79, 0.41, ivory, 4);
     surface.disc(origin, selected ? 0.67 : 0.39, 0.43, color, 4);

@@ -22,6 +22,37 @@ export interface RealmUnit {
   strength: number;
 }
 
+export type RealmAgentKind = 'ninja' | 'monk' | 'lawyer';
+export type RealmAgentMission = 'scout' | 'network' | 'influence' | 'protect' | 'arrest' | 'bribe-city' | 'bribe-army';
+
+export interface RealmAgent {
+  id: string;
+  faction: number;
+  kind: RealmAgentKind;
+  position: Point;
+  movement: number;
+  experience: number;
+  missionTurn?: number;
+  detainedBy?: number;
+  releaseTurn?: number;
+  exposedTo?: Record<number, number>;
+  transit?: { fromPortId: string; toPortId: string; route: Point[]; remainingTurns: number };
+}
+
+export interface RealmAgentNetwork {
+  agentId: string;
+  faction: number;
+  cityId: string;
+  kind: 'scout' | 'network';
+  throughRound: number;
+}
+
+export type RealmAgentAction =
+  | { type: 'recruit-agent'; cityId: string; kind: RealmAgentKind }
+  | { type: 'agent-march'; agentId: string; target: Point }
+  | { type: 'agent-mission'; agentId: string; mission: RealmAgentMission; targetId: string }
+  | { type: 'agent-voyage'; agentId: string; fromPortId: string; toPortId: string };
+
 export interface RealmArmy {
   id: string;
   faction: number;
@@ -36,6 +67,8 @@ export interface RealmArmy {
   cityId: string | null;
   siegeCityId: string | null;
   units: RealmUnit[];
+  loyalty?: number;
+  agentInfluenceRound?: number;
 }
 
 export function realmArmyOnLand(army: RealmArmy): boolean {
@@ -60,6 +93,10 @@ export interface RealmCity {
   servicesBlocked: boolean;
   marineBlocked: boolean;
   development?: CityDevelopment;
+  loyalty?: number;
+  agentInfluenceRound?: number;
+  agentProtectedThrough?: number;
+  agentRecruitTurn?: number;
 }
 
 export interface RealmLedger {
@@ -167,10 +204,13 @@ export interface RealmState {
   freeBlockade?: Blockade;
   diplomacy: DiplomacyState;
   heroes: HeroRoster;
+  agents?: RealmAgent[];
+  agentNetworks?: RealmAgentNetwork[];
   pending: RealmLandEncounter | RealmNavalEncounter | null;
   report: RealmBattleReport | null;
   winner: number | null;
   seen: Record<number, RealmSighting[]>;
+  cityIntel?: Record<number, Record<string, import('./realm-intel').RealmCityObservation>>;
   log: RealmLogEntry[];
   applied: string[];
   serial: number;
@@ -178,7 +218,7 @@ export interface RealmState {
   botGroups: Record<string, number>;
 }
 
-export type RealmAction =
+export type RealmAction = RealmAgentAction
   | { type: 'end-turn' }
   | { type: 'march'; armyId: string; target: Point }
   | { type: 'march-unit'; armyId: string; unitId: string; target: Point }

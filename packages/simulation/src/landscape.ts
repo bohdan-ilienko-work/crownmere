@@ -24,6 +24,16 @@ export interface Landscape {
   streams: Stream[];
 }
 
+interface TerrainBelt {
+  spine: readonly Point[];
+  halfWidth: number;
+}
+
+export interface LandscapeGuide {
+  ranges: readonly (TerrainBelt & { height: number })[];
+  woodlands: readonly (TerrainBelt & { palette: Forest['palette'] })[];
+}
+
 interface LandscapeInput {
   width: number;
   height: number;
@@ -35,6 +45,7 @@ interface LandscapeInput {
   land: (point: Point) => boolean;
   preserve?: readonly Point[];
   ridgeSeeds?: readonly Point[];
+  guide?: LandscapeGuide;
 }
 
 export const TERRAIN_SEED = 0x7d4b52a7;
@@ -98,6 +109,84 @@ function everySegment(points: readonly Point[], test: (point: Point) => boolean,
   return true;
 }
 
+interface SwathSlice {
+  center: Point;
+  left: Point;
+  right: Point;
+}
+
+function continuousSwath(belt: TerrainBelt, supported: (point: Point) => boolean, random: () => number) {
+  const spine = belt.spine.slice(1).flatMap((point, index) => {
+    const before = belt.spine[index];
+    const steps = Math.max(1, Math.ceil(distance(before, point) / 5));
+    return Array.from({ length: steps }, (_, step) => pointAlong(before, point, step / steps));
+  });
+  spine.push(belt.spine.at(-1)!);
+  const sections: SwathSlice[][] = [];
+  let section: SwathSlice[] = [];
+  for (let index = 0; index < spine.length; index += 1) {
+    const center = spine[index];
+    const before = spine[Math.max(0, index - 1)];
+    const after = spine[Math.min(spine.length - 1, index + 1)];
+    const heading = Math.atan2(after[1] - before[1], after[0] - before[0]);
+    const taper = Math.min(1, 0.30 + Math.min(index, spine.length - index - 1) * 0.18);
+    const reach = (side: number) => {
+      const max = belt.halfWidth * taper * (0.85 + random() * 0.26);
+      let width = 0;
+      for (let span = 1.5; span <= max; span += 1.5) {
+        if (!supported(rotate(center, 0, span * side, heading))) break;
+        width = span;
+      }
+      return rotate(center, 0, width * side, heading);
+    };
+    if (supported(center)) {
+      const left = reach(1);
+      const right = reach(-1);
+      const last = section.at(-1);
+      if (distance(left, right) >= 3 && (!last || everySegment([last.center, center], supported, 1.5))) {
+        section.push({ center, left, right });
+        continue;
+      }
+    }
+    if (section.length >= 3) sections.push(section);
+    section = [];
+  }
+  if (section.length >= 3) sections.push(section);
+  return sections;
+}
+
+function swathRing(slices: SwathSlice[]) {
+  return [...slices.map(({ left }) => left), ...slices.map(({ right }) => right).reverse()];
+}
+
+function guidedLandscape(world: Landscape, input: LandscapeInput, random: () => number) {
+  const { guide } = input;
+  if (!guide) return;
+  const channels = [...input.waterways, ...world.streams.map(({ centerline }) => centerline)];
+  const clearSummit = (point: Point) => input.land(point)
+    && !input.settlements.some((gate) => distance(point, gate) < 14)
+    && !input.shores.some((dock) => distance(point, dock) < 13)
+    && !nearLine(point, input.roads, 5) && !nearLine(point, channels, 3.8);
+  for (const range of guide.ranges) {
+    for (const section of continuousSwath(range, clearSummit, random)) {
+      const phase = random() * Math.PI;
+      const ridgeline = section.map(({ center, left, right }, index) => ({
+        point: center,
+        height: range.height * (0.32 + 0.68 * Math.min(1, distance(left, right) / (range.halfWidth * 1.8)))
+          * (0.80 + Math.sin(index * 0.48 + phase) * 0.17 + random() * 0.07),
+      }));
+      const center = section[Math.floor(section.length / 2)].center;
+      world.crags.push({ ring: swathRing(section), center, height: Math.max(...ridgeline.map(({ height }) => height)), ridgeline });
+    }
+  }
+  const forestFloor = (point: Point) => input.land(point) && !input.shores.some((dock) => distance(point, dock) < 9);
+  for (const woodland of guide.woodlands) {
+    for (const section of continuousSwath(woodland, forestFloor, random)) {
+      world.forests.push({ ring: swathRing(section), palette: woodland.palette, density: 0.73 + random() * 0.18 });
+    }
+  }
+}
+
 export function generateLandscape(input: LandscapeInput, seed = TERRAIN_SEED): Landscape {
   const random = makeRandom(seed || TERRAIN_SEED);
   const world: Landscape = { forests: [], crags: [], streams: [] };
@@ -134,6 +223,11 @@ export function generateLandscape(input: LandscapeInput, seed = TERRAIN_SEED): L
         break;
       }
     }
+  }
+
+  if (input.guide) {
+    guidedLandscape(world, input, random);
+    return world;
   }
 
   const ranges = new Array<number>(6).fill(0);

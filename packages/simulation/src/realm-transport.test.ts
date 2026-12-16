@@ -6,7 +6,7 @@ import { actRealm, createRealm, planRealmDisembark, planRealmFleet, planRealmMar
   realmFleetTransportCapacity, realmFleetTransportLoad, realmIncome, realmTradeHarborPair } from './realm';
 import type { RealmAction, RealmState } from './realm';
 import { chooseRealmBotAction } from './realm-ai';
-import { realmVisibleTo } from './realm-land';
+import { refreshRealmSight, realmVisibleTo } from './realm-land';
 import { buildRealmFleet } from './realm-turn';
 
 const port = (id: string) => atlas.provinces.find((entry) => entry.id === id)!;
@@ -34,7 +34,7 @@ function embark(state: RealmState, armyId: string, fleetId: string) {
 }
 
 describe('naval army transport', () => {
-  it('loads the whole army at a friendly harbor, survives a saved multi-turn trip, and lands without capturing a neutral harbor', () => {
+  it.each(['P05', 'P25', 'P27'])('loads the whole army, survives a saved voyage, and lands at neutral harbor %s', (destination) => {
     const setup = starter();
     const { army, fleet } = setup;
     expect(realmFleetTransportCapacity(fleet)).toBe(4);
@@ -45,10 +45,10 @@ describe('naval army transport', () => {
     expect(state.cities.find(({ id }) => id === 'P01')?.armyId).toBeNull();
     expect(realmIncome(state, 1).landUpkeep).toBe(upkeep);
     expect(planRealmMarch(state, army.id, port('P02').gate)).toBeNull();
-    expect(worldContinentAt(port('P01').gate)?.id).not.toBe(worldContinentAt(port('P05').gate)?.id);
-    const goal = port('P05');
+    const goal = port(destination);
+    expect(worldContinentAt(port('P01').gate)?.id).not.toBe(worldContinentAt(goal.gate)?.id);
     expect(realmDisembarkProblem(state, army.id, fleet.id, goal.id)).toBeTruthy();
-    for (let turn = 0; turn < 4 && !planRealmDisembark(state, army.id, fleet.id, goal.id); turn++) {
+    for (let turn = 0; turn < 7 && !planRealmDisembark(state, army.id, fleet.id, goal.id); turn++) {
       const route = planRealmFleet(state, fleet.id, goal.dock!);
       if (route && route.route.cost > 0) {
         state = commit(state, { type: 'fleet-march', fleetId: fleet.id, target: goal.dock! });
@@ -167,7 +167,10 @@ describe('naval army transport', () => {
     const army = state.armies.find(({ faction }) => faction === 1)!;
     const fleet = state.fleets.find(({ faction }) => faction === 1)!;
     const defender = state.fleets.find(({ faction }) => faction === 2)!;
-    defender.position = [700, 565];
+    defender.position = [658, 95];
+    const east = port('P05').dock!;
+    buildRealmFleet(state, 1, [east[0] - 22, east[1]], [{ id: 'observer', kind: 'boat', condition: 100 }]).movement = 0;
+    refreshRealmSight(state);
     expect(declareWar(state.diplomacy, 1, 2).ok).toBe(true);
     state.botActions = 1;
     const board = chooseRealmBotAction(state);

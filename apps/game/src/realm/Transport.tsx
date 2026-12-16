@@ -1,10 +1,11 @@
 import {
-  atlas, heroForGroup, realmCargoTransferProblem, realmDisembarkProblem, realmEmbarkProblem, realmFleetCargo,
+  atlas, heroForGroup, realmCargoTransferProblem, realmCitiesIntel, realmDisembarkProblem, realmEmbarkProblem, realmFleetCargo,
   realmFleetTransportCapacity, realmFleetTransportLoad, realmPorts,
 } from "@crownmere/simulation";
 import type { Fleet, NavalPort, RealmAction, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
-import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
+import { Button, Dialog, provinceName } from "./ui";
+import { IntelCrest, intelOwnerName } from "./Intel";
 
 type TransportOrder = Extract<RealmAction, { type: "embark" | "disembark" | "transfer-cargo" }>;
 
@@ -61,6 +62,7 @@ export function FleetPorts({ realm, fleet, close, choose }: {
   choose: (port: NavalPort) => void;
 }) {
   const ports = realmPorts(realm);
+  const intel = realmCitiesIntel(realm, realm.player);
   const cargo = realmFleetCargo(realm, fleet.id);
   const canAct = realm.turn === realm.player && realm.phase === "orders";
   const distance = (port: NavalPort) => Math.hypot(fleet.position[0] - port.dock[0], fleet.position[1] - port.dock[1]);
@@ -70,8 +72,8 @@ export function FleetPorts({ realm, fleet, close, choose }: {
       {ports.sort((a, b) => distance(a) - distance(b)).map((port) => {
         const ready = canAct && cargo.some(({ id }) => !realmDisembarkProblem(realm, id, fleet.id, port.id));
         return <Button key={port.id} onClick={() => choose(port)}>
-          <Crest id={port.owner} /><span><b>{provinceName(port.id)}</b>
-            <small>{ready ? "Можно высадить армию" : factionName(port.owner)}</small></span>
+          <IntelCrest intel={intel[port.id]} /><span><b>{provinceName(port.id)}</b>
+            <small>{ready ? "Можно высадить армию" : intelOwnerName(intel[port.id])}</small></span>
           <Icon name="arrow" />
         </Button>;
       })}

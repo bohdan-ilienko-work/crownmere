@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import {
-  AGREEMENTS, agreementAvailability, availableSkills, cityCount, diplomaticStatus,
+  AGREEMENTS, agreementAvailability, availableSkills, diplomaticStatus, realmCitiesIntel,
   evaluateAgreement, getDiplomaticPair, HERO_TRAITS, heroAvailability, heroBattleEffects, heroRank, heroSight, LAND_UNITS,
   NAVAL_SHIPS, relationship, realmAgreementForecast, warAvailability,
 } from "@crownmere/simulation";
@@ -52,20 +52,21 @@ export function Council({ realm, send, close, target }: {
   const canAct = realm.turn === player && realm.phase === "orders";
   const canOffer = canAct && !realm.firstOrder;
   const forecast = useMemo(() => draft ? evaluateAgreement(realm.diplomacy, picked, player, draft,
-    realmAgreementForecast(realm, picked, player, draft)) : null, [draft, picked, player, realm]);
+    realmAgreementForecast(realm, picked, player, draft, player)) : null, [draft, picked, player, realm]);
   const memories = realm.diplomacy.memories.filter(({ from, to }) => from === picked && to === player);
   const warOption = warAvailability(realm.diplomacy, player, picked);
 
   const targetStatus = diplomaticStatus(realm.diplomacy, player, picked);
   const targetRealm = others.find(({ id }) => id === picked);
+  const knownCities = Object.values(realmCitiesIntel(realm, player)).filter((intel) => intel.status === "live" && intel.owner === picked).length;
   const offers = AGREEMENTS.filter((agreement) => targetStatus === "war"
     ? agreement === "peace" || agreement === "truce" : agreement !== "peace" && agreement !== "truce");
   const warClosed = !canAct || (!warOption.ok && warOption.reason !== "confirm-breach");
   const terms: Partial<Record<Agreement, string>> = {
-    trade: "По +8 золота каждой державе, пока у сторон есть доступный торговый путь. Для морского обмена нужен открытый порт у каждой стороны.",
+    trade: "Открывает сведения о городах партнёра. Доступный торговый путь даёт каждой стороне +8 золота.",
     nonaggression: "Враждебный приказ потребует отдельного объявления войны и разрыва договора.",
     passage: "Обе державы могут вести армии через земли друг друга и пользоваться портами для перевозки войск.",
-    alliance: "При новом нападении можно призвать союзника на защиту.",
+    alliance: "Союзники делятся обзором городов, армий и флотов. При нападении можно призвать союзника на защиту.",
     peace: "Взаимные осады и блокады прекращаются сразу.",
     truce: "Взаимные осады и блокады прекращаются. Перемирие защищает стороны три раунда.",
   };
@@ -87,7 +88,7 @@ export function Council({ realm, send, close, target }: {
       </nav>}
       <div className="council-identity">
         <Crest id={picked} size="large" />
-        <div><h3>{factionName(picked)}</h3><span>{statusNames[targetStatus]} · {cityCount(realm, picked)} пров.</span></div>
+        <div><h3>{factionName(picked)}</h3><span>{statusNames[targetStatus]} · Известных провинций {knownCities}</span></div>
         {pair?.truceThrough !== undefined && <span className="council-truce">До раунда {pair.truceThrough}</span>}
       </div>
       {war ? <div className="council-confirm">

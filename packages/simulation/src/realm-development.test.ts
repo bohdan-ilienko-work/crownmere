@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { archipelagoSettlements } from './archipelago-settlements';
 import { atlas, imperialCapitalId, startingRealmProvinces } from './atlas';
 import type { Point } from './atlas';
 import { autoResolveBattle } from './battle';
@@ -8,7 +9,7 @@ import {
   cityDevelopment, cityFortification, cityGateCapacity, cityProduction, cityProjectQuote, cityRecruitmentRequirement,
   developmentIncome, migrateRealmDevelopment, provinceStock,
 } from './realm-development';
-import { prepareRealmLandBattle, realmBattleTerrain } from './realm-land';
+import { prepareRealmLandBattle, province, realmBattleTerrain, refreshRealmSight } from './realm-land';
 import { actRealm, createRealm } from './realm';
 import type { RealmAction, RealmState } from './realm';
 
@@ -30,7 +31,9 @@ function nextOwnTurn(state: RealmState, faction: number) {
 it('assigns asymmetrical starting territories, productive districts and chartered neutral expansions', () => {
   const state = createRealm({ player: 1 });
   expect(state.factions.map(({ id }) => state.cities.filter(({ owner }) => owner === id).length)).toEqual([3, 4, 3, 3, 4, 4]);
-  expect(state.cities.filter(({ owner }) => owner === null).map(({ id }) => id)).toEqual(['P03', imperialCapitalId, 'P15']);
+  expect(state.cities.filter(({ owner }) => owner === null).map(({ id }) => id)).toEqual([
+    'P03', imperialCapitalId, 'P15', 'P25', 'P26', 'P27', ...archipelagoSettlements.map(({ id }) => id),
+  ]);
   expect(startingRealmProvinces(3)).not.toContain(imperialCapitalId);
   expect(cityProduction(state.cities.find(({ id }) => id === 'P02')!)).toMatchObject({ commodity: 'food', amount: 7 });
   expect(cityProduction(state.cities.find(({ id }) => id === 'P04')!)).toMatchObject({ commodity: 'timber', amount: 5 });
@@ -68,6 +71,10 @@ it('uses two working ports for commodities and requires an overseas treaty', () 
   const order = { type: 'trade-commodity', cityId: 'P01', partnerId: 5, commodity: 'food', direction: 'buy' } as const;
   const overseas = { ...order, partnerId: 2 };
   expect(commodityTradeQuote(state, { ...order, cityId: 'P02' })).toBeUndefined();
+  expect(commodityTradeQuote(state, overseas)).toBeUndefined();
+  state.armies.find(({ faction }) => faction === 1)!.position = province('P05').gate;
+  state.fleets.find(({ faction }) => faction === 1)!.position = province('P17').dock!;
+  refreshRealmSight(state);
   expect(commodityTradeQuote(state, overseas)).toMatchObject({ voyage: { market: 'overseas' }, reason: 'Для заморской сделки нужен торговый договор.' });
   expect(actRealm(state, overseas).error).toBe('Для заморской сделки нужен торговый договор.');
   getDiplomaticPair(state.diplomacy, 1, 2)!.treaties.push({ kind: 'trade', signedRound: 1 });

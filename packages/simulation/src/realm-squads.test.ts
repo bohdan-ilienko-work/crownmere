@@ -62,7 +62,8 @@ describe('separate strategic squads', () => {
     const source = state.armies.find(({ faction }) => faction === state.player)!;
     const unit = source.units[0];
     const goal = atlas.provinces.find(({ id }) => id === 'P03')!;
-    const plan = planRealmUnitMarch(state, source.id, unit.id, goal.gate)!;
+    expect(planRealmUnitMarch(state, source.id, unit.id, goal.gate)?.contact).toBeNull();
+    const plan = planRealmUnitMarch(state, source.id, unit.id, goal.gate, false)!;
     expect(plan).toMatchObject({ detaches: true, contact: { kind: 'city', id: goal.id }, movement: 10 });
     const command = commit(state, { type: 'march-unit', armyId: source.id, unitId: unit.id, target: goal.gate });
     const ready = command.armies.find(({ units }) => units.some(({ id }) => id === unit.id))!;

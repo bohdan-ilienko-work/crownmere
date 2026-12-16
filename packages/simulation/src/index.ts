@@ -9,3 +9,6 @@ export * from "./realm";
 export * from "./realm-objective";
 export * from "./realm-development";
 export * from "./realm-commerce";
+export { realmCitiesIntel, realmCityIntel, realmSightAreas, realmVisibleLog, refreshRealmSight } from "./realm-intel";
+export { seedRealmAgents } from "./realm-agents";
+export type { RealmCityIntel, RealmCityObservation, RealmIntelSource, RealmSightArea } from "./realm-intel";

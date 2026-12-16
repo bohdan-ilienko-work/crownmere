@@ -1,15 +1,15 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, atlas, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
+  actRealm, advanceRealmBot, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
   deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
-  canEnterLand, landCost, migrateRealmDevelopment, nearestWorldPosition, provinceAt, stepBattle, stepNavalBattle, waterCost,
-  withdrawBattleSide, withdrawNavalSide, worldTerrainVersion,
+  stepBattle, stepNavalBattle, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
 import { useEffect, useRef, useState } from "react";
 import type { Combat, CombatControls } from "./CombatView";
 import { createCheckpointStore } from "./checkpoints";
+import { migrateCampaignRealm } from "./migrate";
 import { cue } from "./audio";
 import type { BotUpdate } from "./realm-bot.worker";
 
@@ -34,54 +34,9 @@ const store = createCheckpointStore<RealmSnapshot>({
   encounter: (state) => state.realm.pending?.id,
   campaignId: (state) => state.campaignId,
   migrate(state, previous) {
-    const sameAtlas = previous.map === "crownmere-atlas-v1" || previous.map === String(atlas.version)
-      || previous.map.startsWith(`${atlas.version}-relief-`) || previous.map.startsWith(`${atlas.version}-continents-`)
-      || previous.map === worldTerrainVersion;
-    if (!sameAtlas || previous.rules > 2 || state.realm.pending || state.combat) return null;
-    const realm = migrateRealmDevelopment(JSON.parse(JSON.stringify(state.realm)) as RealmState);
-    if (previous.rules < 2 && realm.phase !== "finished") {
-      for (const faction of realm.factions) {
-        faction.streak = 0;
-        faction.streakSince = null;
-      }
-    }
-    const close = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.1;
-    for (const army of realm.armies) {
-      if (army.held || Number.isFinite(landCost(army.position))) continue;
-      const available = (point: Point) => {
-        const owner = realm.cities.find(({ id }) => id === provinceAt(point)?.id)?.owner ?? null;
-        return Number.isFinite(landCost(point)) && canEnterLand(realm.diplomacy, army.faction, owner)
-          && !realm.armies.some((other) => !other.held && other.id !== army.id && close(point, other.position));
-      };
-      const nearestHome = atlas.provinces.filter(({ id }) => realm.cities.some((city) => city.id === id && city.owner === army.faction))
-        .sort((a, b) => Math.hypot(a.gate[0] - army.position[0], a.gate[1] - army.position[1])
-          - Math.hypot(b.gate[0] - army.position[0], b.gate[1] - army.position[1]))[0];
-      const position = nearestWorldPosition(army.position, available)
-        ?? (nearestHome ? nearestWorldPosition(nearestHome.gate, available, 20) : undefined);
-      for (const city of realm.cities) {
-        if (city.armyId === army.id) city.armyId = null;
-        if (city.siegeArmyId === army.id) city.siegeArmyId = null;
-      }
-      if (position) army.position = position;
-      else army.held = true;
-      army.cityId = null;
-      army.siegeCityId = null;
-      army.movement = 0;
-      delete army.marchPath;
-    }
-    for (const fleet of realm.fleets) {
-      if (fleet.held || Number.isFinite(waterCost(fleet.position))) continue;
-      const available = (point: Point) => Number.isFinite(waterCost(point))
-        && !realm.fleets.some((other) => !other.held && other.id !== fleet.id && close(point, other.position));
-      const homeDock = atlas.provinces.find(({ dock, id }) => dock && realm.cities.some((city) => city.id === id && city.owner === fleet.faction))?.dock;
-      const position = nearestWorldPosition(fleet.position, available)
-        ?? (homeDock ? nearestWorldPosition(homeDock, available, 20) : undefined);
-      if (position) fleet.position = position;
-      else fleet.held = true;
-      fleet.movement = 0;
-      realm.blockades = realm.blockades.filter(({ fleetId }) => fleetId !== fleet.id);
-    }
-    return { ...state, lastBattle: null, realm: { ...realm, mapVersion: worldTerrainVersion } };
+    if (state.combat) return null;
+    const realm = migrateCampaignRealm(state.realm, previous.map, previous.rules);
+    return realm ? { ...state, realm, lastBattle: null } : null;
   },
 });
 const newCampaignId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;

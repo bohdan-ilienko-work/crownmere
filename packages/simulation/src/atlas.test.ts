@@ -2,20 +2,39 @@ import { describe, expect, it } from 'vitest';
 import {
   atlas, battleWindow, cityCourtyard, clipLineToWindow, clipPolygonToWindow, crossingOutline, crossings,
   findLandRoute, imperialCapitalId, landCost, limitRoute, nearestWorldPosition, portLandingPoint, provinceAt,
-  startingRealmProvinces, tacticalToWorld, waterCost, willowBridge, willowFord, worldContinentAt, worldContinents, worldToTactical,
+  previousDockForProvince, previousEasternLandAt, relocateEasternPoint, startingRealmProvinces, tacticalToWorld, waterCost,
+  willowBridge, willowFord, worldContinentAt, worldContinents, worldIslands, worldToTactical,
 } from './atlas';
 import type { Point } from './atlas';
 import { findWaterRoute } from './naval-navigation';
 
 describe('campaign atlas', () => {
-  it('retains the authored gates, ports, factions and roads', () => {
-    expect(atlas.provinces).toHaveLength(24);
-    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(6);
+  it('populates both mainlands and retains the three settlements on offshore islands', () => {
+    expect(atlas.provinces).toHaveLength(47);
+    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(17);
     expect(atlas.factions).toHaveLength(6);
-    expect(atlas.roads).toHaveLength(28);
+    expect(atlas.roads).toHaveLength(61);
+    expect(worldIslands).toHaveLength(3);
+    expect(['west', 'east', 'cedar', 'amber'].map((landmass) =>
+      atlas.provinces.filter(({ landmassId }) => landmassId === landmass).length)).toEqual([20, 24, 2, 1]);
     expect(atlas.provinces.every((city) => provinceAt(city.gate)?.id === city.id)).toBe(true);
     expect(provinceAt([360, 270])).toBeUndefined();
-    expect(provinceAt([326, 102])?.id).toBe('P01'); // Exactly between P01 and P02.
+    expect(provinceAt([179.5, 375.5])?.id).toBe('P17'); // Exactly between P17 and P18.
+  });
+
+  it('winds roads through the terrain while keeping every centerline traversable', () => {
+    expect(atlas.roads.filter(({ centerline }) => centerline.length > 5).length).toBeGreaterThan(50);
+    for (const { id, centerline } of atlas.roads) {
+      for (let index = 1; index < centerline.length; index += 1) {
+        const [x, z] = centerline[index - 1];
+        const [endX, endZ] = centerline[index];
+        const steps = Math.ceil(Math.hypot(endX - x, endZ - z) / 0.5);
+        for (let step = 0; step < steps; step += 1) {
+          const t = (step + 0.5) / steps;
+          expect(landCost([x + (endX - x) * t, z + (endZ - z) * t]), id).toBeLessThan(Infinity);
+        }
+      }
+    }
   });
 
   it('gives bridge and ford priority over water and the road surface', () => {
@@ -68,22 +87,36 @@ describe('campaign atlas', () => {
     const holdings = atlas.factions.flatMap(({ id }) => startingRealmProvinces(id));
     expect(holdings).not.toContain(imperialCapitalId);
     expect(holdings).not.toContain('P03');
+    expect(holdings.every((id) => Number(id.slice(1)) < 25)).toBe(true);
+    const linkedTo = (start: string) => {
+      const visited = new Set([start]);
+      for (const id of visited) {
+        for (const { from, to } of atlas.roads) {
+          if (id === from) visited.add(to);
+          if (id === to) visited.add(from);
+        }
+      }
+      return visited;
+    };
+    const capitalNetworks = new Map(atlas.factions.map(({ id, capital }) => [id, linkedTo(capital)]));
     for (const city of atlas.provinces) {
-      expect(worldContinentAt(city.gate)?.factionIds).toContain(city.sector);
+      expect(worldContinentAt(city.gate)?.id).toBe(city.landmassId);
       expect(provinceAt(city.gate)?.id).toBe(city.id);
       expect(cityCourtyard(city).every((point) => worldContinentAt(point) === worldContinentAt(city.gate))).toBe(true);
-      if (city.dock) {
-        expect(waterCost(city.dock)).toBeLessThan(Infinity);
+      const dock = city.dock;
+      if (dock) {
+        expect(waterCost(dock)).toBeLessThan(Infinity);
         const landing = portLandingPoint(city);
         expect(landing).toBeDefined();
         expect(provinceAt(landing!)?.id).toBe(city.id);
         expect(landCost(landing!)).toBeLessThan(Infinity);
         expect(waterCost(landing!)).toBe(Infinity);
         expect(findLandRoute(landing!, city.gate)).not.toBeNull();
-        expect(atlas.water.tradeEntrances.some(({ point }) => findWaterRoute(city.dock!, point) !== null)).toBe(true);
+        const distanceToDock = ([x, z]: Point) => Math.hypot(x - dock[0], z - dock[1]);
+        const shipping = [...atlas.water.tradeEntrances].sort((a, b) => distanceToDock(a.point) - distanceToDock(b.point));
+        expect(shipping.some(({ point }) => findWaterRoute(dock, point) !== null)).toBe(true);
       } else {
-        const capital = atlas.provinces.find(({ sector, dock }) => sector === city.sector && dock)!;
-        expect(findLandRoute(capital.gate, city.gate)).not.toBeNull();
+        expect(capitalNetworks.get(city.sector)?.has(city.id)).toBe(true);
       }
     }
   });
@@ -96,15 +129,40 @@ describe('campaign atlas', () => {
     const westPort = atlas.provinces.find(({ id }) => id === 'P21')!.dock!;
     const eastPort = atlas.provinces.find(({ id }) => id === 'P05')!.dock!;
     expect(findWaterRoute(westPort, eastPort)).not.toBeNull();
-    expect(findWaterRoute([479, 4], [219, 596])).not.toBeNull();
-    for (const [mouth, depth] of [[450, 100], [181, 400]]) {
-      for (let x = mouth; x <= mouth + 100; x += 2) expect(waterCost([x, depth])).toBeLessThan(Infinity);
-    }
+    expect(findWaterRoute([650, 0], [650, 780])?.cost).toBeCloseTo(780);
+    expect(findWaterRoute([0, 620], [665, 620])?.cost).toBeCloseTo(665);
     expect(waterCost([360, 270])).toBe(1);
     expect(landCost([479, 4])).toBe(Infinity);
     const moved = nearestWorldPosition([479, 4], (point) => worldContinentAt(point) !== undefined && Number.isFinite(landCost(point)));
     expect(moved).toBeDefined();
     expect(landCost(moved!)).toBeLessThan(Infinity);
+  });
+
+  it('sails to settled islands and follows the road between the two towns on Cedar Island', () => {
+    const city = (id: string) => atlas.provinces.find((province) => province.id === id)!;
+    const cedar = city('P25');
+    const salt = city('P26');
+    const amber = city('P27');
+    expect(worldContinentAt(cedar.gate)).toBe(worldContinentAt(salt.gate));
+    expect(worldContinentAt(cedar.gate)).not.toBe(worldContinentAt(amber.gate));
+    const road = findLandRoute(cedar.gate, salt.gate)!;
+    expect(road.cost).toBeLessThan(40);
+    expect(findLandRoute(cedar.gate, amber.gate)).toBeNull();
+    expect(findLandRoute(amber.gate, city('P15').gate)).toBeNull();
+    expect(findWaterRoute(city('P01').dock!, cedar.dock!)).not.toBeNull();
+    expect(findWaterRoute(salt.dock!, amber.dock!)).not.toBeNull();
+    expect(findWaterRoute(city('P05').dock!, [399, 580])).not.toBeNull();
+    expect(provinceAt([360, 560])).toBeUndefined();
+    expect(worldContinentAt([360, 560])?.id).toBe('crags');
+  });
+
+  it('maps old eastern gates and ports to the new continent without shifting Willow', () => {
+    const easternGate: Point = [515, 204];
+    expect(previousEasternLandAt(easternGate)).toBe(true);
+    expect(previousEasternLandAt(willowBridge)).toBe(false);
+    expect(provinceAt(relocateEasternPoint(easternGate))?.id).toBe('P05');
+    expect(relocateEasternPoint(previousDockForProvince('P05')!)).toEqual(atlas.provinces.find(({ id }) => id === 'P05')?.dock);
+    expect(previousDockForProvince('P25')).toBeUndefined();
   });
 });
 
@@ -123,7 +181,7 @@ describe('battle terrain', () => {
     const field = battleWindow(center);
     expect(field).toEqual({ origin: [0, 0], size: [120, 90] });
     expect(worldToTactical(center, field)).toEqual([72, 120]);
-    expect(battleWindow([839, 599], 2)).toEqual({ origin: [660, 465], size: [180, 135] });
+    expect(battleWindow([1269, 779], 2)).toEqual({ origin: [1090, 645], size: [180, 135] });
     expect(battleWindow(willowBridge, 1).size).toEqual([150, 112.5]);
   });
 

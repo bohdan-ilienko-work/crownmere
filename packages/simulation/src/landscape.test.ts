@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atlas, battleWindow, crossings, landCost, landscape, terrainBlocksSight, tacticalToWorld, worldToTactical } from "./atlas";
+import { atlas, battleWindow, crossings, landCost, landscape, terrainBlocksSight, tacticalToWorld, worldForestAt, worldToTactical } from "./atlas";
 import type { Point } from "./atlas";
 import { generateLandscape } from "./landscape";
 
@@ -13,9 +13,17 @@ describe("deterministic Crownmere terrain", () => {
     };
     expect(generateLandscape(input, 15)).toEqual(generateLandscape(input, 15));
     expect(generateLandscape(input, 15)).not.toEqual(generateLandscape(input, 17));
-    expect(landscape.crags.length).toBeGreaterThanOrEqual(10);
-    expect(landscape.forests.length).toBeGreaterThanOrEqual(25);
     expect(landscape.streams.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("joins multiple peaks into long impassable ridges and keeps roads open through forests", () => {
+    expect(landscape.crags.filter(({ ridgeline }) => ridgeline.length > 35)).toHaveLength(5);
+    const high = landscape.crags.reduce((tallest, range) => range.height > tallest.height ? range : tallest);
+    expect(high.height).toBeGreaterThan(40);
+    for (const { point } of high.ridgeline) expect(landCost(point)).toBe(Infinity);
+    expect(landscape.forests.filter(({ ring }) => ring.length > 85)).toHaveLength(4);
+    expect(worldForestAt([116, 100])).toBe(true);
+    for (const road of atlas.roads) expect(worldForestAt(road.centerline[0])).toBe(false);
   });
 
   it("keeps all authored gates and crossings open and applies one terrain in both scales", () => {

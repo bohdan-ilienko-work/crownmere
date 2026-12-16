@@ -11,6 +11,7 @@ import { atWar, CONTACT_COST, CONTACT_RANGE, directLegal, distance, planRealmMar
 import { realmArmyOnLand, realmRecruitOptions } from './realm-model';
 import { beginCityProject, cityFieldCapacity, cityProjectName, cityRecruitQuote, cityRecruitmentRequirement } from './realm-development';
 import { commodityOrderText, tradeProvinceCommodity } from './realm-commerce';
+import { applyRealmAgentAction } from './realm-agents';
 import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmMarchPlan, RealmState, RealmUnit, RealmUnitMarchPlan } from './realm-model';
 import { beginRealmEmbark, finishRealmDisembark, planRealmSeaPassage, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, synchronizeRealmCargo, transferRealmCargo } from './realm-transport';
 import { chooseRealmBotAction } from './realm-ai';
@@ -20,6 +21,9 @@ import {
 } from './realm-turn';
 
 export * from './realm-model';
+export { planRealmAgentMarch, realmAgentList, realmAgentMissionQuote, realmAgentRank, realmAgentRecruitQuote, realmAgentVisible,
+  realmAgentVoyageQuote, realmArmyLoyalty, realmCityLoyalty, realmNinjaSpiesOn, REALM_AGENT_MISSIONS, REALM_AGENT_RULES } from './realm-agents';
+export type { RealmAgentMarchPlan, RealmAgentQuote } from './realm-agents';
 export { HOSTILE_LANDING_COST, planRealmDisembark, realmCargoTransferProblem, realmDisembarkProblem, realmEmbarkProblem, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, realmTradeHarborPair } from './realm-transport';
 export { cityCount, planRealmMarch, realmBattleTerrain, realmVisibleTo } from './realm-land';
 export { forecastRealmIncome, forecastRealmTrade, nextRealmOpener, realmAgreementForecast, realmIncome, realmPorts, selectRealmOpponents } from './realm-turn';
@@ -416,6 +420,10 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
   }
   state.firstOrder = true;
   switch (action.type) {
+    case 'recruit-agent':
+    case 'agent-march':
+    case 'agent-mission':
+    case 'agent-voyage': return applyRealmAgentAction(state, action);
     case 'march': return marchLand(state, action.armyId, action.target);
     case 'march-unit': return marchUnit(state, action);
     case 'recruit': return recruitLand(state, action.cityId, action.kind);
@@ -549,7 +557,8 @@ export function advanceRealmBot(state: RealmState): RealmState {
   if (action.type !== 'end-turn') {
     const next = result.state;
     next.botActions++;
-    const group = 'armyId' in action ? action.armyId : 'fleetId' in action ? action.fleetId : undefined;
+    const group = 'armyId' in action ? action.armyId : 'fleetId' in action ? action.fleetId
+      : 'agentId' in action ? action.agentId : action.type === 'recruit-agent' ? 'agent-hire' : undefined;
     if (group) next.botGroups[group] = (next.botGroups[group] ?? 0) + 1;
   }
   return result.state;

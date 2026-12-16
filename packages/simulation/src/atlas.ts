@@ -1,7 +1,14 @@
 import source from './Crownmere-Atlas.json';
-import { buildContinentWorld, easternFactions, provinceLandCell, shippingExits, westernFactions, worldDimensions } from './continent-world';
+import { archipelagoLandscape } from './archipelago-landscape';
+import { archipelagoRoads, archipelagoSettlements } from './archipelago-settlements';
+import {
+  buildContinentWorld, easternFactions, previousEasternCoast, provinceLandCell, relocateEasternPoint, shippingExits,
+  worldDimensions, worldIslands, type WorldLandmass,
+} from './continent-world';
 import { generateLandscape } from './landscape';
-export type { WorldContinent } from './continent-world';
+import { windRoadCenterline } from './road-centerline';
+export { relocateEasternPoint, worldIslands } from './continent-world';
+export type { WorldContinent, WorldIsland, WorldLandmass } from './continent-world';
 
 export type Point = readonly [number, number];
 
@@ -9,6 +16,7 @@ export interface Province {
   id: string;
   name: string;
   sector: number;
+  landmassId: WorldLandmass['id'];
   type: 'capital' | 'settlement' | 'marketTown' | 'hamlet';
   gate: Point;
   dock: Point | null;
@@ -43,7 +51,7 @@ type AuthoredAtlas = Omit<typeof source, 'coordinates' | 'example' | 'provinces'
     tacticalSize: Point;
     landmarks: readonly { kind: string; world: Point; tactical: Point }[];
   };
-  provinces: readonly Province[];
+  provinces: readonly Omit<Province, 'landmassId'>[];
   roads: readonly Road[];
   water: Pick<typeof source.water, 'tradeEntranceNoParkingRadius'> & {
     lakeOuterRing: readonly Point[];
@@ -53,30 +61,61 @@ type AuthoredAtlas = Omit<typeof source, 'coordinates' | 'example' | 'provinces'
 
 export const imperialCapitalId = 'P11';
 const authored = source as unknown as AuthoredAtlas;
-const mainland = (faction: number) => westernFactions.some((id) => id === faction) ? westernFactions : easternFactions;
+const onEasternMainland = (sector: number) => easternFactions.some((id) => id === sector);
+const settlements: readonly Omit<Province, 'unclippedLandCell'>[] = [
+  ...authored.provinces.map((city) => ({
+    ...city,
+    name: city.id === imperialCapitalId ? 'Венечный двор' : city.name,
+    ...(onEasternMainland(city.sector)
+      ? { landmassId: 'east' as const, gate: relocateEasternPoint(city.gate), dock: city.dock && relocateEasternPoint(city.dock) }
+      : { landmassId: 'west' as const }),
+  })),
+  { id: 'P25', name: 'Кедровая гавань', sector: 1, landmassId: 'cedar', type: 'marketTown', gate: [522, 305], dock: [508, 281] },
+  { id: 'P26', name: 'Соляной мыс', sector: 6, landmassId: 'cedar', type: 'hamlet', gate: [570, 320], dock: [600, 342] },
+  { id: 'P27', name: 'Янтарный рейд', sector: 3, landmassId: 'amber', type: 'marketTown', gate: [510, 558], dock: [514, 521] },
+  ...archipelagoSettlements,
+];
+
+const mainlandRoads = authored.roads.flatMap((road): Road[] => {
+  const from = settlements.find(({ id }) => id === road.from);
+  const to = settlements.find(({ id }) => id === road.to);
+  if (!from || !to || from.landmassId !== to.landmassId) return [];
+  return [from.landmassId === 'east' ? { ...road, centerline: road.centerline.map(relocateEasternPoint) } : road];
+});
+
+const easternRiverIds = new Set(['S2', 'S3', 'S4']);
+const tributaries = authored.water.tributaries.map((river) => easternRiverIds.has(river.id) ? {
+  ...river, centerline: river.centerline.map(relocateEasternPoint),
+  bridge: { ...river.bridge, center: relocateEasternPoint(river.bridge.center) },
+  ford: { ...river.ford, center: relocateEasternPoint(river.ford.center) },
+} : river);
+
+const settlementGates = new Map(settlements.map(({ id, gate }) => [id, gate]));
+const roadAnchors: readonly Road[] = [...mainlandRoads, {
+  id: 'R31', from: 'P25', to: 'P26', width: 3, costPerStep: 0.7, centerline: [[522, 305], [546, 312], [570, 320]],
+}, ...archipelagoRoads.map(([from, to, via], index) => ({
+  id: `R${index + 32}`, from, to, width: 3.2, costPerStep: 0.7, centerline: [settlementGates.get(from)!, ...via, settlementGates.get(to)!],
+}))];
+
+let mappedRoads = roadAnchors;
 
 export const atlas = {
   ...authored,
   coordinates: { ...authored.coordinates, dimensions: worldDimensions },
   provinceRule: {
     ...authored.provinceRule,
-    clipping: 'Границы проходят по ближайшим городским воротам на том же материке и заканчиваются на побережье.',
+    clipping: 'Границы проходят по ближайшим городским воротам на том же материке или острове и заканчиваются на побережье.',
   },
-  provinces: authored.provinces.map((province): Province => ({
+  provinces: settlements.map((province): Province => ({
     ...province,
-    name: province.id === imperialCapitalId ? 'Венечный двор' : province.name,
-    unclippedLandCell: provinceLandCell(province.gate, authored.provinces
-      .filter(({ sector }) => mainland(province.sector).some((id) => id === sector)).map(({ gate }) => gate)),
+    unclippedLandCell: provinceLandCell(province.gate, settlements
+      .filter(({ landmassId }) => landmassId === province.landmassId).map(({ gate }) => gate)),
   })),
-  roads: authored.roads.filter((road) => {
-    const from = authored.provinces.find(({ id }) => id === road.from);
-    const to = authored.provinces.find(({ id }) => id === road.to);
-    return from && to && mainland(from.sector) === mainland(to.sector);
-  }),
+  get roads() { return mappedRoads; },
   water: {
     tradeEntrances: shippingExits.map((point, index) => ({ id: index + 1, point })),
     tradeEntranceNoParkingRadius: authored.water.tradeEntranceNoParkingRadius,
-    tributaries: authored.water.tributaries,
+    tributaries,
   },
 };
 
@@ -85,8 +124,10 @@ export function startingRealmProvinces(factionId: number): readonly string[] {
   if (!faction) return [];
   const holdings = [...faction.startIfActive];
   const extra = factionId === 2 || factionId === 5 || factionId === 6 ? ['hamlet', 'marketTown'] : ['hamlet'];
+  const home = onEasternMainland(factionId) ? 'east' : 'west';
   for (const kind of extra) {
-    const province = atlas.provinces.find(({ sector, type, id }) => sector === factionId && type === kind && id !== imperialCapitalId);
+    const province = atlas.provinces.find(({ sector, type, id, landmassId }) =>
+      sector === factionId && type === kind && landmassId === home && id !== imperialCapitalId);
     if (province) holdings.push(province.id);
   }
   return holdings;
@@ -320,8 +361,17 @@ function indexRegions<T>(regions: TerrainRegion<T>[]) {
 
 const regionCellSize = 24;
 export const worldContinents = buildContinentWorld(authored.water.lakeOuterRing);
-export const worldLandmasses = worldContinents.map(({ ring }) => ring);
-export const worldCoastlines = worldLandmasses;
+export const worldLandmasses: readonly WorldLandmass[] = [...worldContinents, ...worldIslands];
+export const worldCoastlines = worldLandmasses.map(({ ring }) => ring);
+const priorEasternLand = polygon(previousEasternCoast(authored.water.lakeOuterRing));
+
+export function previousEasternLandAt(point: Point): boolean {
+  return priorEasternLand(point);
+}
+
+export function previousDockForProvince(id: string): Point | undefined {
+  return authored.provinces.find((province) => province.id === id)?.dock ?? undefined;
+}
 
 const coastEdges = indexRegions(worldCoastlines.flatMap((ring) => ring.map((a, index) => {
   const b = ring[(index + 1) % ring.length];
@@ -351,24 +401,24 @@ function landIndex(point: Point): number {
   return inlandCells[index];
 }
 
-export function worldContinentAt(point: Point) {
-  return worldContinents[landIndex(point)];
+export function worldContinentAt(point: Point): WorldLandmass | undefined {
+  return worldLandmasses[landIndex(point)];
 }
 
 export const landscape = generateLandscape({
   width: atlas.coordinates.dimensions[0],
   height: atlas.coordinates.dimensions[1],
   lake: authored.water.lakeOuterRing,
-  roads: atlas.roads.map(({ centerline }) => centerline),
+  roads: roadAnchors.map(({ centerline }) => centerline),
   waterways: atlas.water.tributaries.map(({ centerline }) => centerline),
   settlements: atlas.provinces.map(({ gate }) => gate),
   shores: atlas.provinces.flatMap(({ dock }) => dock ? [dock] : []),
   land: (point) => worldContinentAt(point) !== undefined,
   preserve: atlas.water.tributaries.flatMap(({ bridge, ford }) => [bridge.center, ford.center]),
-  ridgeSeeds: [[348, 71], [483, 122], [269, 135], [597, 291], [472, 426], [205, 406], [123, 241]],
+  guide: archipelagoLandscape,
 });
-export const previousWorldTerrainVersion = `${atlas.version}-continents-2`;
-export const worldTerrainVersion = `${atlas.version}-open-sea-3`;
+export const previousWorldTerrainVersion = `${atlas.version}-open-sea-3`;
+export const worldTerrainVersion = `${atlas.version}-archipelago-5`;
 const rockRegions = indexRegions(landscape.crags.map(({ ring }) => ({
   points: ring, contains: polygon(ring), value: true,
 })));
@@ -384,15 +434,27 @@ export function terrainBlocksSight(from: Point, to: Point): boolean {
 const riverStrips = atlas.water.tributaries.map(({ centerline }) => ({
   points: centerline, margin: tributaryWidth / 2, contains: strip(centerline, tributaryWidth), value: Infinity,
 }));
+const streamStrips = landscape.streams.map(({ centerline, width }) => ({
+  points: centerline, margin: width / 2, contains: strip(centerline, width), value: Infinity,
+}));
+const roadObstacles = indexRegions([...riverStrips, ...streamStrips]);
+const fixedRoads = new Set(['R01', 'R03', 'R04', ...tributaries.map(({ bridge }) => bridge.onRoad)]);
+mappedRoads = roadAnchors.map((road) => {
+  if (fixedRoads.has(road.id)) return road;
+  const landmass = landIndex(road.centerline[0]);
+  const costAt = (point: Point) => landIndex(point) !== landmass || roadObstacles(point).some((area) => area.contains(point))
+    || rockRegions(point).some((area) => area.contains(point)) ? Infinity : 1;
+  const centerline = windRoadCenterline(road.centerline, { id: road.id, costAt, width: road.width, variation: 1.15 });
+  return centerline ? { ...road, centerline } : road;
+});
+
 const landRegions = indexRegions([
   ...crossings.map((crossing) => {
     const points = crossingOutline(crossing);
     return { points, contains: polygon(points), value: crossing.costPerStep };
   }),
   ...riverStrips,
-  ...landscape.streams.map(({ centerline, width }) => ({
-    points: centerline, margin: width / 2, contains: strip(centerline, width), value: Infinity,
-  })),
+  ...streamStrips,
   ...landscape.crags.map(({ ring }) => ({ points: ring, contains: polygon(ring), value: Infinity })),
   ...atlas.roads.map(({ centerline, width, costPerStep }) => ({
     points: centerline, margin: width / 2, contains: strip(centerline, width), value: costPerStep,
@@ -428,6 +490,10 @@ export function landCost(point: Point, options: TerrainOptions = {}): number {
   return landRegions(point).find((region) => region.contains(point))?.value ?? 1;
 }
 
+export function worldForestAt(point: Point): boolean {
+  return landCost(point) === 1.5;
+}
+
 export function waterCost(point: Point): number {
   if (!inWorld(point) || landIndex(point) >= 0) return Infinity;
   return coastEdges(point).some((edge) => edge.contains(point)) ? 2 : 1;
@@ -450,7 +516,7 @@ export function provinceAt(point: Point): Province | undefined {
   let closest: Province | undefined;
   let best = Infinity;
   for (const city of atlas.provinces) {
-    if (!continent.factionIds.includes(city.sector)) continue;
+    if (city.landmassId !== continent.id) continue;
     const distanceSquared = (city.gate[0] - point[0]) ** 2 + (city.gate[1] - point[1]) ** 2;
     if (distanceSquared < best || (distanceSquared === best && closest && city.id < closest.id)) {
       best = distanceSquared;

@@ -53,12 +53,15 @@ const specialties: Record<string, ProvinceCommodity> = {
   P13: 'iron', P14: 'timber', P15: 'food', P16: 'stone',
   P17: 'stone', P18: 'timber', P19: 'iron', P20: 'food',
   P21: 'iron', P22: 'food', P23: 'stone', P24: 'timber',
+  P25: 'timber', P26: 'food', P27: 'stone',
 };
 
-const provinceTypes = new Map(atlas.provinces.map(({ id, type }) => [id, type]));
+const provinces = new Map(atlas.provinces.map((province) => [province.id, province]));
 
 export function provinceSpecialty(cityId: string): ProvinceSpecialty {
-  const commodity = specialties[cityId] ?? 'food';
+  const place = provinces.get(cityId);
+  const region = place ? Math.floor(place.gate[0] / 65) + Math.floor(place.gate[1] / 43) : 0;
+  const commodity = specialties[cityId] ?? (place?.dock && region % 2 === 0 ? 'food' : provinceCommodities[region % provinceCommodities.length]);
   return { commodity, ...production[commodity] };
 }
 
@@ -76,7 +79,7 @@ export function provinceStock(faction: Pick<RealmFaction, 'stock'>): ProvinceSto
 
 export function initialCityDevelopment(cityId: string): CityDevelopment {
   if (cityId === imperialCapitalId) return { level: 6, districts: { works: 2, barracks: 3, walls: 3, forge: 2 }, project: null };
-  const type = provinceTypes.get(cityId);
+  const type = provinces.get(cityId)?.type;
   if (type === 'capital') return { level: 3, districts: { works: 1, barracks: 2, walls: 1 }, project: null };
   if (type === 'settlement' || type === 'marketTown') return { level: 2, districts: { barracks: 1 }, project: null };
   return { level: 1, districts: {}, project: null };
@@ -114,10 +117,11 @@ export function cityFieldCapacity(city: Pick<RealmCity, 'garrison'>): number {
 }
 
 export function cityGuardKinds(cityId: string, development?: CityDevelopment): LandUnitKind[] {
-  if (!development) return provinceTypes.get(cityId) === 'capital' ? ['P', 'B'] : ['P'];
+  const type = provinces.get(cityId)?.type;
+  if (!development) return type === 'capital' ? ['P', 'B'] : ['P'];
   const { level, districts } = development;
   if (cityId === imperialCapitalId) return ['H', 'P', 'B', 'H', 'P'];
-  if (provinceTypes.get(cityId) === 'capital') return (districts.walls ?? 0) >= 2 ? ['P', 'B', 'H', 'P'] : ['P', 'B', 'H'];
+  if (type === 'capital') return (districts.walls ?? 0) >= 2 ? ['P', 'B', 'H', 'P'] : ['P', 'B', 'H'];
   const guards: LandUnitKind[] = ['P'];
   if (level >= 3 || (districts.walls ?? 0) >= 2) guards.push('B');
   if (level >= 5 || (districts.walls ?? 0) >= 3) guards.push('H');

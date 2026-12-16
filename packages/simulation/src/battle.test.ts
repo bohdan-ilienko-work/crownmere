@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoResolveBattle, createBattle, deployBattleUnit, issueBattleOrder, issueGroupBattleMove, resetBattleDeployment, stepBattle } from './battle'
+import { autoResolveBattle, battleUnitVisibleTo, createBattle, deployBattleUnit, issueBattleOrder, issueGroupBattleMove, resetBattleDeployment, stepBattle } from './battle'
 import type { BattleSpec, BattleState, BattleTerrain, BattleUnitSpec } from './battle'
 import { findBattleRoute } from './battle-navigation'
 
@@ -224,5 +224,88 @@ describe('land combat', () => {
     expect(issueBattleOrder(direct, 'a', { type: 'move', to: [120, 65] })).toBe(true)
     expect(issueGroupBattleMove(single, ['a'], [120, 65])).toBe(1)
     expect(single).toEqual(direct)
+  })
+})
+
+describe('woodland tactics', () => {
+  it('conceals holding infantry from distant enemies until spotted or ordered to move', () => {
+    const terrain: BattleTerrain = { costAt: () => 1, forestAt: ([x]) => x < 95 }
+    const state = createBattle(field([
+      { id: 'hidden', side: 'attacker', kind: 'L', strength: 100, position: [75, 52] },
+      { id: 'horse', side: 'attacker', kind: 'R', strength: 100, position: [83, 72] },
+      { id: 'bow', side: 'defender', kind: 'B', strength: 100, position: [105, 52] },
+    ]))
+    const [hidden, horse] = state.units
+    expect(battleUnitVisibleTo(state, hidden, 'attacker', terrain)).toBe(true)
+    expect(battleUnitVisibleTo(state, horse, 'defender', terrain)).toBe(true)
+    expect(battleUnitVisibleTo(state, hidden, 'defender', terrain)).toBe(false)
+    expect(issueBattleOrder(state, 'bow', { type: 'attack', targetId: 'hidden' }, terrain)).toBe(false)
+
+    expect(deployBattleUnit(state, 'bow', [95, 52], terrain)).toBe(true)
+    expect(battleUnitVisibleTo(state, hidden, 'defender', terrain)).toBe(true)
+    expect(battleUnitVisibleTo(state, hidden, 'defender', { ...terrain, blocksSight: () => true })).toBe(false)
+    expect(deployBattleUnit(state, 'bow', [105, 52], terrain)).toBe(true)
+
+    expect(issueBattleOrder(state, 'hidden', { type: 'move', to: [85, 52] }, terrain)).toBe(true)
+    advance(state, 1, terrain)
+    expect(terrain.forestAt!(hidden.position)).toBe(true)
+    expect(battleUnitVisibleTo(state, hidden, 'defender', terrain)).toBe(true)
+  })
+
+  it('spends a hidden archer’s surprise on the opening clash and exposes its position', () => {
+    const terrain: BattleTerrain = { costAt: () => 1, forestAt: ([x]) => x < 85 }
+    const state = createBattle(field([
+      { id: 'ambusher', side: 'attacker', kind: 'B', strength: 100, position: [70, 70] },
+      { id: 'column', side: 'defender', kind: 'L', strength: 100, position: [118, 70] },
+    ]))
+    const [ambusher, column] = state.units
+    advance(state, 39, terrain)
+    expect(ambusher.ambushReady).toBe(true)
+    expect(battleUnitVisibleTo(state, ambusher, 'defender', terrain)).toBe(false)
+    expect(column).toMatchObject({ strength: 100, morale: 70 })
+
+    advance(state, 1, terrain)
+    expect(column).toMatchObject({ strength: 90, morale: 58 })
+    expect(ambusher.ambushReady).toBeUndefined()
+    expect(battleUnitVisibleTo(state, ambusher, 'defender', terrain)).toBe(true)
+
+    advance(state, 40, terrain)
+    expect(column).toMatchObject({ strength: 84, morale: 53 })
+    expect(ambusher.ambushReady).toBeUndefined()
+  })
+
+  it('slows cavalry on a forest floor with the same base travel cost', () => {
+    const spec = field([
+      { id: 'horse', side: 'attacker', kind: 'R', strength: 100, position: [35, 45] },
+      { id: 'foot', side: 'attacker', kind: 'L', strength: 100, position: [35, 75] },
+      { id: 'opponent', side: 'defender', kind: 'P', strength: 100, position: [180, 90] },
+    ])
+    function march(terrain: BattleTerrain) {
+      const state = createBattle(spec)
+      expect(issueBattleOrder(state, 'horse', { type: 'move', to: [120, 45] }, terrain)).toBe(true)
+      expect(issueBattleOrder(state, 'foot', { type: 'move', to: [120, 75] }, terrain)).toBe(true)
+      advance(state, 20, terrain)
+      return state.units.map(({ position: [x] }) => x)
+    }
+    const open = march({ costAt: () => 1 })
+    const wooded = march({ costAt: () => 1, forestAt: () => true })
+    expect(open[0]).toBeCloseTo(53)
+    expect(wooded[0]).toBeCloseTo(35 + 18 / 1.65)
+    expect(wooded[1]).toBeCloseTo(open[1])
+  })
+
+  it('reduces cavalry damage when either formation is in woodland', () => {
+    const spec = field([
+      { id: 'horse', side: 'attacker', kind: 'R', strength: 100, position: [88, 70] },
+      { id: 'bow', side: 'defender', kind: 'B', strength: 100, position: [96, 70] },
+    ])
+    const open = createBattle(spec)
+    advance(open, 40, { costAt: () => 1 })
+    expect(open.units[1].strength).toBe(86)
+    for (const woodedPosition of [88, 96]) {
+      const wooded = createBattle(spec)
+      advance(wooded, 40, { costAt: () => 1, forestAt: ([x]) => x === woodedPosition })
+      expect(wooded.units[1].strength).toBe(91)
+    }
   })
 })

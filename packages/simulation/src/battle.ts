@@ -7,6 +7,8 @@ const CLASH_TICKS = 2 * TICKS_PER_SECOND
 const COURTYARD_TICKS = 10 * TICKS_PER_SECOND
 const COURTYARD_RADIUS = 16
 const MELEE_RANGE = 10
+const WOODLAND_SPOT_RANGE = 24
+const WOODLAND_REVEAL_TICKS = 5 * TICKS_PER_SECOND
 const EPSILON = 1e-8
 
 export const LAND_UNITS = {
@@ -61,6 +63,7 @@ export interface BattleSpec {
 export interface BattleTerrain {
   costAt(point: BattlePoint): number
   blocksSight?(from: BattlePoint, to: BattlePoint): boolean
+  forestAt?(point: BattlePoint): boolean
 }
 
 export interface BattleUnit extends BattleUnitSpec {
@@ -72,6 +75,8 @@ export interface BattleUnit extends BattleUnitSpec {
   path: BattlePoint[]
   destination: BattlePoint | null
   blockedTicks?: number
+  ambushReady?: true
+  revealedUntil?: number
 }
 
 export type BattleEndReason = 'attacker-routed' | 'defender-routed' | 'courtyard' | 'timeout' | 'withdrawal'
@@ -210,8 +215,30 @@ function attackRange(unit: BattleUnit): number {
   return unit.kind === 'B' ? 56 : MELEE_RANGE
 }
 
+function inWoodlandCover(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): boolean {
+  return unit.order.type === 'hold' && unit.kind !== 'R' && unit.kind !== 'S'
+    && (unit.revealedUntil ?? 0) <= state.tick && !!terrain?.forestAt?.(unit.position)
+}
+
+export function battleUnitVisibleTo(state: BattleState, unit: BattleUnit, viewer: BattleSide, terrain?: BattleTerrain): boolean {
+  return unit.side === viewer || !inWoodlandCover(state, unit, terrain)
+    || state.units.some((observer) => observer.side === viewer && isCombatant(observer)
+      && distance(observer.position, unit.position) <= WOODLAND_SPOT_RANGE
+      && hasLineOfSight(state, observer.position, unit.position, terrain))
+}
+
+function prepareWoodlandAmbushes(state: BattleState, terrain?: BattleTerrain): void {
+  if (!terrain?.forestAt) return
+  for (const unit of state.units) {
+    if (!isCombatant(unit) || !inWoodlandCover(state, unit, terrain)) delete unit.ambushReady
+    else if (!unit.ambushReady && !battleUnitVisibleTo(state, unit, opposite(unit.side), terrain)) unit.ambushReady = true
+  }
+}
+
 function inRange(state: BattleState, unit: BattleUnit, enemy: BattleUnit, terrain?: BattleTerrain, range = attackRange(unit)): boolean {
-  return isPresent(enemy) && distance(unit.position, enemy.position) <= range + EPSILON
+  const gap = distance(unit.position, enemy.position)
+  return isPresent(enemy) && gap <= range + EPSILON
+    && (gap <= MELEE_RANGE || battleUnitVisibleTo(state, enemy, unit.side, terrain))
     && hasLineOfSight(state, unit.position, enemy.position, terrain)
 }
 
@@ -240,7 +267,7 @@ function prepareOrder(state: BattleState, unit: BattleUnit, order: BattleOrder, 
     case 'attack': {
       if (unit.kind === 'S') return null
       const enemy = state.units.find(({ id }) => id === order.targetId)
-      if (!enemy || enemy.side === unit.side || !isPresent(enemy)) return null
+      if (!enemy || enemy.side === unit.side || !isPresent(enemy) || !battleUnitVisibleTo(state, enemy, unit.side, terrain)) return null
       destination = enemy.position
       if (!inRange(state, unit, enemy, terrain)) path = findBattleRoute(state, unit.position, destination, terrain)
       break
@@ -354,9 +381,18 @@ function draftAIOrder(state: BattleState, unit: BattleUnit, terrain?: BattleTerr
     && distance(unit.destination, state.spec.gate.courtyard) <= EPSILON) return null
   if (unit.order.type === 'attack') {
     const { targetId } = unit.order
-    if (state.units.some((enemy) => enemy.id === targetId && isPresent(enemy))) return null
+    if (state.units.some((enemy) => enemy.id === targetId && isPresent(enemy) && battleUnitVisibleTo(state, enemy, unit.side, terrain))) return null
   } else if (state.tick % TICKS_PER_SECOND !== 1) return null
-  const opponents = state.units.filter((enemy) => enemy.side !== unit.side && isPresent(enemy))
+  const opponents = state.units.filter((enemy) => enemy.side !== unit.side && isPresent(enemy)
+    && battleUnitVisibleTo(state, enemy, unit.side, terrain))
+  if (!opponents.length && terrain?.forestAt && state.spec.meeting) {
+    if (unit.order.type === 'move' && unit.path.length) return null
+    const axis = state.spec.approach
+    const across = tangent(axis)
+    const slot = state.units.filter(({ side }) => side === unit.side).indexOf(unit)
+    const point = add(state.spec.meeting, add(scale(axis, distance(unit.position, state.spec.meeting) < 32 ? 43 : 0), scale(across, (slot % 5 - 2) * 9)))
+    return prepareOrder(state, unit, { type: 'move', to: point }, terrain)
+  }
   const near = opponents.sort((a, b) => distance(unit.position, a.position) - distance(unit.position, b.position) || compareBattleIds(a, b))
   let best: QueuedOrder | null = null
   let cost = Infinity
@@ -449,7 +485,9 @@ function travel(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): 
       continue
     }
     const heading = direction(unit.position, waypoint)
-    const surface = battleTravelCost(state, add(unit.position, scale(heading, Math.min(remaining / 2, 0.3))), terrain)
+    const nextGround = add(unit.position, scale(heading, Math.min(remaining / 2, 0.3)))
+    const surface = battleTravelCost(state, nextGround, terrain)
+      * (unit.kind === 'R' && terrain?.forestAt?.(nextGround) ? 1.65 : 1)
     const stride = Math.min(remaining, budget / surface)
     if (stride <= EPSILON) {
       waitForPassage(state, unit, terrain)
@@ -515,6 +553,11 @@ function progressUnit(state: BattleState, unit: BattleUnit, terrain?: BattleTerr
       hold(unit)
       return
     }
+    if (!battleUnitVisibleTo(state, enemy, unit.side, terrain)) {
+      if (unit.path.length) travel(state, unit, terrain)
+      else hold(unit)
+      return
+    }
     const contact = closestTarget(state, unit, terrain)
     if (contact) {
       unit.blockedTicks = 0
@@ -562,7 +605,8 @@ function classBonus(kind: LandUnitKind, enemy: LandUnitKind): number {
 }
 
 function clash(state: BattleState, terrain?: BattleTerrain): void {
-  const impacts = new Map<BattleUnit, { damage: number; rear: boolean; sources: number }>()
+  const impacts = new Map<BattleUnit, { damage: number; rear: boolean; sources: number; ambush: boolean }>()
+  const firedFromCover = new Set<BattleUnit>()
   let gateDamage = 0
   for (const unit of state.units) {
     if (!isPresent(unit)) continue
@@ -578,13 +622,22 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     const rear = dot(target.facing, subtract(unit.position, target.position)) < -EPSILON
     const meleeArcher = unit.kind === 'B' && distance(unit.position, target.position) <= MELEE_RANGE
     const base = meleeArcher ? 3 : LAND_UNITS[unit.kind].attack
-    const power = base + classBonus(unit.kind, target.kind) + (rear ? 2 : 0)
+    const wooded = !!terrain?.forestAt?.(unit.position)
+    const cavalry = unit.kind === 'R' && (wooded || terrain?.forestAt?.(target.position))
+    const ambush = unit.ambushReady === true && wooded
+    const power = (base + classBonus(unit.kind, target.kind) + (rear ? 2 : 0) + (ambush ? 4 : 0)) * (cavalry ? 0.68 : 1)
     const damage = Math.max(1, Math.floor(power * (100 + unit.strength) / 200) - LAND_UNITS[target.kind].defense)
-    const total = impacts.get(target) ?? { damage: 0, rear: false, sources: 0 }
+    const total = impacts.get(target) ?? { damage: 0, rear: false, sources: 0, ambush: false }
     total.damage += damage
     total.rear ||= rear
+    total.ambush ||= ambush
     total.sources++
     impacts.set(target, total)
+    if (wooded) firedFromCover.add(unit)
+  }
+  for (const unit of firedFromCover) {
+    delete unit.ambushReady
+    unit.revealedUntil = state.tick + WOODLAND_REVEAL_TICKS
   }
   for (const [unit, impact] of impacts) {
     const damage = Math.min(unit.strength, Math.max(0, impact.damage - unit.shield))
@@ -592,7 +645,7 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     if (!damage) continue
     unit.strength -= damage
     const previousMorale = unit.morale
-    const loss = Math.ceil(0.75 * damage) + (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0)
+    const loss = Math.ceil(0.75 * damage) + (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0) + (impact.ambush ? 4 : 0)
     unit.morale -= loss
     if (unit.strength > 0 && unit.rally && !unit.rallied && (unit.kind === 'L' || unit.kind === 'P') && previousMorale > 50 && unit.morale <= 50) {
       unit.morale += 4
@@ -657,6 +710,7 @@ export function stepBattle(state: BattleState, terrain?: BattleTerrain, aiSides:
   }
   for (const unit of [...state.units].sort(compareBattleIds)) progressUnit(state, unit, terrain)
   for (const unit of state.units) if (isPresent(unit)) stopAtContact(state, unit, terrain)
+  prepareWoodlandAmbushes(state, terrain)
   if (state.tick % CLASH_TICKS === 0) clash(state, terrain)
   checkOutcome(state)
   return state

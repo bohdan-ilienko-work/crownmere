@@ -12,33 +12,43 @@ import { synchronizeRealmCargo } from './realm-transport';
 import type { RealmArmy, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective } from './realm-objective';
 import { cityFieldCapacity } from './realm-development';
+import { realmEventWitnesses } from './realm-intel';
 
 export function captureRealmCity(state: RealmState, city: RealmCity, attacker: RealmArmy, eventId: string): void {
+  transferRealmCity(state, city, attacker.faction, eventId, attacker);
+}
+
+export function transferRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy): void {
   const previous = city.owner;
   const occupant = state.armies.find(({ id }) => id === city.armyId);
-  if (occupant) retreatAfterBattle(state, occupant, attacker.position, attacker.id, true, attacker.lastApproach);
-  city.owner = attacker.faction;
+  if (occupant && attacker) retreatAfterBattle(state, occupant, attacker.position, attacker.id, true, attacker.lastApproach);
+  city.owner = faction;
+  delete city.loyalty;
+  delete city.agentInfluenceRound;
+  delete city.agentProtectedThrough;
   if (city.development) city.development.project = null;
   city.garrison = makeGarrison(city.id, 50, city.development);
   city.armyId = null;
   city.siegeArmyId = null;
   city.servicesBlocked = true;
   city.servicesTurn = 0;
-  clearRealmSiege(state, attacker);
   state.blockades = state.blockades.filter(({ portId }) => portId !== city.id);
   if (state.freeBlockade?.portId === city.id) delete state.freeBlockade;
-  const used = cityFieldCapacity(city);
-  if (attacker.units.length > 0 && attacker.units.length <= used) {
-    city.armyId = attacker.id;
-    attacker.cityId = city.id;
-    attacker.position = province(city.id).gate;
+  if (attacker) {
+    clearRealmSiege(state, attacker);
+    if (attacker.units.length > 0 && attacker.units.length <= cityFieldCapacity(city)) {
+      city.armyId = attacker.id;
+      attacker.cityId = city.id;
+      attacker.position = province(city.id).gate;
+    }
+    attacker.movement = 0;
   }
-  attacker.movement = 0;
-  noteRealm(state, 'capture', `${province(city.id).name} меняет владельца.`, attacker.faction);
-  recordCapture(state.diplomacy, previous, attacker.faction, eventId);
+  noteRealm(state, 'capture', `${province(city.id).name} меняет владельца.`, faction,
+    realmEventWitnesses(state, province(city.id).gate, faction, previous));
+  recordCapture(state.diplomacy, previous, faction, eventId);
 
-  const claimant = realmFaction(state, attacker.faction)!;
-  if (holdsRealmObjective(state, attacker.faction)) claimant.streakSince ??= state.log.length;
+  const claimant = realmFaction(state, faction)!;
+  if (holdsRealmObjective(state, faction)) claimant.streakSince ??= state.log.length;
   evictRealmGuests(state);
   if (!previous) return;
   const previousFaction = realmFaction(state, previous)!;
@@ -131,7 +141,7 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   }
   state.applied.push(pending.id);
   noteRealm(state, 'battle', `Сухопутная встреча завершена${city ? ` · ${province(city.id).name}` : ''}.`, winner,
-    [pending.attackerFaction, pending.defenderFaction ?? 0]);
+    realmEventWitnesses(state, pending.point, pending.attackerFaction, pending.defenderFaction));
 }
 
 export function applyRealmLandResult(state: RealmState, battle: BattleState): string | undefined {

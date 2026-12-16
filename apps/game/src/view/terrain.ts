@@ -3,7 +3,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import {
   atlas, cityCourtyard, crossingOutline, crossings, imperialCapitalId, lakeShoalWidth, landCost, landscape, tributaryWidth,
-  waterCost, willowThickets, worldCoastlines, worldContinents, type Point,
+  waterCost, willowThickets, worldCoastlines, worldLandmasses, type Point,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 
@@ -21,6 +21,9 @@ const palette = {
 const continentalGround = {
   west: { base: '#768C68', moist: '#9CA97C' },
   east: { base: '#A09369', moist: '#B9AD7A' },
+  cedar: { base: '#778A64', moist: '#A4A877' },
+  amber: { base: '#9C8D65', moist: '#B4A778' },
+  crags: { base: '#857E68', moist: '#8E9180' },
 };
 
 const biomeColors = {
@@ -50,7 +53,7 @@ function intersects(a: BoardBounds, b: BoardBounds) {
 }
 
 const forestAreas = landscape.forests.map((forest) => ({ ...forest, bounds: extents(forest.ring) }));
-const landAreas = worldContinents.map(({ id, ring }) => ({ id, ring, bounds: extents(ring) }));
+const landAreas = worldLandmasses.map(({ id, ring }) => ({ id, ring, bounds: extents(ring) }));
 const decorWindow = { origin: [0, 0] as const, size: atlas.coordinates.dimensions };
 
 function forestAt(point: Point, forests: typeof forestAreas) {
@@ -100,8 +103,8 @@ function landTriangles(outline: readonly Point[]): Triangle[] {
   return triangles;
 }
 
-const landPieces = worldContinents.flatMap(({ ring, factionIds }) => landTriangles(ring)
-  .map((triangle) => ({ triangle, bounds: extents(triangle), factionIds })));
+const landPieces = worldLandmasses.flatMap(({ ring, id }) => landTriangles(ring)
+  .map((triangle) => ({ triangle, bounds: extents(triangle), id })));
 
 function limitPolygon(subject: readonly Point[], clip: readonly Point[]) {
   const direction = Math.sign(areaOf(clip));
@@ -151,7 +154,7 @@ function provinceBorders(surface: Surface, bounds: BoardBounds) {
       const edge = [ring[index], ring[(index + 1) % ring.length]] as const;
       const edgeBounds = extents(edge);
       for (const piece of visible) {
-        if (!piece.factionIds.includes(province.sector) || !intersects(edgeBounds, piece.bounds)) continue;
+        if (piece.id !== province.landmassId || !intersects(edgeBounds, piece.bounds)) continue;
         const line = limitLine(...edge, piece.triangle);
         if (line) surface.ribbon(line, 0.60, 0.028, '#697957');
       }
@@ -166,8 +169,8 @@ export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: 
     const shade = colors.get(province.id);
     if (!shade) continue;
     const provinceBounds = extents(province.unclippedLandCell);
-    for (const { triangle, bounds: pieceBounds, factionIds } of landPieces) {
-      if (!factionIds.includes(province.sector) || !intersects(provinceBounds, pieceBounds)) continue;
+    for (const { triangle, bounds: pieceBounds, id } of landPieces) {
+      if (id !== province.landmassId || !intersects(provinceBounds, pieceBounds)) continue;
       const cell = limitPolygon(triangle, province.unclippedLandCell);
       if (cell.length >= 3) surface.polygon(cell, 0.033, shade);
     }
@@ -180,6 +183,23 @@ export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: 
 function groundTiles(surface: Surface, bounds: BoardBounds) {
   const { minX, minY, maxX, maxY } = bounds;
   surface.quad([minX, minY, 0], [maxX, minY, 0], [maxX, maxY, 0], [minX, maxY, 0], palette.water);
+  const swell = 65;
+  const anchor = (x: number, y: number) => {
+    const random = rng(x * 887 + y * 179 + 43);
+    return [x + swell * (random() - 0.5) * 0.48, y + swell * (random() - 0.5) * 0.48, 0.001] as const;
+  };
+  for (let x = Math.floor(minX / swell) * swell - swell; x <= maxX + swell; x += swell) {
+    for (let y = Math.floor(minY / swell) * swell - swell; y <= maxY + swell; y += swell) {
+      const random = rng(x * 731 + y * 1531 + 41);
+      const light = 0.975 + 0.038 * Math.sin(x * 0.004 + y * 0.012) + random() * 0.05;
+      const a = anchor(x, y);
+      const b = anchor(x + swell, y);
+      const c = anchor(x + swell, y + swell);
+      const d = anchor(x, y + swell);
+      surface.triangle(a, b, d, tint(palette.water, light));
+      surface.triangle(b, c, d, tint(palette.water, light + random() * 0.018));
+    }
+  }
   for (const { id, ring, bounds: area } of landAreas) {
     if (!intersects({ minX: minX - 18, minY: minY - 18, maxX: maxX + 18, maxY: maxY + 18 }, area)) continue;
     const edge = joinRing(ring);

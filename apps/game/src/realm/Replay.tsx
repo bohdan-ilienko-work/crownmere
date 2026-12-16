@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
-  atlas, BATTLE_TICK_MS, createBattleReplay, landCost, NAVAL_CIRCLE_RADIUS, stepBattleReplay, tacticalToWorld, terrainBlocksSight,
+  atlas, BATTLE_TICK_MS, createBattleReplay, landCost, NAVAL_CIRCLE_RADIUS, stepBattleReplay, tacticalToWorld, terrainBlocksSight, worldForestAt,
 } from "@crownmere/simulation";
 import type { BattleSide, Point, ReplayCombat } from "@crownmere/simulation";
 import { Icon } from "../icons";
@@ -62,6 +62,7 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
   const cursor = useMemo(() => {
     const city = gate && atlas.provinces.find(({ gate: point }) => Math.hypot(point[0] - gate[0], point[1] - gate[1]) < 0.0001);
     const terrain = opening.kind === "land" ? {
+      forestAt: (point: Point) => worldForestAt(tacticalToWorld(point, field)),
       blocksSight: (from: readonly [number, number], to: readonly [number, number]) =>
         terrainBlocksSight(tacticalToWorld(from, field), tacticalToWorld(to, field)),
       costAt: (point: readonly [number, number]) => landCost(tacticalToWorld(point, field), {

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { atlas, imperialCapitalId, provinceAt } from './atlas';
+import { atlas, imperialCapitalId, provinceAt, relocateEasternPoint } from './atlas';
 import { autoResolveBattle } from './battle';
 import { declareWar, getDiplomaticPair } from './diplomacy';
 import { autoResolveNavalBattle } from './naval';
@@ -20,16 +20,16 @@ it('starts the authored factions and pays an opening ledger once', () => {
   expect(selectRealmOpponents(1, [], 1)).toEqual([4]);
   expect(selectRealmOpponents(1, [2], 2)).toEqual([2, 4]);
   const duel = createRealm({ player: 1, opponentCount: 1 });
-  expect(duel.cities.filter(({ owner }) => owner === null)).toHaveLength(18);
+  expect(duel.cities.filter(({ owner }) => owner === null)).toHaveLength(41);
   expect(duel.queue).toEqual([1, 4]);
   expect(duel.factions[0]).toMatchObject({ gold: 357, reserves: 101, turns: 1 });
   expect(duel.factions[1]).toMatchObject({ gold: 260, reserves: 55, turns: 0 });
   expect(nextRealmOpener(duel)).toBe(4);
   const tutorial = createRealm({ player: 1, tutorial: true });
-  expect(tutorial.cities.filter(({ owner }) => owner === null)).toHaveLength(20);
+  expect(tutorial.cities.filter(({ owner }) => owner === null)).toHaveLength(43);
   expect(tutorial.factions[0]).toMatchObject({ gold: 338, reserves: 79, turns: 1 });
   const all = createRealm({ player: 6 });
-  expect(all.cities.filter(({ owner }) => owner === null)).toHaveLength(3);
+  expect(all.cities.filter(({ owner }) => owner === null)).toHaveLength(26);
   expect(all.armies).toHaveLength(6);
   expect(all.fleets).toHaveLength(6);
 });
@@ -57,7 +57,7 @@ it('shares the naval and land recruitment order in a port', () => {
 });
 
 it('returns losses from the authored Willow Ford assault, applying capture once', () => {
-  let duel = createRealm({ player: 1, opponentCount: 1 });
+  let duel = createRealm({ player: 1, tutorial: true });
   const army = duel.armies[0];
   const city = atlas.provinces[2];
   const plan = planRealmMarch(duel, army.id, city.gate)!;
@@ -156,7 +156,7 @@ it('keeps a neutral port blockade through a round boundary', () => {
   let duel = createRealm({ player: 1, opponentCount: 1 });
   const neutralPort = atlas.provinces.find(({ id }) => id === 'P05')!;
   const fleet = duel.fleets[0];
-  fleet.position = [485, 215];
+  fleet.position = relocateEasternPoint([485, 215]);
   duel = act(duel, { type: 'blockade', fleetId: fleet.id, portId: neutralPort.id });
   duel = act(duel, { type: 'end-turn' });
   duel = act(duel, { type: 'end-turn' });
@@ -190,7 +190,7 @@ it('evicts a guest army before declaring war on its former passage partner', () 
   const guest = duel.armies[0];
   duel.cities[0].armyId = null;
   guest.cityId = null;
-  guest.position = [515, 205];
+  guest.position = relocateEasternPoint([515, 205]);
   expect(duel.cities.find(({ id }) => id === provinceAt(guest.position)?.id)?.owner).toBe(2);
   duel = act(duel, { type: 'war', target: 2, confirmBreach: true });
   const expelled = duel.armies.find(({ id }) => id === guest.id)!;
@@ -214,17 +214,21 @@ it('forecasts only observed commerce, applies bot trade evaluation and retains a
   let state = createRealm({ player: 1, opponents: [2, 3] });
   expect(declareWar(state.diplomacy, 3, 2).ok).toBe(true);
   const interceptor = state.fleets.find(({ faction }) => faction === 3)!;
-  interceptor.position = [485, 215];
+  interceptor.position = relocateEasternPoint([485, 215]);
   refreshRealmSight(state);
+  expect(forecastRealmTrade(state, 2, 1).voyages).toEqual([]);
+  const pair = getDiplomaticPair(state.diplomacy, 1, 2)!;
+  pair.treaties.push({ kind: 'trade', signedRound: 1 });
   expect(forecastRealmTrade(state, 2, 1).portIncome).toBe(25);
+  pair.treaties.pop();
   expect(forecastRealmTrade(state, 2).portIncome).toBe(0);
-  expect(realmAgreementForecast(state, 2, 1, 'trade').openPorts).toMatchObject({ 1: 1, 2: 0 });
+  expect(realmAgreementForecast(state, 2, 1, 'trade').openPorts).toMatchObject({ 1: 0, 2: 0 });
   state = act(state, { type: 'offer', target: 2, treaty: 'trade' });
   expect(getDiplomaticPair(state.diplomacy, 1, 2)?.treaties).toEqual([]);
   state = act(state, { type: 'end-turn' });
   const settled = state.factions.find(({ id }) => id === 2)!.ledger;
   expect(settled).toMatchObject({ portIncome: 0, voyages: [{ portId: 'P05', reason: 'intercepted' }], round: 1 });
-  state.fleets.find(({ faction }) => faction === 3)!.position = [425, 219];
+  state.fleets.find(({ faction }) => faction === 3)!.position = relocateEasternPoint([425, 219]);
   expect(realmIncome(state, 2).portIncome).toBe(25);
   expect(state.factions.find(({ id }) => id === 2)!.ledger).toBe(settled);
 });
@@ -234,7 +238,7 @@ it('records a blockade from naval victory and keeps port service closed for the 
   state = act(state, { type: 'war', target: 2 });
   const ourFleet = state.fleets[0];
   const otherFleet = state.fleets[1];
-  ourFleet.position = [485, 215];
+  ourFleet.position = relocateEasternPoint([485, 215]);
   ourFleet.ships = [{ id: 'barge', kind: 'barge', condition: 100 }, ...ourFleet.ships];
   otherFleet.retreated = true;
   otherFleet.ships = [{ id: 'swift', kind: 'swift', condition: 100 }];
@@ -315,9 +319,9 @@ it('retains a fleet trapped at a captured dock and returns it after its route op
   const victim = state.fleets.find(({ faction }) => faction === 2)!;
   const previous = { commanderId: victim.commanderId, ships: victim.ships };
   const first = state.fleets.find(({ faction }) => faction === 1)!;
-  first.position = [485, 215];
+  first.position = relocateEasternPoint([485, 215]);
   const encircling = [first.id, ...([[494, 211], [494, 219]] as const).map((position, index) =>
-    buildRealmFleet(state, 1, position, [{ id: `block-ship-${index}`, kind: 'boat', condition: 100 }]).id)];
+    buildRealmFleet(state, 1, relocateEasternPoint(position), [{ id: `block-ship-${index}`, kind: 'boat', condition: 100 }]).id)];
   const city = state.cities.find(({ id }) => id === 'P05')!;
   const nearest = atlas.provinces.find(({ id }) => id === city.id)!;
   const invader = state.armies.find(({ faction }) => faction === 1)!;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atlas, waterCost } from './atlas';
+import { atlas, relocateEasternPoint, waterCost } from './atlas';
 import type { Point } from './atlas';
 import {
   applyNavalResult, autoResolveNavalBattle, calculateTrade, canBlockade, clearInvalidBlockades, createNavalBattle, deployNavalShip,
@@ -183,7 +183,7 @@ describe('fleets on the authored atlas', () => {
   it('pays every unobstructed port, suppresses 25 + 8 while blocked, and leaves mere interception separate', () => {
     for (const port of capitalDocks) expect(calculateTrade(port.owner!, capitalDocks, [], war, []).portIncome).toBe(25);
     const partner = (_a: number, b: number) => b === 3;
-    const blockader = fleet('frog', 1, [485, 215]);
+    const blockader = fleet('frog', 1, relocateEasternPoint([485, 215]));
     expect(calculateTrade(2, capitalDocks, [], war, [], partner)).toMatchObject({ income: 33, portIncome: 25, treatyIncome: 8 });
     expect(canBlockade(blockader, zlatoplesk, 2, war, [blockader])).toBeNull();
     const intercepted = calculateTrade(2, capitalDocks, [blockader], war, [], partner);
@@ -194,7 +194,7 @@ describe('fleets on the authored atlas', () => {
   });
 
   it('sets at most one blockade after a port battle, or retreats the loser from its prebattle position', () => {
-    const frogs = fleet('frog', 1, [485, 215], ['barge', 'boat', 'boat']);
+    const frogs = fleet('frog', 1, relocateEasternPoint([485, 215]), ['barge', 'boat', 'boat']);
     const carps = fleet('carp', 2, zlatoplesk.dock, ['swift']);
     const encounter = prepareNavalEncounter('port', frogs, carps, war, { portId: zlatoplesk.id })!;
     expect(encounter.spec.ships).toHaveLength(4);
