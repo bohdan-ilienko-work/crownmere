@@ -521,7 +521,33 @@ function foliageMeshes(scene: Scene, material: StandardMaterial, bounds: BoardBo
   }
 }
 
-export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean) {
+export function battleBackdrop(bounds: BoardBounds, aspect: number, tilt: number): BoardBounds {
+  const width = bounds.maxX - bounds.minX;
+  const height = bounds.maxY - bounds.minY;
+  // Reserve enough painted terrain for a live landscape/portrait resize at the same camera scale.
+  const wide = Math.max(3, Math.min(5, aspect));
+  const tall = Math.min(0.45, Math.max(0.25, aspect));
+  const marginX = Math.max(24, (height * wide * tilt * 1.08 - width) / 2 + width * 0.1);
+  const marginY = Math.max(24, (width * 1.08 / (tall * tilt) - height) / 2 + height * 0.1);
+  return { minX: bounds.minX - marginX, minY: bounds.minY - marginY,
+    maxX: bounds.maxX + marginX, maxY: bounds.maxY + marginY };
+}
+
+function tacticalPerimeter(surface: Surface, { minX, minY, maxX, maxY }: BoardBounds) {
+  const corners: readonly Point[] = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]];
+  for (let index = 0; index < corners.length; index += 1) {
+    const [x, y] = corners[index];
+    const [nextX, nextY] = corners[(index + 1) % corners.length];
+    const length = Math.hypot(nextX - x, nextY - y);
+    const [dx, dy] = [(nextX - x) / length, (nextY - y) / length];
+    for (let travel = 0; travel < length; travel += 5.6) {
+      const end = Math.min(travel + 2.4, length);
+      surface.ribbon([[x + dx * travel, y + dy * travel], [x + dx * end, y + dy * end]], 0.15, 0.176, '#D7CFAD');
+    }
+  }
+}
+
+export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean, arena?: BoardBounds) {
   const surface = new Surface(bounds);
   groundTiles(surface, bounds);
   waterAndRoads(surface, campaign);
@@ -532,7 +558,12 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   drawCrossings(surface, bounds);
   if (isWithin(atlas.water.beacon, bounds, 55)) drawBeacon(surface);
   const gates = cityModels(surface, scene, material, bounds);
+  if (arena) tacticalPerimeter(surface, arena);
   surface.mesh('Crownmere atlas terrain', scene, material).freezeWorldMatrix();
-  foliageMeshes(scene, material, bounds, campaign);
+  const decor = arena ? {
+    minX: Math.max(bounds.minX, arena.minX - 40), minY: Math.max(bounds.minY, arena.minY - 38),
+    maxX: Math.min(bounds.maxX, arena.maxX + 40), maxY: Math.min(bounds.maxY, arena.maxY + 38),
+  } : bounds;
+  foliageMeshes(scene, material, decor, campaign);
   return gates;
 }

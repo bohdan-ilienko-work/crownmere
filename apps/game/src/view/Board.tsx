@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Camera } from '@babylonjs/core/Cameras/camera';
 import { Engine } from '@babylonjs/core/Engines/engine';
@@ -11,7 +11,7 @@ import { atlas, type Point } from '@crownmere/simulation';
 import { Actors, markerPoint, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
-import { drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
+import { battleBackdrop, drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
 
 export type { BoardBounds, BoardMarker };
 
@@ -47,6 +47,7 @@ const tilt = 48 * Math.PI / 180;
 const cos = Math.cos(tilt);
 const sin = Math.sin(tilt);
 const customBackground = new Color4(0.085, 0.149, 0.133, 1);
+const tacticalBackground = new Color4(0.53, 0.57, 0.40, 1);
 const dragThreshold = 8;
 const cityTypes = new Map(atlas.provinces.map(({ id, type }) => [id, type]));
 const factionSigns = ['○', '◒', '⌄', '⊤', '◩', '◎', '≈'];
@@ -179,7 +180,7 @@ class BoardView {
       throw new Error('WebGL 2');
     }
     this.scene = new Scene(this.engine);
-    this.scene.clearColor = customBackground;
+    this.scene.clearColor = mode === 'campaign' ? customBackground : tacticalBackground;
     this.scene.skipPointerMovePicking = true;
     this.scene.detachControl();
     this.camera = new FreeCamera('Orthographic board camera', new Vector3(), this.scene);
@@ -189,7 +190,10 @@ class BoardView {
     this.scene.activeCamera = this.camera;
     const material = boardMaterial(this.scene);
     this.actors = new Actors(this.scene, material);
-    this.gates = drawTerrain(this.scene, material, bounds, mode === 'campaign');
+    const tactical = mode === 'battle';
+    const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
+    const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
+    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined);
 
     this.resize = new ResizeObserver(this.onResize);
     this.resize.observe(canvas);
@@ -649,6 +653,8 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
   const [message, setMessage] = useState<string | null>(null);
   const { minX, minY, maxX, maxY } = bounds;
   const [centerX, centerY] = center ?? [];
+  const localMarkers = useMemo(() => mode === 'campaign' ? markers : markers.filter(({ point }) =>
+    isWithin(point, { minX, minY, maxX, maxY })), [mode, markers, minX, minY, maxX, maxY]);
 
   useLayoutEffect(() => {
     onSelectRef.current = onSelect;
@@ -686,8 +692,8 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
   }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics]);
 
   useLayoutEffect(() => {
-    view.current?.setData(markers, route, paused, tradeRoute, tradeRouteOpen);
-  }, [mode, minX, minY, maxX, maxY, markers, route, paused, tradeRoute, tradeRouteOpen]);
+    view.current?.setData(localMarkers, route, paused, tradeRoute, tradeRouteOpen);
+  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, tradeRoute, tradeRouteOpen]);
 
   useLayoutEffect(() => {
     view.current?.setOwnership(ownership);
@@ -699,7 +705,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
         aria-label={mode === 'campaign' ? 'Карта плёса. Стрелки перемещают камеру, плюс и минус меняют масштаб.' :
           'Поле боя. Стрелки перемещают камеру, плюс и минус меняют масштаб.'} />
       <div style={labelsStyle} aria-hidden="true">
-        {markers.filter((marker) => marker.label && marker.kind !== 'unit').map((marker) => (
+        {localMarkers.filter((marker) => marker.label && marker.kind !== 'unit').map((marker) => (
           <span key={marker.id} style={markerStyle(marker)} ref={(element) => {
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);

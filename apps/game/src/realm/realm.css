@@ -133,8 +133,8 @@
 }
 .realm-hint p { margin: 5px 0; color: var(--hint); }
 .realm-hint button { display: inline-flex; width: auto; padding: 3px 6px; margin: 3px 3px 0 0; }
-.realm-combat { height: 100dvh; position: relative; min-height: 0; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-.realm-combat-board { position: absolute; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.realm-combat { height: 100dvh; position: relative; min-height: 0; overflow: hidden; }
+.realm-combat-board { position: absolute; inset: 0; }
 .combat-top { z-index: 2; position: absolute; top: max(5px, env(safe-area-inset-top)); left: max(5px, env(safe-area-inset-left)); right: max(5px, env(safe-area-inset-right)); display: flex; gap: 5px; align-items: flex-start; pointer-events: none; }
 .combat-objective { display: grid; gap: 3px; min-height: 44px; align-content: center; padding: 5px 9px; background: #142e2bee; border: 1px solid #648268; border-radius: 8px; color: var(--ink); font-size: var(--realm-label); }
 .combat-objective > span { color: var(--hint); font-size: .88em; }
@@ -142,7 +142,8 @@
 .combat-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; padding: 2px; border-radius: 7px; background: #142e2be8; pointer-events: auto; }
 .combat-tools .realm-button { min-width: 44px; width: auto; padding-inline: 7px; }
 .battle-clock-digits { padding: 4px 7px; color: var(--gold); font-variant-numeric: tabular-nums; font-size: clamp(12px, 2vw, 20px); font-weight: 700; }
-.combat-touch { position: absolute; z-index: 2; bottom: max(4px, env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: calc(100% - 14px); }
+.combat-touch { position: absolute; z-index: 2; bottom: max(4px, env(safe-area-inset-bottom)); left: max(7px, env(safe-area-inset-left)); right: max(7px, env(safe-area-inset-right)); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.combat-touch > * { pointer-events: auto; }
 .combat-orders, .combat-cards { max-width: 100%; }
 .combat-cards .unit-card { min-width: 63px; }
 .combat-cards .unit-card span { min-width: 0; }
@@ -207,7 +208,6 @@
   .realm-map-bottom { bottom: 4px; }
   .realm-map-tools .realm-button, .realm-map-bottom .realm-button { padding: 4px 6px; }
   .round-order > span { display: none; }
-  .realm-combat-board { bottom: calc(62px + env(safe-area-inset-bottom)); }
   .combat-tools .realm-button { padding-inline: 4px; }
   .combat-tools .realm-button > span { display: none; }
   .combat-objective { padding: 4px 5px; gap: 1px; }
