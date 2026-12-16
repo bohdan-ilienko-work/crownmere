@@ -86,3 +86,18 @@ it('recruits a fifth independent field army when the frontier has no support', (
   expect(recruited.error).toBeUndefined();
   expect(recruited.state.armies.filter(({ faction }) => faction === state.turn)).toHaveLength(5);
 });
+
+it('starts one affordable core-city project while preserving gold for the army', () => {
+  const state = createRealm({ player: 2 });
+  const faction = state.factions.find(({ id }) => id === state.turn)!;
+  faction.gold = 800;
+  faction.stock = { food: 80, timber: 80, stone: 80, iron: 80 };
+  const action = chooseRealmBotAction(state);
+  expect(action).toMatchObject({ type: 'build-city', cityId: 'P01' });
+  const result = actRealm(state, action);
+  expect(result.error).toBeUndefined();
+  const town = result.state.cities.find(({ id }) => id === 'P01')!;
+  expect(town.development?.project).toBeTruthy();
+  expect(result.state.factions.find(({ id }) => id === state.turn)!.gold).toBeGreaterThanOrEqual(140);
+  expect(chooseRealmBotAction(result.state).type).not.toBe('build-city');
+});

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { atlas, provinceAt } from './atlas';
+import { atlas, imperialCapitalId, provinceAt } from './atlas';
 import { autoResolveBattle } from './battle';
 import { declareWar, getDiplomaticPair } from './diplomacy';
 import { autoResolveNavalBattle } from './naval';
@@ -20,13 +20,16 @@ it('starts the authored factions and pays an opening ledger once', () => {
   expect(selectRealmOpponents(1, [], 1)).toEqual([4]);
   expect(selectRealmOpponents(1, [2], 2)).toEqual([2, 4]);
   const duel = createRealm({ player: 1, opponentCount: 1 });
-  expect(duel.cities.filter(({ owner }) => owner === null)).toHaveLength(20);
+  expect(duel.cities.filter(({ owner }) => owner === null)).toHaveLength(18);
   expect(duel.queue).toEqual([1, 4]);
-  expect(duel.factions[0]).toMatchObject({ gold: 338, reserves: 79, turns: 1 });
+  expect(duel.factions[0]).toMatchObject({ gold: 357, reserves: 101, turns: 1 });
   expect(duel.factions[1]).toMatchObject({ gold: 260, reserves: 55, turns: 0 });
   expect(nextRealmOpener(duel)).toBe(4);
+  const tutorial = createRealm({ player: 1, tutorial: true });
+  expect(tutorial.cities.filter(({ owner }) => owner === null)).toHaveLength(20);
+  expect(tutorial.factions[0]).toMatchObject({ gold: 338, reserves: 79, turns: 1 });
   const all = createRealm({ player: 6 });
-  expect(all.cities.filter(({ owner }) => owner === null)).toHaveLength(12);
+  expect(all.cities.filter(({ owner }) => owner === null)).toHaveLength(3);
   expect(all.armies).toHaveLength(6);
   expect(all.fleets).toHaveLength(6);
 });
@@ -41,7 +44,7 @@ it('rotates the first faction even when the last actor receives consecutive turn
 });
 
 it('shares the naval and land recruitment order in a port', () => {
-  let duel = createRealm({ player: 1, opponentCount: 1 });
+  let duel = createRealm({ player: 1, tutorial: true });
   const capital = duel.armies.find(({ faction }) => faction === 1)!;
   duel = act(duel, { type: 'recruit-ship', cityId: 'P01', kind: 'barge' });
   expect(duel.factions[0]).toMatchObject({ gold: 238, reserves: 69 });
@@ -96,7 +99,7 @@ it('runs the deterministic bot and preserves its progress through a JSON round t
 });
 
 it('pays a deficit only after disbanding enough parts and never repeats revenue', () => {
-  let duel = createRealm({ player: 1, opponentCount: 1 });
+  let duel = createRealm({ player: 1, tutorial: true });
   const faction = duel.factions[0];
   const farm = duel.cities.find(({ id }) => id === 'P04')!;
   for (const city of duel.cities) if (city.owner === 1) city.owner = null;
@@ -115,12 +118,16 @@ it('pays a deficit only after disbanding enough parts and never repeats revenue'
   expect(duel.factions[0].ledger?.landUpkeep).toBe(17);
 });
 
-it('requires five full round checks even if only one faction remains', () => {
+it('requires the mainland palace and five full round checks even if only one faction remains', () => {
   let duel = createRealm({ player: 1, opponentCount: 1 });
   duel.factions[1].eliminated = true;
   duel.armies = duel.armies.filter(({ faction }) => faction === 1);
   duel.fleets = duel.fleets.filter(({ faction }) => faction === 1);
   duel.cities.forEach((city, index) => { city.owner = index < 10 ? 1 : null; });
+  duel = act(duel, { type: 'end-turn' });
+  expect(duel.factions[0].streak).toBe(0);
+  duel.cities[0].owner = null;
+  duel.cities.find(({ id }) => id === imperialCapitalId)!.owner = 1;
   for (let round = 1; round <= 4; round++) {
     duel = act(duel, { type: 'end-turn' });
     expect(duel.phase).toBe('orders');
@@ -132,11 +139,24 @@ it('requires five full round checks even if only one faction remains', () => {
   expect(duel.winner).toBe(1);
 });
 
+it('resets the victory run when the palace falls even if ten other provinces are held', () => {
+  const duel = createRealm({ player: 1, opponents: [4] });
+  const palace = duel.cities.find(({ id }) => id === imperialCapitalId)!;
+  duel.cities.slice(0, 10).forEach((city) => { city.owner = 1; });
+  palace.owner = 1;
+  const faction = duel.factions[0];
+  faction.streak = 4;
+  faction.streakSince = 1;
+  captureRealmCity(duel, palace, duel.armies.find(({ faction }) => faction === 4)!, 'palace-test');
+  expect(duel.cities.filter(({ owner }) => owner === 1)).toHaveLength(10);
+  expect(faction).toMatchObject({ streak: 0, streakSince: null });
+});
+
 it('keeps a neutral port blockade through a round boundary', () => {
   let duel = createRealm({ player: 1, opponentCount: 1 });
   const neutralPort = atlas.provinces.find(({ id }) => id === 'P05')!;
   const fleet = duel.fleets[0];
-  fleet.position = neutralPort.dock!;
+  fleet.position = [485, 215];
   duel = act(duel, { type: 'blockade', fleetId: fleet.id, portId: neutralPort.id });
   duel = act(duel, { type: 'end-turn' });
   duel = act(duel, { type: 'end-turn' });
@@ -146,20 +166,21 @@ it('keeps a neutral port blockade through a round boundary', () => {
 
 it('resets the tenth-city run when a province is lost before the end of the round', () => {
   let duel = createRealm({ player: 1, opponentCount: 1 });
-  duel.cities.forEach((city, index) => { if (index < 10) city.owner = 1; });
+  duel.cities.forEach((city, index) => { if (index < 9 || city.id === imperialCapitalId) city.owner = 1; });
   const faction = duel.factions[0];
   faction.streak = 4;
   faction.streakSince = 1;
-  const victim = duel.cities[9];
+  const victim = duel.cities[8];
   victim.garrison.forEach((unit) => { unit.strength = 0; });
   duel = act(duel, { type: 'war', target: 4 });
   duel = act(duel, { type: 'end-turn' });
   const invader = duel.armies.find(({ faction }) => faction === 4)!;
-  invader.position = atlas.provinces[9].gate;
+  invader.position = atlas.provinces[8].gate;
   invader.cityId = null;
   duel = act(duel, { type: 'assault', armyId: invader.id, cityId: victim.id });
   expect(duel.factions[0]).toMatchObject({ streak: 0, streakSince: null });
-  expect(duel.cities[9].owner).toBe(4);
+  expect(victim.id).not.toBe(imperialCapitalId);
+  expect(duel.cities.find(({ id }) => id === victim.id)?.owner).toBe(4);
 });
 
 it('evicts a guest army before declaring war on its former passage partner', () => {
@@ -169,7 +190,7 @@ it('evicts a guest army before declaring war on its former passage partner', () 
   const guest = duel.armies[0];
   duel.cities[0].armyId = null;
   guest.cityId = null;
-  guest.position = [500, 198];
+  guest.position = [515, 205];
   expect(duel.cities.find(({ id }) => id === provinceAt(guest.position)?.id)?.owner).toBe(2);
   duel = act(duel, { type: 'war', target: 2, confirmBreach: true });
   const expelled = duel.armies.find(({ id }) => id === guest.id)!;
@@ -180,8 +201,8 @@ it('evicts a guest army before declaring war on its former passage partner', () 
 
 it('finds legal initial positions on a shore-facing encounter after the regular formation meets the lake', () => {
   const duel = createRealm({ player: 1, opponents: [2] });
-  const attacker = { ...duel.armies[0], position: [448.9932037, 174.4421673] as const, cityId: null };
-  const defender = { ...duel.armies[1], position: [448.2959578, 166.4726097] as const, cityId: null };
+  const attacker = { ...duel.armies[0], position: [41.742620060024414, 145.93978790983041] as const, cityId: null };
+  const defender = { ...duel.armies[1], position: [49.742620060024414, 145.93978790983041] as const, cityId: null };
   const encounter = prepareRealmLandBattle(duel, 'shore-contact', attacker, 'field', defender)!;
   expect(encounter.battle.units).toHaveLength(8);
   const terrain = realmBattleTerrain(encounter);

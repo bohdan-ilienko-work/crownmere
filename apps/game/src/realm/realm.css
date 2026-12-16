@@ -92,13 +92,7 @@
 .realm-stat span { color: var(--muted); }
 .realm-gold { color: var(--gold); }
 .realm-hud .icon-button { min-width: 44px; margin-left: auto; }
-.beacon-meter {
-  display: flex; gap: 6px; align-items: center; padding: 4px 5px; border: 0; background: transparent;
-  white-space: nowrap; color: var(--hint); font-size: var(--realm-label);
-}
-.beacon-lights { display: flex; align-items: center; gap: 3px; }
-.beacon-lights i { width: 9px; height: 9px; border: 1px solid #789181; background: #263d35; border-radius: 2px; }
-.beacon-lights i[data-lit=true] { border-color: var(--banner); background: var(--banner); box-shadow: 0 0 8px var(--banner); }
+.palace-meter { color: var(--gold); }
 
 .realm-theater { position: absolute; inset: 0; overflow: hidden; }
 .realm-campaign-map, .realm-combat-board { position: absolute; inset: 0; overflow: hidden; isolation: isolate; background: #162923; }
@@ -263,14 +257,14 @@
   .start-setup .faction-picks .realm-button { display: flex; flex-direction: column; gap: 2px; padding: 2px; font-size: 9px; }
 }
 @media (max-width: 620px) {
-  .round-order, .realm-stat span, .beacon-meter > span:first-child { display: none; }
+  .round-order, .realm-stat span { display: none; }
   .realm-hud-faction { min-width: 65px; }
 }
 @media (orientation: portrait) and (max-width: 620px) {
   .realm-context { width: min(55vw, 256px); }
   .realm-footer .save-status { font-size: 9px; }
   .realm-hud { gap: 2px; }
-  .realm-stat, .beacon-meter { padding-inline: 2px; }
+  .realm-stat { padding-inline: 2px; }
 }
 .deficit-confirm { margin-top: 8px; }
 

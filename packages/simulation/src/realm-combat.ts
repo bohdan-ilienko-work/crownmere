@@ -8,14 +8,18 @@ import type { Fleet, NavalBattleResult, Ship } from './naval';
 import { atWar, cityCount, distance, landRetreatOptions, prepareRealmLandBattle, province, realmBattleTerrain, realmFaction } from './realm-land';
 import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGarrison, noteRealm, noteRealmBlockade,
   realmPorts, relocateRealmPortFleet, removeRealmArmy, removeRealmFleet } from './realm-turn';
+import { synchronizeRealmCargo } from './realm-transport';
 import type { RealmArmy, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
+import { holdsRealmObjective } from './realm-objective';
+import { cityFieldCapacity } from './realm-development';
 
 export function captureRealmCity(state: RealmState, city: RealmCity, attacker: RealmArmy, eventId: string): void {
   const previous = city.owner;
   const occupant = state.armies.find(({ id }) => id === city.armyId);
   if (occupant) retreatAfterBattle(state, occupant, attacker.position, attacker.id, true, attacker.lastApproach);
   city.owner = attacker.faction;
-  city.garrison = makeGarrison(city.id, 50);
+  if (city.development) city.development.project = null;
+  city.garrison = makeGarrison(city.id, 50, city.development);
   city.armyId = null;
   city.siegeArmyId = null;
   city.servicesBlocked = true;
@@ -23,7 +27,7 @@ export function captureRealmCity(state: RealmState, city: RealmCity, attacker: R
   clearRealmSiege(state, attacker);
   state.blockades = state.blockades.filter(({ portId }) => portId !== city.id);
   if (state.freeBlockade?.portId === city.id) delete state.freeBlockade;
-  const used = province(city.id).type === 'capital' ? 6 : 7;
+  const used = cityFieldCapacity(city);
   if (attacker.units.length > 0 && attacker.units.length <= used) {
     city.armyId = attacker.id;
     attacker.cityId = city.id;
@@ -34,12 +38,12 @@ export function captureRealmCity(state: RealmState, city: RealmCity, attacker: R
   recordCapture(state.diplomacy, previous, attacker.faction, eventId);
 
   const claimant = realmFaction(state, attacker.faction)!;
-  if (cityCount(state, attacker.faction) >= 10) claimant.streakSince ??= state.log.length;
+  if (holdsRealmObjective(state, attacker.faction)) claimant.streakSince ??= state.log.length;
   evictRealmGuests(state);
   if (!previous) return;
   const previousFaction = realmFaction(state, previous)!;
   const count = cityCount(state, previous);
-  if (count < 10) {
+  if (!holdsRealmObjective(state, previous)) {
     previousFaction.streak = 0;
     previousFaction.streakSince = null;
   }
@@ -204,6 +208,7 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
     }
   }
   state.blockades = updated.blockades;
+  synchronizeRealmCargo(state);
   state.pending = null;
   state.phase = 'orders';
   const winner = result.winner === 'attacker' ? pending.attackerFaction : result.winner === 'defender' ? pending.defenderFaction : null;

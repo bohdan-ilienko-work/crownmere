@@ -12,8 +12,9 @@ export interface BoardMarker {
   point: Point;
   label?: string;
   color: string;
-  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'beacon';
+  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark';
   faction?: number | null;
+  imperial?: boolean;
   radius?: number;
   side?: 'friendly' | 'enemy';
   selected?: boolean;
@@ -76,12 +77,6 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     surface.disc(origin, 1.09, 0.3, color, 8);
     if (selected) surface.ribbon(joinRing(ring(2.6, 14)), 0.2, 0.32, ivory);
     standard(surface, color, 0.92, marker.faction);
-  } else if (kind === 'beacon') {
-    for (let light = 0; light < 5; light += 1) {
-      const x = (light - 2) * 0.63;
-      const shade = light < (marker.strength ?? 0) ? color : '#4C5036';
-      surface.box([x, 1.99], 0.44, 0.19, 9.18, 9.70, shade);
-    }
   } else if (marker.radius) {
     surface.ribbon(joinRing(ring(marker.radius, 36)), 0.24, 0.39, color);
     for (let index = 0; index < 12; index += 1) {
@@ -213,7 +208,7 @@ interface Actor {
 }
 
 function glyphKey(marker: BoardMarker) {
-  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.kind === 'beacon' ? marker.strength : ''}/${marker.count === 1}`;
+  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.count === 1}`;
 }
 
 export function markerPoint(marker: BoardMarker): Point {

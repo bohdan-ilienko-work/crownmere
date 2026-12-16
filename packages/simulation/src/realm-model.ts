@@ -1,8 +1,10 @@
 import type { BattleWindow, LandRoute, Point, Province } from './atlas';
 import type { BattleSpec, BattleState, LandUnitKind } from './battle';
+import { canEnterLand, diplomaticStatus } from './diplomacy';
 import type { Agreement, DiplomacyState, PeaceTreaty } from './diplomacy';
 import type { HeroBranch, HeroRoster } from './heroes';
 import type { Blockade, Fleet, NavalBattleResult, NavalEncounter, ShipKind, TradeVoyage } from './naval';
+import type { CityDevelopment, CityProjectRequest, ProvinceCommodity, ProvinceStock } from './realm-development';
 
 export type RealmDifficulty = 'calm' | 'current' | 'flood';
 
@@ -24,6 +26,7 @@ export interface RealmArmy {
   id: string;
   faction: number;
   held?: true;
+  embarkedOn?: string;
   position: Point;
   lastApproach?: Point;
   marchPath?: Point[];
@@ -33,6 +36,14 @@ export interface RealmArmy {
   cityId: string | null;
   siegeCityId: string | null;
   units: RealmUnit[];
+}
+
+export function realmArmyOnLand(army: RealmArmy): boolean {
+  return !army.held && !army.embarkedOn;
+}
+
+export function allowsRealmDock(state: Pick<RealmState, 'diplomacy'>, faction: number, owner: number | null): boolean {
+  return owner !== null && (owner === faction || (diplomaticStatus(state.diplomacy, faction, owner) === 'peace' && canEnterLand(state.diplomacy, faction, owner)));
 }
 
 export interface RealmCity {
@@ -48,6 +59,7 @@ export interface RealmCity {
   shipRefillUsed: boolean;
   servicesBlocked: boolean;
   marineBlocked: boolean;
+  development?: CityDevelopment;
 }
 
 export interface RealmLedger {
@@ -58,6 +70,10 @@ export interface RealmLedger {
   landUpkeep: number;
   fleetUpkeep: number;
   net: number;
+  levelIncome?: number;
+  production?: ProvinceStock;
+  supportGold?: number;
+  supportReserves?: number;
   voyages?: TradeVoyage[];
   round?: number;
 }
@@ -71,6 +87,7 @@ export interface RealmFaction {
   eliminated: boolean;
   turns: number;
   ledger: RealmLedger | null;
+  stock?: ProvinceStock;
 }
 
 export interface RealmSighting {
@@ -87,7 +104,7 @@ export interface RealmLogEntry {
   sequence: number;
   round: number;
   faction: number | null;
-  type: 'turn' | 'income' | 'march' | 'recruit' | 'refill' | 'disband' | 'battle' | 'siege' | 'capture' | 'elimination' | 'streak' | 'victory' | 'diplomacy' | 'naval';
+  type: 'turn' | 'income' | 'march' | 'recruit' | 'refill' | 'disband' | 'battle' | 'siege' | 'capture' | 'elimination' | 'streak' | 'victory' | 'diplomacy' | 'naval' | 'construction';
   text: string;
   visibleTo?: number[];
 }
@@ -170,6 +187,8 @@ export type RealmAction =
   | { type: 'sortie'; cityId: string }
   | { type: 'lift-siege'; armyId: string }
   | { type: 'recruit'; cityId: string; kind: LandUnitKind }
+  | { type: 'build-city'; cityId: string; project: CityProjectRequest }
+  | { type: 'trade-commodity'; cityId: string; partnerId: number; commodity: ProvinceCommodity; direction: 'buy' | 'sell' }
   | { type: 'refill'; cityId: string; unitId: string }
   | { type: 'disband'; unitIds: string[] }
   | { type: 'transfer'; armyId: string; unitIds: string[]; targetArmyId?: string; target?: Point; replacementCommander?: string }
@@ -178,6 +197,9 @@ export type RealmAction =
   | { type: 'apply-naval-battle'; result: NavalBattleResult; stayAtPort?: boolean }
   | { type: 'dismiss-report' }
   | { type: 'fleet-march'; fleetId: string; target: Point }
+  | { type: 'embark'; armyId: string; fleetId: string; portId: string; destinationPortId?: string }
+  | { type: 'disembark'; armyId: string; fleetId: string; portId: string }
+  | { type: 'transfer-cargo'; armyId: string; fromFleetId: string; toFleetId: string }
   | { type: 'engage-fleet'; fleetId: string; targetId: string }
   | { type: 'blockade'; fleetId: string; portId: string }
   | { type: 'lift-blockade'; fleetId: string }

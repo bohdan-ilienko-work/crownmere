@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import {
   actRealm, advanceRealmBot, atlas, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
   deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
-  canEnterLand, landCost, nearestWorldPosition, provinceAt, stepBattle, stepNavalBattle, waterCost,
+  canEnterLand, landCost, migrateRealmDevelopment, nearestWorldPosition, provinceAt, stepBattle, stepNavalBattle, waterCost,
   withdrawBattleSide, withdrawNavalSide, worldTerrainVersion,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
@@ -35,9 +35,16 @@ const store = createCheckpointStore<RealmSnapshot>({
   campaignId: (state) => state.campaignId,
   migrate(state, previous) {
     const sameAtlas = previous.map === "crownmere-atlas-v1" || previous.map === String(atlas.version)
-      || previous.map.startsWith(`${atlas.version}-relief-`) || previous.map.startsWith(`${atlas.version}-continents-`);
-    if (!sameAtlas || previous.rules > 1 || state.realm.pending || state.combat) return null;
-    const realm: RealmState = JSON.parse(JSON.stringify(state.realm));
+      || previous.map.startsWith(`${atlas.version}-relief-`) || previous.map.startsWith(`${atlas.version}-continents-`)
+      || previous.map === worldTerrainVersion;
+    if (!sameAtlas || previous.rules > 2 || state.realm.pending || state.combat) return null;
+    const realm = migrateRealmDevelopment(JSON.parse(JSON.stringify(state.realm)) as RealmState);
+    if (previous.rules < 2 && realm.phase !== "finished") {
+      for (const faction of realm.factions) {
+        faction.streak = 0;
+        faction.streakSince = null;
+      }
+    }
     const close = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.1;
     for (const army of realm.armies) {
       if (army.held || Number.isFinite(landCost(army.position))) continue;
@@ -51,12 +58,12 @@ const store = createCheckpointStore<RealmSnapshot>({
           - Math.hypot(b.gate[0] - army.position[0], b.gate[1] - army.position[1]))[0];
       const position = nearestWorldPosition(army.position, available)
         ?? (nearestHome ? nearestWorldPosition(nearestHome.gate, available, 20) : undefined);
-      if (!position) return null;
       for (const city of realm.cities) {
         if (city.armyId === army.id) city.armyId = null;
         if (city.siegeArmyId === army.id) city.siegeArmyId = null;
       }
-      army.position = position;
+      if (position) army.position = position;
+      else army.held = true;
       army.cityId = null;
       army.siegeCityId = null;
       army.movement = 0;
@@ -64,10 +71,13 @@ const store = createCheckpointStore<RealmSnapshot>({
     }
     for (const fleet of realm.fleets) {
       if (fleet.held || Number.isFinite(waterCost(fleet.position))) continue;
-      const position = nearestWorldPosition(fleet.position, (point) => Number.isFinite(waterCost(point))
-        && !realm.fleets.some((other) => !other.held && other.id !== fleet.id && close(point, other.position)));
-      if (!position) return null;
-      fleet.position = position;
+      const available = (point: Point) => Number.isFinite(waterCost(point))
+        && !realm.fleets.some((other) => !other.held && other.id !== fleet.id && close(point, other.position));
+      const homeDock = atlas.provinces.find(({ dock, id }) => dock && realm.cities.some((city) => city.id === id && city.owner === fleet.faction))?.dock;
+      const position = nearestWorldPosition(fleet.position, available)
+        ?? (homeDock ? nearestWorldPosition(homeDock, available, 20) : undefined);
+      if (position) fleet.position = position;
+      else fleet.held = true;
       fleet.movement = 0;
       realm.blockades = realm.blockades.filter(({ fleetId }) => fleetId !== fleet.id);
     }

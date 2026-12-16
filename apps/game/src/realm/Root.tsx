@@ -35,7 +35,6 @@ export function Root() {
     player: realm.player,
     round: realm.round,
     cities: cityCount(realm, realm.player),
-    streak: realm.factions.find(({ id }) => id === realm.player)?.streak ?? 0,
     time: session.save.time,
   };
   return <div className={`realm-root ${settings.largeText ? "realm-large" : ""} ${settings.reducedMotion ? "realm-reduced" : ""}`}>

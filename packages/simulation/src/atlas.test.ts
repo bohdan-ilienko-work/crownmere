@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   atlas, battleWindow, cityCourtyard, clipLineToWindow, clipPolygonToWindow, crossingOutline, crossings,
-  findLandRoute, landCost, limitRoute, nearestWorldPosition, provinceAt, tacticalToWorld, waterCost, willowBridge, willowFord,
-  worldCauseways, worldContinentAt, worldContinents, worldIslands, worldToTactical,
+  findLandRoute, imperialCapitalId, landCost, limitRoute, nearestWorldPosition, portLandingPoint, provinceAt,
+  startingRealmProvinces, tacticalToWorld, waterCost, willowBridge, willowFord, worldContinentAt, worldContinents, worldToTactical,
 } from './atlas';
 import type { Point } from './atlas';
 import { findWaterRoute } from './naval-navigation';
@@ -12,9 +12,9 @@ describe('campaign atlas', () => {
     expect(atlas.provinces).toHaveLength(24);
     expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(6);
     expect(atlas.factions).toHaveLength(6);
-    expect(atlas.roads).toHaveLength(30);
+    expect(atlas.roads).toHaveLength(28);
     expect(atlas.provinces.every((city) => provinceAt(city.gate)?.id === city.id)).toBe(true);
-    expect(provinceAt(atlas.water.beacon)).toBeUndefined();
+    expect(provinceAt([360, 270])).toBeUndefined();
     expect(provinceAt([326, 102])?.id).toBe('P01'); // Exactly between P01 and P02.
   });
 
@@ -44,7 +44,7 @@ describe('campaign atlas', () => {
     expect(limitRoute(route, 0).points).toEqual([point]);
   });
 
-  it('routes around an impassable river segment and rejects an unreachable island', () => {
+  it('routes around an impassable river segment and rejects destinations in the open sea', () => {
     const start: Point = [389, 80];
     const end: Point = [407, 80];
     const route = findLandRoute(start, end)!;
@@ -59,17 +59,27 @@ describe('campaign atlas', () => {
         expect(landCost([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])).toBeLessThan(Infinity);
       }
     }
-    expect(findLandRoute(start, atlas.water.beacon)).toBeNull();
+    expect(findLandRoute(start, [360, 270])).toBeNull();
   });
 
   it('places the six states on two continents and keeps every authored capital connected to its towns', () => {
     expect(worldContinents.map(({ factionIds }) => factionIds)).toEqual([[1, 5, 6], [2, 3, 4]]);
-    expect(worldIslands.length).toBeGreaterThan(2);
+    expect(atlas.factions.map(({ id }) => startingRealmProvinces(id).length)).toEqual([3, 4, 3, 3, 4, 4]);
+    const holdings = atlas.factions.flatMap(({ id }) => startingRealmProvinces(id));
+    expect(holdings).not.toContain(imperialCapitalId);
+    expect(holdings).not.toContain('P03');
     for (const city of atlas.provinces) {
       expect(worldContinentAt(city.gate)?.factionIds).toContain(city.sector);
       expect(provinceAt(city.gate)?.id).toBe(city.id);
+      expect(cityCourtyard(city).every((point) => worldContinentAt(point) === worldContinentAt(city.gate))).toBe(true);
       if (city.dock) {
         expect(waterCost(city.dock)).toBeLessThan(Infinity);
+        const landing = portLandingPoint(city);
+        expect(landing).toBeDefined();
+        expect(provinceAt(landing!)?.id).toBe(city.id);
+        expect(landCost(landing!)).toBeLessThan(Infinity);
+        expect(waterCost(landing!)).toBe(Infinity);
+        expect(findLandRoute(landing!, city.gate)).not.toBeNull();
         expect(atlas.water.tradeEntrances.some(({ point }) => findWaterRoute(city.dock!, point) !== null)).toBe(true);
       } else {
         const capital = atlas.provinces.find(({ sector, dock }) => sector === city.sector && dock)!;
@@ -78,19 +88,19 @@ describe('campaign atlas', () => {
     }
   });
 
-  it('opens both maritime channels without closing either land bridge', () => {
-    for (const bridge of worldCauseways) {
-      const road = atlas.roads.find(({ id }) => id === bridge.onRoad)!;
-      const [a, b] = bridge.centerline;
-      const center: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      expect(worldContinentAt(center)).toBeUndefined();
-      expect(landCost(center)).toBe(road.costPerStep);
-      expect(waterCost(center)).toBeLessThan(Infinity);
-      expect(findLandRoute(road.centerline[0], road.centerline.at(-1)!)).not.toBeNull();
+  it('keeps the continents disconnected on foot and the full strait navigable', () => {
+    const gate = (id: string) => atlas.provinces.find((province) => province.id === id)!.gate;
+    for (const { from, to } of atlas.roads) expect(worldContinentAt(gate(from))).toBe(worldContinentAt(gate(to)));
+    expect(findLandRoute(gate('P03'), gate('P06'))).toBeNull();
+    expect(findLandRoute(gate('P18'), gate('P15'))).toBeNull();
+    const westPort = atlas.provinces.find(({ id }) => id === 'P21')!.dock!;
+    const eastPort = atlas.provinces.find(({ id }) => id === 'P05')!.dock!;
+    expect(findWaterRoute(westPort, eastPort)).not.toBeNull();
+    expect(findWaterRoute([479, 4], [219, 596])).not.toBeNull();
+    for (const [mouth, depth] of [[450, 100], [181, 400]]) {
+      for (let x = mouth; x <= mouth + 100; x += 2) expect(waterCost([x, depth])).toBeLessThan(Infinity);
     }
-    const bay: Point = [360, 220];
-    expect(findWaterRoute([479, 4], bay)).not.toBeNull();
-    expect(findWaterRoute([219, 537], bay)).not.toBeNull();
+    expect(waterCost([360, 270])).toBe(1);
     expect(landCost([479, 4])).toBe(Infinity);
     const moved = nearestWorldPosition([479, 4], (point) => worldContinentAt(point) !== undefined && Number.isFinite(landCost(point)));
     expect(moved).toBeDefined();
@@ -113,7 +123,7 @@ describe('battle terrain', () => {
     const field = battleWindow(center);
     expect(field).toEqual({ origin: [0, 0], size: [120, 90] });
     expect(worldToTactical(center, field)).toEqual([72, 120]);
-    expect(battleWindow([719, 539], 2)).toEqual({ origin: [540, 405], size: [180, 135] });
+    expect(battleWindow([839, 599], 2)).toEqual({ origin: [660, 465], size: [180, 135] });
     expect(battleWindow(willowBridge, 1).size).toEqual([150, 112.5]);
   });
 

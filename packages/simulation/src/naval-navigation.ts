@@ -10,9 +10,9 @@ export const NAVAL_RETREAT_DISTANCE = 24;
 const EPSILON = 1e-8;
 
 export const NAVAL_SHIPS = {
-  boat: { name: 'Лодка', gold: 65, reserves: 6, upkeep: 4, speed: 14, weight: 1, pressure: 5 },
-  barge: { name: 'Баржа', gold: 100, reserves: 10, upkeep: 7, speed: 10, weight: 2, pressure: 4 },
-  swift: { name: 'Стриж', gold: 85, reserves: 8, upkeep: 6, speed: 22, weight: 1, pressure: 3 },
+  boat: { name: 'Лодка', gold: 65, reserves: 6, upkeep: 4, transport: 2, speed: 14, weight: 1, pressure: 5 },
+  barge: { name: 'Баржа', gold: 100, reserves: 10, upkeep: 7, transport: 4, speed: 10, weight: 2, pressure: 4 },
+  swift: { name: 'Стриж', gold: 85, reserves: 8, upkeep: 6, transport: 1, speed: 22, weight: 1, pressure: 3 },
 } as const;
 
 export type ShipKind = keyof typeof NAVAL_SHIPS;
@@ -27,11 +27,17 @@ export interface Fleet {
   id: string;
   faction: number;
   held?: true;
+  transportPortId?: string;
   position: Point;
+  marchPath?: Point[];
   movement: number;
   retreated: boolean;
   ships: Ship[];
   commanderId: string;
+}
+
+export function fleetTransportCapacity(fleet: Pick<Fleet, 'ships'>): number {
+  return fleet.ships.reduce((total, { kind, condition }) => total + (condition > 0 ? NAVAL_SHIPS[kind].transport : 0), 0);
 }
 
 export interface Blockade {

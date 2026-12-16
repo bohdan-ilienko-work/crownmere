@@ -80,9 +80,9 @@ interface BoardChoices {
 }
 
 function labelPriority(marker: BoardMarker) {
-  const priority = { city: 50, gate: 45, army: 40, beacon: 35, fleet: 30, landmark: 20, unit: 0 }[marker.kind];
+  const priority = { city: 50, gate: 45, army: 40, fleet: 30, landmark: 20, unit: 0 }[marker.kind];
   // The main crossing should stay legible if two landmarks share a row.
-  return priority + (marker.selected ? 100 : 0) + (marker.id === 'bridge' ? 2 : 0);
+  return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : 0) + (marker.id === 'bridge' ? 2 : 0);
 }
 
 function overlap(a: LabelBox, b: LabelBox) {
@@ -577,6 +577,7 @@ class BoardView {
     const ground = marker.kind === 'fleet' ? 0 : boardSurfaceHeight(position);
     const point = this.pixelAt(position, ground + (marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : 0));
     if (marker.kind === 'army' || marker.kind === 'gate') return [point[0], point[1] - 9];
+    if (marker.imperial) return [point[0] - Math.min(48, this.width * 17 / this.worldWidth), point[1] + 14];
     return [point[0], point[1] + 8];
   }
 
@@ -589,7 +590,7 @@ class BoardView {
     for (const { marker, label, width, height } of labels) {
       const [x, y] = this.labelPosition(marker);
       const type = marker.kind === 'city' ? cityTypes.get(marker.id) : undefined;
-      const hasDetail = this.worldWidth < 430 || !type || type === 'capital' || marker.selected;
+      const hasDetail = this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.selected;
       const inFrame = x >= 0 && x <= this.width && y >= -6 && y < this.height;
       const box = inFrame && hasDetail ? this.placeLabel(x, y, width, height, marker.kind) : undefined;
       label.style.visibility = box ? 'visible' : 'hidden';
@@ -896,7 +897,8 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);
           }}>
-            {marker.kind === 'city' || marker.faction != null ? <span style={{ color: marker.selected ? '#334031' : marker.color,
+            {marker.imperial ? <span style={{ color: marker.selected ? '#334031' : '#F3CC79' }}>♜</span>
+              : marker.kind === 'city' || marker.faction != null ? <span style={{ color: marker.selected ? '#334031' : marker.color,
               fontSize: 13, lineHeight: '12px', textShadow: 'none' }}>{factionSigns[marker.faction ?? 0] ?? factionSigns[0]}</span> :
               <span style={{ display: 'inline-block', width: 5, height: 5, background: marker.color, transform: 'rotate(45deg)' }} />}
             {marker.label}

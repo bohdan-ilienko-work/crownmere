@@ -1,32 +1,56 @@
-import { landCost } from './atlas';
+import { imperialCapitalId, landCost, worldContinentAt } from './atlas';
 import type { Point } from './atlas';
+import type { LandUnitKind } from './battle';
 import { AGREEMENTS, agreementAvailability, evaluateAgreement, getDiplomaticPair, warAvailability } from './diplomacy';
 import { availableSkills, nextBotSkillBranch } from './heroes';
-import { canBlockade, NAVAL_SHIPS, navalContact, planFleetApproach } from './naval';
+import { canBlockade, findWaterRoute, fleetDockedAt, NAVAL_SHIPS, navalContact, planFleetApproach } from './naval';
+import type { Fleet, NavalPort } from './naval';
 import { atWar, cityCount, CONTACT_RANGE, directLegal, distance, planRealmMarch, province, realmArmyInContact, realmFaction } from './realm-land';
-import { realmRecruitOptions } from './realm-model';
+import { canAffordCityProject, cityDevelopment, cityFieldCapacity, cityProjectQuote, cityRecruitQuote, cityRecruitmentRequirement } from './realm-development';
+import type { CityProjectRequest } from './realm-development';
+import { allowsRealmDock, realmArmyOnLand, realmRecruitOptions } from './realm-model';
+import { HOSTILE_LANDING_COST, planRealmDisembark, planRealmSeaPassage, realmEmbarkProblem, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad } from './realm-transport';
 import type { RealmAction, RealmArmy, RealmCity, RealmState } from './realm-model';
 import { fleetAtPort, realmAgreementForecast, realmPorts } from './realm-turn';
 
 const END: RealmAction = { type: 'end-turn' };
 const values = { capital: 50, marketTown: 40, settlement: 35, hamlet: 30 };
 
+function palaceObjective(city: RealmCity, armyStrength: number, defended: number | undefined, holdings: number): number {
+  if (city.id !== imperialCapitalId || armyStrength < Math.max(330, (defended ?? 240) * 1.35)) return 0;
+  return holdings >= 8 ? 24 : 12;
+}
+
 function relieveDeficit(state: RealmState): RealmAction {
   const faction = realmFaction(state, state.turn)!;
   const ledger = faction.ledger!;
   const groups = state.armies.filter((army) => army.faction === state.turn);
   const expenses = [
-    ...groups.flatMap((group) => group.units.map((unit) => ({ id: unit.id, cost: realmRecruitOptions[unit.kind].upkeep, preserve: unit.kind !== 'S' && group.units.filter(({ kind }) => kind !== 'S').length <= 1 }))),
-    ...state.fleets.filter((fleet) => fleet.faction === state.turn).flatMap((fleet) => fleet.ships.map((ship) => ({ id: ship.id, cost: NAVAL_SHIPS[ship.kind].upkeep, preserve: false }))),
+    ...groups.flatMap((group) => group.units.map((unit) => ({
+      id: unit.id, fleet: null, cost: realmRecruitOptions[unit.kind].upkeep,
+      preserve: unit.kind !== 'S' && group.units.filter(({ kind }) => kind !== 'S').length <= 1,
+    }))),
+    ...state.fleets.filter((fleet) => fleet.faction === state.turn).flatMap((fleet) => fleet.ships.map((ship) => ({
+      id: ship.id, fleet, cost: NAVAL_SHIPS[ship.kind].upkeep, preserve: false,
+    }))),
   ].sort((a, b) => Number(a.preserve) - Number(b.preserve) || b.cost - a.cost || a.id.localeCompare(b.id));
   let unpaid = ledger.landUpkeep + ledger.fleetUpkeep - faction.gold;
-  const unitIds: string[] = [];
-  for (const expense of expenses) {
-    if (unpaid <= 0) break;
-    unpaid -= expense.cost;
-    unitIds.push(expense.id);
+  const unitIds = new Set<string>();
+  for (let pass = 0; pass < 2 && unpaid > 0; pass++) {
+    for (const expense of expenses) {
+      if (unpaid <= 0) break;
+      if (unitIds.has(expense.id)) continue;
+      if (expense.fleet) {
+        const ships = expense.fleet.ships.filter(({ id }) => id !== expense.id && !unitIds.has(id));
+        const stillLoaded = realmFleetCargo(state, expense.fleet.id).reduce((total, { units }) =>
+          total + units.filter(({ id }) => !unitIds.has(id)).length, 0);
+        if (stillLoaded > realmFleetTransportCapacity({ ships })) continue;
+      }
+      unpaid -= expense.cost;
+      unitIds.add(expense.id);
+    }
   }
-  return { type: 'disband', unitIds };
+  return { type: 'disband', unitIds: [...unitIds] };
 }
 
 function councilOrder(state: RealmState): RealmAction | undefined {
@@ -35,7 +59,7 @@ function councilOrder(state: RealmState): RealmAction | undefined {
   const neighbors = state.factions.filter(({ id, eliminated }) => id !== state.turn && !eliminated)
     .sort((a, b) => b.streak - a.streak || a.id - b.id);
   if (!(own.length === 1 && own[0].siegeArmyId)) {
-    const projected = projectedWar(state, own.length);
+    const projected = projectedWar(state, own.length) ?? projectedSeaWar(state, own.length);
     if (projected) return projected;
   }
   if (state.botActions === 0 && (state.round + state.turn) % 3 === 0) {
@@ -91,7 +115,8 @@ function projectedWar(state: RealmState, count: number): RealmAction | undefined
       const victoryBonus = Math.max(count === 9 ? 40 : 0, disrupts ? opponent.streak * 15 : 0);
       const conflictCost = notAtWar ? breach ? 25 : 10 : 0;
       const possibleUrgency = notAtWar && disrupts && opponent.streak >= 4 && lowerBound <= army.movement;
-      const base = values[location.type] + victoryBonus - risk - conflictCost;
+      const base = values[location.type] + victoryBonus - risk - conflictCost
+        + palaceObjective(city, ownStrength, garrison === undefined ? undefined : garrison + guard, count);
       const upperBound = base - Math.ceil(lowerBound / 25) * 5 + (possibleUrgency ? 100 : 0);
       if (upperBound <= bestFree || (notAtWar && best && upperBound <= best.score)) continue;
       const examined = consideredByOwner.get(city.owner) ?? 0;
@@ -154,16 +179,21 @@ function provisions(state: RealmState, armies: RealmArmy[], cities: RealmCity[])
   for (const city of available) {
     if (city.recruitUsed) continue;
     const occupying = armies.find(({ id }) => id === city.armyId);
+    const afford = (kind: LandUnitKind) => {
+      const quote = cityRecruitQuote(city, kind, state.tutorial);
+      return !cityRecruitmentRequirement(city, kind, state.tutorial) && faction.gold >= reserve + quote.gold && faction.reserves >= quote.reserves;
+    };
     if (!occupying && recruitFrontier(state, armies, city, threats)) {
-      if (faction.gold >= reserve + 55 && faction.reserves >= 12) return { type: 'recruit', cityId: city.id, kind: 'L' };
+      if (afford('L')) return { type: 'recruit', cityId: city.id, kind: 'L' };
       continue;
     }
-    if (!occupying || occupying.units.length >= (atConflict ? 5 : 3)) continue;
+    if (!occupying || occupying.units.length >= Math.min(cityFieldCapacity(city), atConflict ? 5 : 3)) continue;
     const units = occupying.units;
-    const kind = !units.some(({ kind }) => kind === 'P') ? 'P' : !units.some(({ kind }) => kind === 'B') ? 'B'
+    const preferred = !units.some(({ kind }) => kind === 'P') ? 'P' : !units.some(({ kind }) => kind === 'B') ? 'B'
       : units.length < 3 ? 'L' : units.length >= 4 && !units.some(({ kind }) => kind === 'S') ? 'S' : 'H';
-    const cost = realmRecruitOptions[kind];
-    if (faction.gold >= reserve + cost.gold && faction.reserves >= cost.reserves) return { type: 'recruit', cityId: city.id, kind };
+    const kinds: LandUnitKind[] = [preferred, 'L', 'P'];
+    const kind = kinds.find(afford);
+    if (kind) return { type: 'recruit', cityId: city.id, kind };
   }
 }
 
@@ -192,7 +222,7 @@ function sendGarrisonSupport(state: RealmState, armies: RealmArmy[], cities: Rea
 }
 
 function knownArmyAt(state: RealmState, army: RealmArmy, point: Point): boolean {
-  return state.armies.some((other) => !other.held && other.id !== army.id && distance(other.position, point) < 0.1
+  return state.armies.some((other) => realmArmyOnLand(other) && other.id !== army.id && distance(other.position, point) < 0.1
     && (other.faction === army.faction || state.seen[state.turn]?.some(({ id, visible }) => id === other.id && visible)));
 }
 
@@ -223,16 +253,22 @@ function landOrder(state: RealmState, armies: RealmArmy[]): RealmAction | undefi
     }
     const targets = state.cities.filter((city) => atWar(state, state.turn, city.owner) && (!city.siegeArmyId || city.siegeArmyId === army.id)
       && (!occupied.has(city.id) || city.siegeArmyId === army.id))
-      .sort((a, b) => distance(army.position, province(a.id).gate) - distance(army.position, province(b.id).gate) || a.id.localeCompare(b.id)).slice(0, slots);
+      .sort((a, b) => {
+        const rank = (city: RealmCity) => distance(army.position, province(city.id).gate)
+          - palaceObjective(city, strength, visible.find(({ id }) => id === city.id)?.strength, ownCount);
+        return rank(a) - rank(b) || a.id.localeCompare(b.id);
+      }).slice(0, slots);
     for (const city of targets) {
       const target = province(city.id);
       const range = distance(army.position, target.gate);
       const guards = visible.find(({ id }) => id === city.id)?.strength;
       const hostileArmyId = city.armyId;
       const hostileArmy = visible.find(({ id }) => id === hostileArmyId)?.strength ?? 0;
+      if (city.id === imperialCapitalId && strength < Math.max(330, (guards ?? 320) + hostileArmy)) continue;
       const risk = guards === undefined ? 10 : guards + hostileArmy > strength ? 25 : 0;
       const score = values[target.type] + Math.max(ownCount === 9 ? 40 : 0,
-        city.owner && cityCount(state, city.owner) === 10 ? (realmFaction(state, city.owner)?.streak ?? 0) * 15 : 0) - risk;
+        city.owner && cityCount(state, city.owner) === 10 ? (realmFaction(state, city.owner)?.streak ?? 0) * 15 : 0) - risk
+        + palaceObjective(city, strength, guards === undefined ? undefined : guards + hostileArmy, ownCount);
       if (range <= CONTACT_RANGE + 0.00001 && army.movement + 0.00001 >= 10 && !army.cityId
         && directLegal(army.position, target.gate, (point) => Number.isFinite(landCost(point)))) {
         if (city.gate > 35 && strength < (guards ?? 100) * 1.6 && !city.siegeArmyId) {
@@ -276,8 +312,151 @@ function frontierOrder(state: RealmState, armies: RealmArmy[]): RealmAction | un
   return best?.action;
 }
 
+function constructionOrder(state: RealmState, cities: RealmCity[]): RealmAction | undefined {
+  if (state.tutorial || state.firstOrder || state.botActions > 0) return;
+  const faction = realmFaction(state, state.turn)!;
+  const reserve = Math.max(140, (faction.ledger?.landUpkeep ?? 0) + (faction.ledger?.fleetUpkeep ?? 0) + 90);
+  const threats = observedLandThreats(state);
+  const projects = cities.flatMap((city) => {
+    if (city.servicesBlocked || city.siegeArmyId || city.servicesTurn !== state.turnSerial) return [];
+    const developments = cityDevelopment(city);
+    if (developments.project) return [];
+    const place = province(city.id);
+    const threatened = threats.some(({ position }) => distance(position, place.gate) <= 52);
+    const { level, districts } = developments;
+    const request: CityProjectRequest | undefined = threatened && (districts.walls ?? 0) < 2
+      ? { kind: 'district', district: 'walls' }
+      : place.type === 'capital' && (districts.barracks ?? 0) < 2 ? { kind: 'district', district: 'barracks' }
+      : place.type === 'capital' && (districts.forge ?? 0) === 0 ? { kind: 'district', district: 'forge' } : undefined;
+    if (!request) return [];
+    const preferred = cityProjectQuote(city, request);
+    const project: CityProjectRequest = preferred?.reason && level < 3 ? { kind: 'level' } : request;
+    const quote = cityProjectQuote(city, project);
+    if (!quote || quote.reason || faction.gold - quote.gold < reserve || !canAffordCityProject(faction, quote)) return [];
+    return [{ cityId: city.id, project, priority: threatened ? 2 : 1 }];
+  }).sort((a, b) => b.priority - a.priority || a.cityId.localeCompare(b.cityId));
+  const first = projects[0];
+  return first ? { type: 'build-city', cityId: first.cityId, project: first.project } : undefined;
+}
+
+function harborContinent(port: NavalPort) {
+  return worldContinentAt(province(port.id).gate)?.id;
+}
+
+function opponentFleetVisible(state: RealmState, fleet: Fleet, port: NavalPort): Fleet | undefined {
+  const seen = new Set((state.seen[fleet.faction] ?? []).filter(({ visible }) => visible).map(({ id }) => id));
+  return state.fleets.find((other) => !other.held && seen.has(other.id) && atWar(state, fleet.faction, other.faction)
+    && distance(port.dock, other.position) <= 8 && other.ships.some(({ condition }) => condition > 0));
+}
+
+function navalStrength(fleet: Fleet): number {
+  return fleet.ships.reduce((total, { condition }) => total + condition, 0);
+}
+
+function projectedSeaWar(state: RealmState, holdings: number): RealmAction | undefined {
+  if (state.botActions > 0 || state.round < 4 || holdings < 3) return;
+  const ports = realmPorts(state);
+  let best: { score: number; target: number; breach: boolean } | undefined;
+  for (const origin of ports.filter(({ owner }) => owner === state.turn)) {
+    const fleet = fleetAtPort(state, origin.id, state.turn);
+    const army = state.armies.find((group) => group.cityId === origin.id && realmArmyOnLand(group)
+      && group.units.filter(({ kind }) => kind !== 'S').reduce((total, { strength }) => total + strength, 0) >= 250);
+    if (!fleet || !army || state.blockades.some(({ portId }) => portId === origin.id)
+      || army.units.length > realmFleetTransportCapacity(fleet) || realmFleetTransportLoad(state, fleet.id)) continue;
+    for (const destination of ports) {
+      const target = destination.owner;
+      if (target === null || target === state.turn || harborContinent(origin) === harborContinent(destination)
+        || !warAvailability(state.diplomacy, state.turn, target, true).ok) continue;
+      const lower = distance(origin.dock, destination.dock) + HOSTILE_LANDING_COST - 8;
+      if (lower > fleet.movement + 120) continue;
+      const breach = Boolean(getDiplomaticPair(state.diplomacy, state.turn, target)?.treaties.length);
+      const rival = realmFaction(state, target);
+      const pressure = cityCount(state, target) === 10 ? (rival?.streak ?? 0) * 15 : 0;
+      const base = 40 + (holdings >= 8 ? 20 : 10) + pressure - (breach ? 25 : 10);
+      const defender = opponentFleetVisible(state, fleet, destination);
+      const risk = !defender ? 10 : navalStrength(defender) > navalStrength(fleet) ? 25 : 0;
+      if (base - risk - Math.ceil(lower / 25) * 5 <= (best?.score ?? 0)) continue;
+      const voyage = findWaterRoute(origin.dock, destination.dock);
+      if (!voyage || voyage.cost + HOSTILE_LANDING_COST - 8 > fleet.movement + 120) continue;
+      const score = base - risk - Math.ceil((voyage.cost + HOSTILE_LANDING_COST - 8) / 25) * 5;
+      if (score > (best?.score ?? 0)) best = { score, target, breach };
+    }
+  }
+  return best ? { type: 'war', target: best.target, confirmBreach: best.breach } : undefined;
+}
+
+function ferryDestination(state: RealmState, fleet: Fleet, origin: NavalPort, ports: NavalPort[]): NavalPort | undefined {
+  const home = harborContinent(origin);
+  const overseas = ports.filter((port) => port.id !== origin.id && harborContinent(port) !== home);
+  const opponents = overseas.filter(({ owner }) => atWar(state, fleet.faction, owner));
+  const palace = state.cities.find(({ id }) => id === imperialCapitalId);
+  const palaceContinent = palace && atWar(state, fleet.faction, palace.owner) ? worldContinentAt(province(palace.id).gate)?.id : undefined;
+  if (!opponents.length && (!palaceContinent || palaceContinent === home)) return undefined;
+  const accessible = overseas.filter((port) => {
+    if (allowsRealmDock(state, fleet.faction, port.owner)) return palaceContinent === harborContinent(port)
+      || opponents.some((enemy) => harborContinent(enemy) === harborContinent(port));
+    if (!atWar(state, fleet.faction, port.owner)) return false;
+    const defender = opponentFleetVisible(state, fleet, port);
+    return !defender || navalStrength(fleet) > navalStrength(defender) * 1.15;
+  });
+  return accessible.sort((a, b) => {
+    const ferryWeight = (port: NavalPort) => distance(origin.dock, port.dock) - (allowsRealmDock(state, fleet.faction, port.owner) ? 45 : 0);
+    return ferryWeight(a) - ferryWeight(b) || a.id.localeCompare(b.id);
+  })[0];
+}
+
+function transportOrder(state: RealmState, armies: RealmArmy[], ports: NavalPort[]): RealmAction | undefined {
+  const fleets = state.fleets.filter(({ faction, held, id }) => !held && faction === state.turn && (state.botGroups[id] ?? 0) < 3);
+  for (const fleet of fleets) {
+    const cargo = realmFleetCargo(state, fleet.id);
+    if (!cargo.length) continue;
+    const destinations = ports.filter(({ owner }) => allowsRealmDock(state, fleet.faction, owner) || atWar(state, fleet.faction, owner))
+      .sort((a, b) => Number(b.id === fleet.transportPortId) - Number(a.id === fleet.transportPortId)
+        || distance(fleet.position, a.dock) - distance(fleet.position, b.dock));
+    const army = cargo.find(({ id }) => (state.botGroups[id] ?? 0) < 3);
+    if (!army) continue;
+    for (const port of destinations.slice(0, 3)) {
+      if (planRealmDisembark(state, army.id, fleet.id, port.id)) return { type: 'disembark', armyId: army.id, fleetId: fleet.id, portId: port.id };
+      if (fleet.movement <= 0) break;
+      const defender = opponentFleetVisible(state, fleet, port);
+      if (defender && navalStrength(fleet) <= navalStrength(defender) * 1.15) continue;
+      if (defender && fleet.movement >= 10 && navalContact(fleet, defender, (a, b) => atWar(state, a, b))) {
+        return { type: 'engage-fleet', fleetId: fleet.id, targetId: defender.id };
+      }
+      if (!allowsRealmDock(state, fleet.faction, port.owner) && distance(fleet.position, port.dock) <= 8.00001 && fleet.movement < HOSTILE_LANDING_COST) break;
+      const plan = planRealmSeaPassage(state, fleet, port.dock);
+      if (plan && plan.route.cost > 0.01) return { type: 'fleet-march', fleetId: fleet.id, target: port.dock };
+    }
+  }
+  if (cityCount(state, state.turn) <= 1) return;
+  const staging = armies.filter((army) => army.movement > 0 && !army.siegeCityId && (state.botGroups[army.id] ?? 0) < 3
+    && army.units.filter(({ kind }) => kind !== 'S').reduce((total, { strength }) => total + strength, 0) >= 210);
+  for (const fleet of fleets) {
+    if (realmFleetTransportLoad(state, fleet.id) || realmFleetTransportCapacity(fleet) < 3) continue;
+    const origin = ports.find((port) => fleetDockedAt(fleet, port.dock) && allowsRealmDock(state, fleet.faction, port.owner));
+    if (!origin) continue;
+    const destination = ferryDestination(state, fleet, origin, ports);
+    if (!destination) continue;
+    const gate = province(origin.id).gate;
+    for (const army of staging.filter(({ units }) => units.length <= realmFleetTransportCapacity(fleet))
+      .sort((a, b) => distance(a.position, gate) - distance(b.position, gate)).slice(0, 2)) {
+      if (distance(army.position, gate) < 0.1) {
+        if (!realmEmbarkProblem(state, army.id, fleet.id, origin.id)) {
+          return { type: 'embark', armyId: army.id, fleetId: fleet.id, portId: origin.id, destinationPortId: destination.id };
+        }
+        continue;
+      }
+      if (distance(army.position, gate) > 85) continue;
+      const approach = planRealmMarch(state, army.id, gate);
+      if (approach && !approach.contact && approach.route.cost > 0.01 && !knownArmyAt(state, army, approach.stop)) {
+        return { type: 'march', armyId: army.id, target: gate };
+      }
+    }
+  }
+}
+
 function navalOrder(state: RealmState, ownCities: RealmCity[]): RealmAction | undefined {
-  const fleets = state.fleets.filter((fleet) => !fleet.held && fleet.faction === state.turn && fleet.movement >= 10 && (state.botGroups[fleet.id] ?? 0) < 3);
+  const fleets = state.fleets.filter((fleet) => !fleet.held && fleet.faction === state.turn && !realmFleetTransportLoad(state, fleet.id) && fleet.movement >= 10 && (state.botGroups[fleet.id] ?? 0) < 3);
   const ports = realmPorts(state);
   const war = (a: number, b: number) => atWar(state, a, b);
   for (const fleet of fleets) {
@@ -313,8 +492,15 @@ function navalOrder(state: RealmState, ownCities: RealmCity[]): RealmAction | un
       return { type: 'repair-ship', cityId: city.id, shipId: ship.id };
     }
     const cash = realmFaction(state, state.turn);
-    if (fleet && fleet.ships.length < 3 && !city.recruitUsed && !city.servicesBlocked && cash && cash.gold >= 130 && cash.reserves >= 10
-      && state.factions.some(({ id }) => war(state.turn, id))) return { type: 'recruit-ship', cityId: city.id, kind: 'barge' };
+    const atConflict = state.factions.some(({ id, eliminated }) => !eliminated && war(state.turn, id));
+    if (city.recruitUsed || city.servicesBlocked || !cash || !atConflict) continue;
+    if (fleet && fleet.ships.length < 3 && cash.gold >= 130 && cash.reserves >= 10) return { type: 'recruit-ship', cityId: city.id, kind: 'barge' };
+    const port = ports.find(({ id }) => id === city.id);
+    const dockOccupied = port && state.fleets.some((group) => !group.held && fleetDockedAt(group, port.dock));
+    const localFleets = port && state.fleets.filter((group) => !group.held && group.faction === state.turn && distance(group.position, port.dock) <= 65);
+    if (port && !dockOccupied && !localFleets?.length && cash.gold >= 150 && cash.reserves >= 10) {
+      return { type: 'recruit-ship', cityId: city.id, kind: 'barge' };
+    }
   }
 }
 
@@ -323,7 +509,7 @@ export function chooseRealmBotAction(state: RealmState): RealmAction {
   if (state.botActions >= 16) return END;
   const council = councilOrder(state);
   if (council) return council;
-  const army = state.armies.filter(({ faction }) => faction === state.turn);
+  const army = state.armies.filter((group) => group.faction === state.turn && realmArmyOnLand(group));
   const cities = state.cities.filter(({ owner }) => owner === state.turn);
   const active = new Set([...army, ...state.fleets].filter(({ held, faction }) => !held && faction === state.turn).map(({ id }) => id));
   const hero = state.heroes.heroes.find((candidate) => candidate.factionId === state.turn && candidate.groupId
@@ -337,5 +523,6 @@ export function chooseRealmBotAction(state: RealmState): RealmAction {
   }
   const defense = army.find((group) => group.cityId && group.movement >= 10 && cities.some(({ id, siegeArmyId }) => id === group.cityId && siegeArmyId));
   if (defense?.cityId && cities.length === 1) return { type: 'sortie', cityId: defense.cityId };
-  return sendGarrisonSupport(state, army, cities) ?? provisions(state, army, cities) ?? landOrder(state, army) ?? navalOrder(state, cities) ?? END;
+  return sendGarrisonSupport(state, army, cities) ?? constructionOrder(state, cities) ?? transportOrder(state, army, realmPorts(state))
+    ?? provisions(state, army, cities) ?? landOrder(state, army) ?? navalOrder(state, cities) ?? END;
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { atlas } from "@crownmere/simulation";
+import { atlas, imperialCapitalId } from "@crownmere/simulation";
 import type { RealmConfig } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { Board } from "../view/Board";
@@ -10,7 +10,6 @@ export interface ContinueInfo {
   player: number;
   round: number;
   cities: number;
-  streak: number;
   time: number | null;
 }
 
@@ -46,6 +45,7 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
     point: province.gate,
     label: province.name,
     kind: "city" as const,
+    imperial: province.id === imperialCapitalId,
     color: factionColor(province.sector),
     selected: inspected === province.id,
   }));
@@ -72,10 +72,10 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
       <div className="start-card">
         <div className="brand start-brand">
           <div className="brand-icon"><Icon name="brand" /></div>
-          <div><strong>Коронный плёс</strong><small>ПЯТЬ ОГНЕЙ НА МАЯКЕ</small></div>
+          <div><strong>Коронный плёс</strong><small>ВОЙНА ЗА СТОЛИЦУ</small></div>
         </div>
         {screen !== "setup" ? <div className="start-actions">
-          <h1>Пять огней<br />на маяке</h1>
+          <h1>Война<br />за столицу</h1>
           <div className="action-stack">
             <Button primary={Boolean(save)} disabled={!ready || !save} onClick={resume}><Icon name="play" /> Продолжить</Button>
             <Button primary={!save} disabled={!ready} onClick={() => setScreen("setup")}><Icon name="flag" /> Новая кампания</Button>
@@ -132,7 +132,7 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
         <Button primary onClick={onContinue}>Загрузить точку перед боем</Button></div>
     </Dialog>}
     {pendingNew && <Dialog title="Заменить текущую кампанию?" onClose={() => setPendingNew(null)}>
-      {save ? <p>{factionName(save.player)} · Раунд {save.round} · Городов {save.cities} · Огни {save.streak}/5</p>
+      {save ? <p>{factionName(save.player)} · Раунд {save.round} · Провинций {save.cities}</p>
         : <p>Новая кампания займёт место сохранения на устройстве.</p>}
       {save?.time && <p>Последняя запись {new Date(save.time).toLocaleString("ru")}</p>}
       <div className="action-stack"><Button autoFocus primary onClick={() => {

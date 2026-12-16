@@ -54,6 +54,7 @@ export interface BattleSpec {
     openingWidth?: number
     wallWidth?: number
     depth?: number
+    damageResistance?: number
   }
 }
 
@@ -602,7 +603,9 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     state.logs.push({ type: 'clash', tick: state.tick, unitId: unit.id, strength: unit.strength, morale: unit.morale })
   }
   if (state.gateStrength > 0 && gateDamage > 0) {
-    state.gateStrength = Math.max(0, state.gateStrength - gateDamage)
+    const resistance = Math.max(0, Math.min(0.75, state.spec.gate?.damageResistance ?? 0))
+    const damage = Math.max(1, Math.round(gateDamage * (1 - resistance)))
+    state.gateStrength = Math.max(0, state.gateStrength - damage)
     if (!state.gateStrength) state.logs.push({ type: 'gate-open', tick: state.tick })
   }
 }

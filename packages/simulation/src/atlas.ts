@@ -1,7 +1,7 @@
 import source from './Crownmere-Atlas.json';
-import { buildContinentWorld } from './continent-world';
+import { buildContinentWorld, easternFactions, provinceLandCell, shippingExits, westernFactions, worldDimensions } from './continent-world';
 import { generateLandscape } from './landscape';
-export type { WorldCauseway, WorldContinent } from './continent-world';
+export type { WorldContinent } from './continent-world';
 
 export type Point = readonly [number, number];
 
@@ -32,7 +32,7 @@ interface Tributary {
   bridge: { center: Point; width: number; onRoad: string };
 }
 
-type Atlas = Omit<typeof source, 'coordinates' | 'example' | 'provinces' | 'roads' | 'water'> & {
+type AuthoredAtlas = Omit<typeof source, 'coordinates' | 'example' | 'provinces' | 'roads' | 'water'> & {
   coordinates: Omit<typeof source.coordinates, 'dimensions' | 'windowSizes'> & {
     dimensions: Point;
     windowSizes: readonly Point[];
@@ -45,16 +45,52 @@ type Atlas = Omit<typeof source, 'coordinates' | 'example' | 'provinces' | 'road
   };
   provinces: readonly Province[];
   roads: readonly Road[];
-  water: Omit<typeof source.water, 'lakeOuterRing' | 'beaconIslandRing' | 'beacon' | 'tradeEntrances' | 'tributaries'> & {
+  water: Pick<typeof source.water, 'tradeEntranceNoParkingRadius'> & {
     lakeOuterRing: readonly Point[];
-    beaconIslandRing: readonly Point[];
-    beacon: Point;
-    tradeEntrances: readonly { id: number; point: Point }[];
     tributaries: readonly Tributary[];
   };
 };
 
-export const atlas = source as unknown as Atlas;
+export const imperialCapitalId = 'P11';
+const authored = source as unknown as AuthoredAtlas;
+const mainland = (faction: number) => westernFactions.some((id) => id === faction) ? westernFactions : easternFactions;
+
+export const atlas = {
+  ...authored,
+  coordinates: { ...authored.coordinates, dimensions: worldDimensions },
+  provinceRule: {
+    ...authored.provinceRule,
+    clipping: 'Границы проходят по ближайшим городским воротам на том же материке и заканчиваются на побережье.',
+  },
+  provinces: authored.provinces.map((province): Province => ({
+    ...province,
+    name: province.id === imperialCapitalId ? 'Венечный двор' : province.name,
+    unclippedLandCell: provinceLandCell(province.gate, authored.provinces
+      .filter(({ sector }) => mainland(province.sector).some((id) => id === sector)).map(({ gate }) => gate)),
+  })),
+  roads: authored.roads.filter((road) => {
+    const from = authored.provinces.find(({ id }) => id === road.from);
+    const to = authored.provinces.find(({ id }) => id === road.to);
+    return from && to && mainland(from.sector) === mainland(to.sector);
+  }),
+  water: {
+    tradeEntrances: shippingExits.map((point, index) => ({ id: index + 1, point })),
+    tradeEntranceNoParkingRadius: authored.water.tradeEntranceNoParkingRadius,
+    tributaries: authored.water.tributaries,
+  },
+};
+
+export function startingRealmProvinces(factionId: number): readonly string[] {
+  const faction = atlas.factions.find(({ id }) => id === factionId);
+  if (!faction) return [];
+  const holdings = [...faction.startIfActive];
+  const extra = factionId === 2 || factionId === 5 || factionId === 6 ? ['hamlet', 'marketTown'] : ['hamlet'];
+  for (const kind of extra) {
+    const province = atlas.provinces.find(({ sector, type, id }) => sector === factionId && type === kind && id !== imperialCapitalId);
+    if (province) holdings.push(province.id);
+  }
+  return holdings;
+}
 export const tributaryWidth = 4;
 export const lakeShoalWidth = 5;
 export const willowBridge = atlas.water.tributaries[0].bridge.center;
@@ -283,12 +319,9 @@ function indexRegions<T>(regions: TerrainRegion<T>[]) {
 }
 
 const regionCellSize = 24;
-const worldGeography = buildContinentWorld({ lake: atlas.water.lakeOuterRing, beacon: atlas.water.beaconIslandRing, roads: atlas.roads });
-export const worldContinents = worldGeography.continents;
+export const worldContinents = buildContinentWorld(authored.water.lakeOuterRing);
 export const worldLandmasses = worldContinents.map(({ ring }) => ring);
-export const worldIslands = worldGeography.islands;
-export const worldCoastlines = [...worldLandmasses, ...worldIslands];
-export const worldCauseways = worldGeography.spans;
+export const worldCoastlines = worldLandmasses;
 
 const coastEdges = indexRegions(worldCoastlines.flatMap((ring) => ring.map((a, index) => {
   const b = ring[(index + 1) % ring.length];
@@ -322,15 +355,10 @@ export function worldContinentAt(point: Point) {
   return worldContinents[landIndex(point)];
 }
 
-const spanDecks = indexRegions(worldCauseways.map(({ centerline, width, costPerStep }) => {
-  const deck = crossingOutline({ centerline, width });
-  return { points: deck, value: costPerStep, contains: polygon(deck) };
-}));
-
 export const landscape = generateLandscape({
   width: atlas.coordinates.dimensions[0],
   height: atlas.coordinates.dimensions[1],
-  lake: atlas.water.lakeOuterRing,
+  lake: authored.water.lakeOuterRing,
   roads: atlas.roads.map(({ centerline }) => centerline),
   waterways: atlas.water.tributaries.map(({ centerline }) => centerline),
   settlements: atlas.provinces.map(({ gate }) => gate),
@@ -339,8 +367,8 @@ export const landscape = generateLandscape({
   preserve: atlas.water.tributaries.flatMap(({ bridge, ford }) => [bridge.center, ford.center]),
   ridgeSeeds: [[348, 71], [483, 122], [269, 135], [597, 291], [472, 426], [205, 406], [123, 241]],
 });
-export const previousWorldTerrainVersion = `${atlas.version}-relief-1`;
-export const worldTerrainVersion = `${atlas.version}-continents-2`;
+export const previousWorldTerrainVersion = `${atlas.version}-continents-2`;
+export const worldTerrainVersion = `${atlas.version}-open-sea-3`;
 const rockRegions = indexRegions(landscape.crags.map(({ ring }) => ({
   points: ring, contains: polygon(ring), value: true,
 })));
@@ -396,8 +424,6 @@ export function landCost(point: Point, options: TerrainOptions = {}): number {
   if (options.window && !options.ignoreCourtyards && courtyards(point).some((yard) => (
     !(yard.value === options.cityId && options.gateOpen) && yard.contains(point)
   ))) return Infinity;
-  const deck = spanDecks(point).find((candidate) => candidate.contains(point));
-  if (deck) return deck.value;
   if (landIndex(point) < 0) return Infinity;
   return landRegions(point).find((region) => region.contains(point))?.value ?? 1;
 }
@@ -405,6 +431,17 @@ export function landCost(point: Point, options: TerrainOptions = {}): number {
 export function waterCost(point: Point): number {
   if (!inWorld(point) || landIndex(point) >= 0) return Infinity;
   return coastEdges(point).some((edge) => edge.contains(point)) ? 2 : 1;
+}
+
+export function portLandingPoint(city: Province): Point | undefined {
+  if (!city.dock) return undefined;
+  const length = distance(city.gate, city.dock);
+  for (let inland = 0.25; inland < length; inland += 0.25) {
+    const shore = interpolate(city.dock, city.gate, inland / length);
+    if (landIndex(shore) < 0) continue;
+    const beachhead = interpolate(city.dock, city.gate, Math.min(1, (inland + 1.5) / length));
+    if (Number.isFinite(landCost(beachhead))) return beachhead;
+  }
 }
 
 export function provinceAt(point: Point): Province | undefined {
@@ -550,7 +587,7 @@ function reduceWaypoints(path: Point[], options: TerrainRouteOptions): Point[] {
 export function findLandRoute(start: Point, target: Point, options: TerrainOptions = {}): LandRoute | null {
   const startLand = landIndex(start);
   const targetLand = landIndex(target);
-  if ((startLand >= worldContinents.length || targetLand >= worldContinents.length) && startLand !== targetLand) return null;
+  if (startLand < 0 || targetLand < 0 || startLand !== targetLand) return null;
   return findTerrainRoute(start, target, { window: options.window, costAt: (point) => landCost(point, options), minCost: minLandCost });
 }
 

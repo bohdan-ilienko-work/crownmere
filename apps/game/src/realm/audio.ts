@@ -1,7 +1,7 @@
 import type { Settings } from "./settings";
 
 type Tune = "map" | "land" | "water";
-type Cue = "selected" | "accepted" | "invalid" | "victory" | "signal" | "blockade" | "beacon";
+type Cue = "selected" | "accepted" | "invalid" | "victory" | "signal" | "blockade";
 type Track = "music" | "effects";
 
 const melody = [196, 293.66, 261.63, 329.63, 293.66, 220, 261.63, 293.66];
@@ -191,9 +191,9 @@ export function cue(name: Cue, faction = 1, subject?: string) {
     tone("effects", frequency * voice.response, start + 0.132, 0.12, 0.032, voice.wave);
     return;
   }
-  const pitches = name === "beacon" ? [victory[Math.max(0, Math.min(4, (Number(subject) || 1) - 1))]] : cues[name];
+  const pitches = cues[name];
   for (const [index, frequency] of pitches.entries()) {
     tone("effects", frequency, start + index * 0.105, name === "blockade" || name === "invalid" ? 0.14 : 0.32,
-      0.065, name === "victory" || name === "beacon" ? "triangle" : "sine");
+      0.065, name === "victory" ? "triangle" : "sine");
   }
 }

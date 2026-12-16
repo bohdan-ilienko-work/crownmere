@@ -16,7 +16,6 @@ export const theme = {
 export function factionById(id: number | null | undefined) {
   return atlas.factions.find((faction) => faction.id === id);
 }
-
 export function factionTheme(id: number) {
   return theme[id as keyof typeof theme] ?? theme[1];
 }
@@ -70,12 +69,4 @@ export function Preferences({ settings, toggle }: { settings: Settings; toggle: 
       <span>{labels[key]}</span>
       <input type="checkbox" checked={settings[key]} onChange={() => toggle(key)} />
     </label>)}</div>;
-}
-
-export function Beacon({ value, owner, onClick }: { value: number; owner: number | null; onClick?: () => void }) {
-  return <button type="button" className="beacon-meter" onClick={onClick} aria-label={`Огни маяка: ${value} из 5`}>
-    <span>Маяк</span><span className="beacon-lights" style={{ "--banner": owner ? factionColor(owner) : "#CCDB82" } as React.CSSProperties}>
-      {[0, 1, 2, 3, 4].map((index) => <i key={index} data-lit={index < value} />)}
-    </span>
-  </button>;
 }

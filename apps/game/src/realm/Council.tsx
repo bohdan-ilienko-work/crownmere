@@ -62,15 +62,15 @@ export function Council({ realm, send, close, target }: {
     ? agreement === "peace" || agreement === "truce" : agreement !== "peace" && agreement !== "truce");
   const warClosed = !canAct || (!warOption.ok && warOption.reason !== "confirm-breach");
   const terms: Partial<Record<Agreement, string>> = {
-    trade: "По +8 золота каждой державе при открытом рейсе у обеих сторон. Выплата начнётся со следующей ведомости.",
+    trade: "По +8 золота каждой державе, пока у сторон есть доступный торговый путь. Для морского обмена нужен открытый порт у каждой стороны.",
     nonaggression: "Враждебный приказ потребует отдельного объявления войны и разрыва договора.",
-    passage: "Обе державы могут вести армии через земли друг друга.",
+    passage: "Обе державы могут вести армии через земли друг друга и пользоваться портами для перевозки войск.",
     alliance: "При новом нападении можно призвать союзника на защиту.",
     peace: "Взаимные осады и блокады прекращаются сразу.",
     truce: "Взаимные осады и блокады прекращаются. Перемирие защищает стороны три раунда.",
   };
 
-  return <Dialog title={war ? "Объявление войны" : draft ? agreementNames[draft] : "Совет у Маяка"} onClose={close} compact
+  return <Dialog title={war ? "Объявление войны" : draft ? agreementNames[draft] : "Совет держав"} onClose={close} compact
     footer={war ? <>
       <Button onClick={() => setWar(false)}>Назад</Button>
       <Button primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) setWar(false); }}>Подтвердить войну</Button>
@@ -78,7 +78,7 @@ export function Council({ realm, send, close, target }: {
       <Button onClick={() => setDraft(null)}>Назад</Button>
       <Button primary disabled={!canOffer} onClick={() => { if (send({ type: "offer", target: picked, treaty: draft })) setDraft(null); }}>Предложить</Button>
     </> : undefined}>
-    {!targetRealm ? <p>Другие державы выбыли. Удерживайте десять городов до пятого огня.</p> : <>
+    {!targetRealm ? <p>Другие державы выбыли.</p> : <>
       {!draft && !war && others.length > 1 && <nav className="council-tabs" aria-label="Державы">
         {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id}
           onClick={() => { setPicked(other.id); setDraft(null); setWar(false); }}>
@@ -87,7 +87,7 @@ export function Council({ realm, send, close, target }: {
       </nav>}
       <div className="council-identity">
         <Crest id={picked} size="large" />
-        <div><h3>{factionName(picked)}</h3><span>{statusNames[targetStatus]} · {cityCount(realm, picked)} г. · {targetRealm.streak}/5 огней</span></div>
+        <div><h3>{factionName(picked)}</h3><span>{statusNames[targetStatus]} · {cityCount(realm, picked)} пров.</span></div>
         {pair?.truceThrough !== undefined && <span className="council-truce">До раунда {pair.truceThrough}</span>}
       </div>
       {war ? <div className="council-confirm">

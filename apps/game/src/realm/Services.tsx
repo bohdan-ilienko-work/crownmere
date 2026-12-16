@@ -1,19 +1,96 @@
 import { useState } from "react";
-import { atlas, fleetDockedAt, heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, realmRecruitOptions } from "@crownmere/simulation";
-import type { Fleet, LandUnitKind, RealmArmy, RealmCity, RealmState, ShipKind } from "@crownmere/simulation";
+import {
+  atlas, canAffordCityProject, cityCommodityQuotes, cityDevelopment, cityFieldCapacity, cityFortification, cityProduction,
+  cityProjectName, cityProjectQuote, cityRecruitQuote, cityRecruitmentRequirement, commodityNames, districtTypes, fleetDockedAt,
+  heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, provinceCommodities, provinceStock, realmRecruitOptions,
+} from "@crownmere/simulation";
+import type { CityProjectRequest, Fleet, LandUnitKind, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState, ShipKind, TradeDirection } from "@crownmere/simulation";
 import { Icon, unitIcon } from "../icons";
-import { Button, Crest, Dialog, provinceName } from "./ui";
+import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
 import type { RealmSession } from "./useRealm";
 
 const kinds = Object.keys(realmRecruitOptions) as LandUnitKind[];
 const ships = Object.keys(NAVAL_SHIPS) as ShipKind[];
 const dist = (a: readonly [number, number], b: readonly [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+const cityProjects: readonly CityProjectRequest[] = [{ kind: "level" }, ...districtTypes.map((district) => ({ kind: "district" as const, district }))];
+
+function supplyLine(stock: Partial<ProvinceStock>) {
+  return provinceCommodities.flatMap((item) => stock[item] === undefined ? [] : [`${commodityNames[item]} ${stock[item]}`]).join(" · ");
+}
+
+function ConstructionServices({ city, owner, session, blocked }: {
+  city: RealmCity; owner?: RealmFaction; session: RealmSession; blocked: boolean;
+}) {
+  const development = cityDevelopment(city);
+  const { project } = development;
+  const production = cityProduction(city);
+  const fort = cityFortification(city);
+  return <>
+    <dl className="realm-data compact">
+      <div><dt>Уровень города</dt><dd>{development.level} / 6</dd></div>
+      <div><dt>{production.landmark}</dt><dd>+{production.amount} · {commodityNames[production.commodity]}</dd></div>
+      <div><dt>Гарнизон</dt><dd>{city.garrison.length} отр.{fort.garrisonShield ? ` · защита +${fort.garrisonShield} каждому` : ""}</dd></div>
+      {fort.gateProtection > 0 && <div><dt>Стены</dt><dd>−{fort.siegeResistance} урона за ход осады · −{Math.round(fort.gateProtection * 100)}% урона воротам при штурме</dd></div>}
+    </dl>
+    {owner && <p>{supplyLine(provinceStock(owner))}</p>}
+    {project && <div className="council-preview" role="status">
+      <strong>{cityProjectName(city.id, project.request)} · ур. {project.target}</strong>
+      <p>{city.siegeArmyId ? "Строительство приостановлено осадой." : `Осталось ходов: ${project.remainingTurns}.`}</p>
+    </div>}
+    <div className="realm-buy-list">
+      {cityProjects.map((request) => {
+        const key = request.kind === "level" ? request.kind : request.district;
+        const level = request.kind === "level" ? development.level : development.districts[request.district] ?? 0;
+        const name = cityProjectName(city.id, request);
+        const quote = cityProjectQuote(city, request);
+        const missing = quote && owner && !canAffordCityProject(owner, quote);
+        return <Button key={key} disabled={!quote || !!quote.reason || !!missing || blocked || !owner || !!project}
+          onClick={() => session.send({ type: "build-city", cityId: city.id, project: request })}>
+          <Icon name={key === "walls" ? "guard" : "city"} />
+          <span><b>{name} · {quote ? (level ? `${level} → ${quote.target}` : `ур. ${quote.target}`) : `ур. ${level}`}</b>
+            <small>{quote ? quote.reason ?? `${quote.gold} золота · ${quote.turns} ход. · ${supplyLine(quote.supplies)}` : "Достигнут максимальный уровень."}</small>
+            {missing && !quote?.reason && <small>Недостаточно золота или материалов.</small>}
+          </span>
+        </Button>;
+      })}
+    </div>
+  </>;
+}
+
+function MarketServices({ city, realm, session }: { city: RealmCity; realm: RealmState; session: RealmSession }) {
+  const partners = realm.factions.filter(({ id, eliminated }) => !eliminated && id !== city.owner);
+  const [partnerId, setPartner] = useState<number>();
+  const [direction, setDirection] = useState<TradeDirection>("buy");
+  const selected = partners.find(({ id }) => id === partnerId)?.id ?? partners[0]?.id;
+  const quotes = selected === undefined ? [] : cityCommodityQuotes(realm, city.id, selected, direction);
+  const quote = quotes[0];
+  return <>
+    {!!partners.length && <div className="setup-row">
+      <label>Торговый партнёр<select value={selected} onChange={(event) => setPartner(Number(event.target.value))}>
+        {partners.map(({ id }) => <option key={id} value={id}>{factionName(id)}</option>)}
+      </select></label>
+      <label>Сделка<select value={direction} onChange={(event) => setDirection(event.target.value as TradeDirection)}>
+        <option value="buy">Купить</option><option value="sell">Продать</option>
+      </select></label>
+    </div>}
+    {quote ? <p>{quote.voyage.market === "local" ? "Прибрежная торговля" : "Заморская торговля"} · {provinceName(quote.voyage.portId)} — {provinceName(quote.voyage.partnerPortId)}.</p>
+      : <p>Для обмена нужны открытые рейсы из обоих портов и мир с партнёром.</p>}
+    <div className="realm-buy-list">
+      {quotes.map(({ order, amount, payment, shipping, reason }) => <Button key={order.commodity} disabled={!!reason}
+        onClick={() => session.send({ type: "trade-commodity", ...order })}>
+        <Icon name="coin" /><span><b>{commodityNames[order.commodity]} · {amount} ед.</b>
+          <small>{reason ?? (direction === "buy" ? `${payment + shipping} золота, включая перевозку` : `Доход ${payment} золота`)}</small></span>
+      </Button>)}
+    </div>
+  </>;
+}
+
 export function CityServices({ realm, city, session, close }: {
   realm: RealmState; city: RealmCity; session: RealmSession; close: () => void;
 }) {
   const province = atlas.provinces.find(({ id }) => id === city.id)!;
-  const [tab, setTab] = useState<"army" | "fleet" | "repair">("army");
+  const [tab, setTab] = useState<"army" | "fleet" | "repair" | "construction" | "market">("army");
   const owner = realm.factions.find(({ id }) => id === city.owner);
   const ownArmy = realm.armies.find(({ id }) => id === city.armyId);
   const dock = province.dock;
@@ -26,18 +103,25 @@ export function CityServices({ realm, city, session, close }: {
       <Button aria-pressed={tab === "army"} onClick={() => setTab("army")}>Набор</Button>
       {dock && <Button aria-pressed={tab === "fleet"} onClick={() => setTab("fleet")}>Верфь</Button>}
       <Button aria-pressed={tab === "repair"} onClick={() => setTab("repair")}>Пополнение</Button>
+      {!realm.tutorial && <Button aria-pressed={tab === "construction"} onClick={() => setTab("construction")}>Строительство</Button>}
+      {!realm.tutorial && dock && <Button aria-pressed={tab === "market"} onClick={() => setTab("market")}>Рынок</Button>}
     </div>
     {city.siegeArmyId && <p>Осада закрыла городские услуги.</p>}
-    {city.recruitUsed && tab !== "repair" && <p>Город уже выполнил заказ в этом ходу.</p>}
+    {city.recruitUsed && (tab === "army" || tab === "fleet") && <p>Город уже выполнил заказ в этом ходу.</p>}
     {tab === "fleet" && city.marineBlocked && <p>Блокада закрыла верфь и ремонт судов.</p>}
     {session.notice && <p role="status">{session.notice}</p>}
+    {tab === "construction" && <ConstructionServices city={city} owner={owner} session={session} blocked={blocked} />}
+    {tab === "market" && <MarketServices city={city} realm={realm} session={session} />}
     <div className="realm-buy-list">
       {tab === "army" && kinds.map((kind) => {
-        const price = realmRecruitOptions[kind];
-        const unavailable = recruitClosed || !owner || owner.gold < price.gold || owner.reserves < price.reserves;
+        const price = cityRecruitQuote(city, kind, realm.tutorial);
+        const requirement = cityRecruitmentRequirement(city, kind, realm.tutorial);
+        const full = !!ownArmy && ownArmy.units.length >= cityFieldCapacity(city);
+        const unavailable = recruitClosed || full || !!requirement || !owner || owner.gold < price.gold || owner.reserves < price.reserves;
         return <Button key={kind} disabled={unavailable} onClick={() => session.send({ type: "recruit", cityId: city.id, kind })}>
           <Icon name={unitIcon(kind)} /><span><b>{LAND_UNITS[kind].name}</b>
-            <small>{price.gold} золота · {price.reserves} рез. · содержание {price.upkeep}</small></span></Button>;
+            <small>{requirement ? `Нужен квартал «${requirement}».` : full ? "Нет свободного места для полевого отряда."
+              : `${price.gold} золота · ${price.reserves} рез. · содержание ${price.upkeep}`}</small></span></Button>;
       })}
       {tab === "fleet" && ships.map((kind) => {
         const price = NAVAL_SHIPS[kind];
@@ -74,7 +158,8 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
   const ownTurn = realm.factions.find(({ id }) => id === group.faction)?.turns ?? 0;
   const available = realm.turn === realm.player && realm.phase === "orders" && group.faction === realm.player;
   const others = (group.type === "army" ? realm.armies : realm.fleets)
-    .filter((other) => other.id !== group.id && other.faction === group.faction && dist(group.position, other.position) <= 8);
+    .filter((other) => !other.held && !("embarkedOn" in other && other.embarkedOn)
+      && other.id !== group.id && other.faction === group.faction && dist(group.position, other.position) <= 8);
   const units = group.type === "army" ? group.units.map((unit) => ({ id: unit.id, name: LAND_UNITS[unit.kind].name, strength: unit.strength, icon: unitIcon(unit.kind) }))
     : group.ships.map((ship) => ({ id: ship.id, name: NAVAL_SHIPS[ship.kind].name, strength: ship.condition, icon: "flag" as const }));
   const livePicked = picked.filter((id) => units.some((unit) => unit.id === id));
@@ -102,7 +187,9 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
         <option value="">Новая группа</option>
         {others.map((other) => <option key={other.id} value={other.id}>{heroForGroup(realm.heroes, other.id)?.name ?? "Соседняя группа"}</option>)}
       </select></label>
-      <Button disabled={!livePicked.length || !group.movement} onClick={moveUnits}>{merge ? "Передать выбранные" : "Разделить группу"}</Button>
+      <Button disabled={!livePicked.length || !group.movement} onClick={moveUnits}>
+        {merge ? "Передать выбранные" : group.type === "fleet" ? "Разделить флот" : "Разделить армию"}
+      </Button>
       {group.type === "army" && <Button primary disabled={livePicked.length !== 1 || !group.movement}
         onClick={() => onDispatch(livePicked[0])}>Послать отряд</Button>}
       <Button disabled={!livePicked.length} onClick={() => setDisband(true)}>Распустить выбранные</Button>
@@ -136,10 +223,12 @@ export function Forces({ groups, realm, selected, close, choose, kind }: {
       {own.map((group) => {
         const commander = heroForGroup(realm.heroes, group.id);
         const count = group.type === "army" ? group.units.length : group.ships.length;
-        const location = group.held ? "Ожидает возвращения" : group.type === "army" && group.cityId ? provinceName(group.cityId)
+        const carrier = group.type === "army" && group.embarkedOn ? heroForGroup(realm.heroes, group.embarkedOn) : undefined;
+        const embarked = group.type === "army" && Boolean(group.embarkedOn);
+        const location = embarked ? (carrier ? `На борту · ${carrier.name}` : "На борту") : group.held ? "Ожидает возвращения" : group.type === "army" && group.cityId ? provinceName(group.cityId)
           : group.type === "army" && group.siegeCityId ? `Осада · ${provinceName(group.siegeCityId)}`
           : group.type === "army" ? "В поле" : "На воде";
-        return <Button key={group.id} disabled={group.held} aria-pressed={selected === group.id} onClick={() => choose(group)}>
+        return <Button key={group.id} disabled={group.held || embarked} aria-pressed={selected === group.id} onClick={() => choose(group)}>
           <Icon name={group.type === "army" ? "sword" : "flag"} /><span><b>{commander?.name ?? group.commanderId}</b>
             <small>{location} · {count} {group.type === "army" ? "отр." : "суд."}</small></span><strong>{Math.floor(group.movement)} ОП</strong>
         </Button>;

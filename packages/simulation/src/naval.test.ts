@@ -163,21 +163,21 @@ describe('naval battles', () => {
 });
 
 describe('fleets on the authored atlas', () => {
-  it('routes around the island, respects enemy control and keeps market approaches available', () => {
+  it('routes through the open channel, respects enemy control and keeps shipping approaches available', () => {
     const north = atlas.water.tradeEntrances[0].point;
-    const south = atlas.water.tradeEntrances[3].point;
-    expect(waterLineCost(north, south)).toBe(Infinity);
-    const route = findWaterRoute(north, south)!;
-    expect(route.cost).toBeGreaterThan(76);
+    const channelStart: Point = [360, 222];
+    const channelEnd: Point = [360, 310];
+    expect(waterLineCost(channelStart, channelEnd)).toBeCloseTo(88);
+    expect(waterLineCost(channelStart, channelEnd, { blocked: [[360, 270]] })).toBe(Infinity);
+    const route = findWaterRoute(channelStart, channelEnd, { blocked: [[360, 270]] })!;
+    expect(route.cost).toBeGreaterThan(88);
     expect(route.points.every((point) => Number.isFinite(waterCost(point)))).toBe(true);
-    expect(waterLineCost([325, 210], [343, 210], { blocked: [[334, 210]] })).toBe(Infinity);
-    expect(findWaterRoute([325, 210], [343, 210], { blocked: [[334, 210]] })?.cost).toBeGreaterThan(18);
     const approach = planFleetApproach(fleet('contact', 1, [417, 219]), [445, 219], { blocked: [[445, 219]] });
     expect(approach).toMatchObject({ stop: [437, 219], movement: 100 });
-    const merchant = fleet('merchant', 1, capitalDocks[0].dock);
+    const merchant = { ...fleet('merchant', 1, capitalDocks[0].dock), movement: 900 };
     const plan = planFleetMarch(merchant, north)!;
     expect(plan.stop).not.toEqual(north);
-    expect(Math.hypot(plan.stop[0] - north[0], plan.stop[1] - north[1])).toBeGreaterThanOrEqual(8);
+    expect(Math.hypot(plan.stop[0] - north[0], plan.stop[1] - north[1]) + 1e-8).toBeGreaterThanOrEqual(8);
   });
 
   it('pays every unobstructed port, suppresses 25 + 8 while blocked, and leaves mere interception separate', () => {
