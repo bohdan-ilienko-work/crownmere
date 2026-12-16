@@ -1,0 +1,37 @@
+import type { SVGProps } from "react";
+
+type IconName = "brand" | "flag" | "coin" | "reserves" | "city" | "bridge" | "map" | "arrow" | "sword" | "spear" | "bow" | "boot" | "book" | "menu" | "check" | "crosshair" | "guard" | "back" | "play" | "pause" | "gate" | "close";
+
+export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {
+  const paths: Record<IconName, React.ReactNode> = {
+    brand: <><path d="M4 13a8 8 0 0 1 11-7L12 12l7-1a8 8 0 1 1-15 2Z" /><path d="M17 3v4m-2-2h4M7 16h6" /></>,
+    flag: <><path d="M5 21V4m1 1c5-4 8 3 14-1v11c-6 4-9-3-14 1" /></>,
+    coin: <><circle cx="12" cy="12" r="8" /><path d="M12 8v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></>,
+    reserves: <><path d="M12 21V7m0 7c-6 0-7-3-7-6 4 0 7 2 7 6Zm0 3c6 0 7-3 7-6-4 0-7 2-7 6Z" /><path d="M12 9c-2-2-2-5 0-7 2 2 2 5 0 7Z" /></>,
+    city: <><path d="M3 21h18M5 21V8h4V5h6v3h4v13M9 8v3h6V8m-5 13v-5h4v5" /></>,
+    bridge: <><path d="M2 16h20M4 16c1-5 4-7 8-7s7 2 8 7M4 11V8m16 3V8M8 11V7m8 4V7m-4 2V6" /></>,
+    map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15" /></>,
+    arrow: <><path d="M4 12h15m-6-6 6 6-6 6" /></>,
+    sword: <><path d="m6 18 2-2m-5 5 3-3m0-4 4 4m-2-3L17 4l4-1-1 5-10 9" /></>,
+    spear: <><path d="M4 20 17 7m-4 3 1-5 6-2-2 6-5 1Z" /></>,
+    bow: <><path d="M15 3c5 4 5 13 0 18M15 3 5 12l10 9M3 12h18m-3-3 3 3-3 3" /></>,
+    boot: <><path d="M8 4h6v9l6 3v4H4v-5l4-2V4Z" /></>,
+    book: <><path d="M4 4h15v16H6a2 2 0 0 1 0-4h13M6 4a2 2 0 0 0-2 2v12m4-9h7m-7 3h7" /></>,
+    menu: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
+    check: <><path d="m5 12 4 4L19 6" /></>,
+    crosshair: <><circle cx="12" cy="12" r="7" /><path d="M12 2v5m0 10v5M2 12h5m10 0h5" /></>,
+    guard: <><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6l-7-3Z" /><path d="M12 7v9" /></>,
+    back: <><path d="m9 6-6 6 6 6M3 12h13a4 4 0 0 1 4 4v3" /></>,
+    play: <><path d="m8 5 12 7-12 7V5Z" /></>,
+    pause: <><path d="M9 5v14m6-14v14" /></>,
+    gate: <><path d="M3 21h18M5 21V4h4v4h6V4h4v17m-9 0v-7h4v7" /></>,
+    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+  };
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>{paths[name]}</svg>;
+}
+
+export function unitIcon(kind: string): IconName {
+  if (kind === "P") return "spear";
+  if (kind === "B") return "bow";
+  return "sword";
+}

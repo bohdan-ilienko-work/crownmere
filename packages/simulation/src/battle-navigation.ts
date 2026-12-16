@@ -1,0 +1,249 @@
+import type { BattlePoint, BattleState, BattleTerrain } from './battle'
+
+const GRID_SIZE = 4
+const MIN_COST = 0.7
+const EPSILON = 1e-8
+const neighbors: readonly BattlePoint[] = [
+  [-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1],
+]
+
+export const add = (a: BattlePoint, b: BattlePoint): BattlePoint => [a[0] + b[0], a[1] + b[1]]
+export const subtract = (a: BattlePoint, b: BattlePoint): BattlePoint => [a[0] - b[0], a[1] - b[1]]
+export const scale = (point: BattlePoint, factor: number): BattlePoint => [point[0] * factor, point[1] * factor]
+export const dot = (a: BattlePoint, b: BattlePoint): number => a[0] * b[0] + a[1] * b[1]
+export const tangent = (point: BattlePoint): BattlePoint => [-point[1], point[0]]
+export const distance = (a: BattlePoint, b: BattlePoint): number => Math.hypot(a[0] - b[0], a[1] - b[1])
+export function direction(from: BattlePoint, to: BattlePoint): BattlePoint {
+  const length = distance(from, to)
+  return length > EPSILON ? scale(subtract(to, from), 1 / length) : [1, 0]
+}
+
+export function insideBattle(state: BattleState, [x, z]: BattlePoint): boolean {
+  return x >= 0 && x <= state.spec.size[0] && z >= 0 && z <= state.spec.size[1]
+}
+
+function crossesPlane(a: number, b: number, plane: number): number | undefined {
+  if ((a < plane - EPSILON && b > plane + EPSILON) || (b < plane - EPSILON && a > plane + EPSILON)) {
+    return (plane - a) / (b - a)
+  }
+  return undefined
+}
+
+function interpolate(a: number, b: number, t: number): number {
+  return a + (b - a) * t
+}
+
+export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoint): boolean {
+  const gate = state.spec.gate
+  if (!gate) return false
+  const normal = direction(gate.position, gate.courtyard)
+  const sideways = tangent(normal)
+  const relativeFrom = subtract(from, gate.position)
+  const relativeTo = subtract(to, gate.position)
+  const fromDepth = dot(relativeFrom, normal)
+  const toDepth = dot(relativeTo, normal)
+  const fromSide = dot(relativeFrom, sideways)
+  const toSide = dot(relativeTo, sideways)
+  const width = (gate.wallWidth ?? 64) / 2
+  const opening = (gate.openingWidth ?? 8) / 2
+  const frontCrossing = crossesPlane(fromDepth, toDepth, 0)
+  if (frontCrossing !== undefined) {
+    const offset = Math.abs(interpolate(fromSide, toSide, frontCrossing))
+    if (offset <= width && (state.gateStrength > 0 || offset > opening)) return true
+  }
+  if (!gate.depth) return false
+  const backCrossing = crossesPlane(fromDepth, toDepth, gate.depth)
+  if (backCrossing !== undefined && Math.abs(interpolate(fromSide, toSide, backCrossing)) <= width) return true
+  return [-width, width].some((edge) => {
+    const t = crossesPlane(fromSide, toSide, edge)
+    if (t === undefined) return false
+    const depth = interpolate(fromDepth, toDepth, t)
+    return depth >= 0 && depth <= gate.depth!
+  })
+}
+
+function standsOnWall(state: BattleState, point: BattlePoint): boolean {
+  const gate = state.spec.gate
+  if (!gate) return false
+  const normal = direction(gate.position, gate.courtyard)
+  const relative = subtract(point, gate.position)
+  const depth = dot(relative, normal)
+  const width = (gate.wallWidth ?? 64) / 2
+  const offset = Math.abs(dot(relative, tangent(normal)))
+  if (Math.abs(depth) < EPSILON && offset <= width) {
+    return state.gateStrength > 0 || offset > (gate.openingWidth ?? 8) / 2
+  }
+  if (!gate.depth) return false
+  return (Math.abs(depth - gate.depth) < EPSILON && offset <= width)
+    || (Math.abs(offset - width) < EPSILON && depth >= 0 && depth <= gate.depth)
+}
+
+export function battleTravelCost(state: BattleState, point: BattlePoint, terrain?: BattleTerrain): number {
+  if (!insideBattle(state, point) || standsOnWall(state, point)) return Infinity
+  const cost = terrain?.costAt(point) ?? 1
+  return cost >= MIN_COST ? cost : Infinity
+}
+
+function segmentCost(state: BattleState, from: BattlePoint, to: BattlePoint, terrain?: BattleTerrain): number {
+  if (crossesWall(state, from, to) || !Number.isFinite(battleTravelCost(state, to, terrain))) return Infinity
+  const length = distance(from, to)
+  const pieces = Math.max(1, Math.ceil(length / 2))
+  const step = scale(subtract(to, from), 1 / pieces)
+  let total = 0
+  for (let i = 0; i < pieces; i++) {
+    const cost = battleTravelCost(state, add(from, scale(step, i + 0.5)), terrain)
+    if (!Number.isFinite(cost)) return Infinity
+    total += cost
+  }
+  return total * length / pieces
+}
+
+interface SearchNode {
+  id: number
+  priority: number
+  cost: number
+  length: number
+}
+
+function first(a: SearchNode, b: SearchNode): boolean {
+  return a.priority < b.priority || (a.priority === b.priority && (a.length < b.length || (a.length === b.length && a.id < b.id)))
+}
+
+class SearchQueue {
+  private heap: SearchNode[] = []
+
+  push(node: SearchNode): void {
+    let index = this.heap.length
+    this.heap.push(node)
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2)
+      if (!first(node, this.heap[parent])) break
+      this.heap[index] = this.heap[parent]
+      index = parent
+    }
+    this.heap[index] = node
+  }
+
+  pop(): SearchNode | undefined {
+    const root = this.heap[0]
+    const last = this.heap.pop()
+    if (!last || !this.heap.length) return root
+    let index = 0
+    while (index * 2 + 1 < this.heap.length) {
+      let child = index * 2 + 1
+      if (child + 1 < this.heap.length && first(this.heap[child + 1], this.heap[child])) child++
+      if (!first(this.heap[child], last)) break
+      this.heap[index] = this.heap[child]
+      index = child
+    }
+    this.heap[index] = last
+    return root
+  }
+}
+
+interface TerrainGrid {
+  columns: number
+  rows: number
+  edges: Map<number, number>
+}
+
+const terrainGrids = new WeakMap<BattleTerrain, Map<string, TerrainGrid>>()
+
+function terrainGrid(state: BattleState, terrain?: BattleTerrain): TerrainGrid {
+  const [width, height] = state.spec.size
+  const columns = Math.floor(width / GRID_SIZE) + 1
+  const rows = Math.floor(height / GRID_SIZE) + 1
+  if (!terrain) return { columns, rows, edges: new Map() }
+  let grids = terrainGrids.get(terrain)
+  if (!grids) {
+    grids = new Map()
+    terrainGrids.set(terrain, grids)
+  }
+  const gate = state.spec.gate
+  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0])
+  const existing = grids.get(key)
+  if (existing) return existing
+  const grid = { columns, rows, edges: new Map<number, number>() }
+  grids.set(key, grid)
+  return grid
+}
+
+function routeToNode(previous: Int32Array, node: number, pointFor: (id: number) => BattlePoint, target: BattlePoint): BattlePoint[] {
+  const path = [target]
+  for (let id = node; id !== -1; id = previous[id]) path.push(pointFor(id))
+  return path.reverse()
+}
+
+export function findBattleRoute(state: BattleState, start: BattlePoint, target: BattlePoint, terrain?: BattleTerrain): BattlePoint[] | null {
+  if (!Number.isFinite(battleTravelCost(state, target, terrain))) return null
+  const straight = segmentCost(state, start, target, terrain)
+  const maxShortcutCost = distance(start, target) * MIN_COST + EPSILON
+  if (straight <= maxShortcutCost || (!terrain && Number.isFinite(straight))) return [target]
+
+  const { columns, rows, edges } = terrainGrid(state, terrain)
+  const size = columns * rows
+  const localRadius = GRID_SIZE * Math.SQRT2 + EPSILON
+  const pointFor = (id: number): BattlePoint => [id % columns * GRID_SIZE, Math.floor(id / columns) * GRID_SIZE]
+  const costs = new Float64Array(size).fill(Infinity)
+  const lengths = new Float64Array(size).fill(Infinity)
+  const previous = new Int32Array(size).fill(-1)
+  const queue = new SearchQueue()
+  let bestCost = straight
+  let bestLength = Number.isFinite(straight) ? distance(start, target) : Infinity
+  let bestNode = -1
+
+  function enqueue(id: number, cost: number, length: number, from: number): void {
+    if (cost > costs[id] || (cost === costs[id] && length >= lengths[id])) return
+    const priority = cost + distance(pointFor(id), target) * MIN_COST
+    if (!Number.isFinite(priority) || priority > bestCost) return
+    costs[id] = cost
+    lengths[id] = length
+    previous[id] = from
+    queue.push({ id, priority, cost, length })
+  }
+
+  const startX = Math.floor(start[0] / GRID_SIZE)
+  const startZ = Math.floor(start[1] / GRID_SIZE)
+  for (let z = Math.max(0, startZ - 1); z < Math.min(rows, startZ + 3); z++) {
+    for (let x = Math.max(0, startX - 1); x < Math.min(columns, startX + 3); x++) {
+      const id = z * columns + x
+      const point = pointFor(id)
+      const length = distance(start, point)
+      if (length <= localRadius) enqueue(id, segmentCost(state, start, point, terrain), length, -1)
+    }
+  }
+
+  for (let current = queue.pop(); current; current = queue.pop()) {
+    const { id, cost, length, priority } = current
+    if (priority > bestCost) break
+    if (cost !== costs[id] || length !== lengths[id]) continue
+    const point = pointFor(id)
+    const remaining = distance(point, target)
+    if (remaining <= localRadius) {
+      const total = cost + segmentCost(state, point, target, terrain)
+      if (Number.isFinite(total) && (total < bestCost || (total === bestCost && length + remaining < bestLength))) {
+        bestCost = total
+        bestLength = length + remaining
+        bestNode = id
+      }
+    }
+    for (let n = 0; n < neighbors.length; n++) {
+      const [dx, dz] = neighbors[n]
+      const x = id % columns + dx
+      const z = Math.floor(id / columns) + dz
+      if (x < 0 || x >= columns || z < 0 || z >= rows) continue
+      const next = z * columns + x
+      const nextPoint = pointFor(next)
+      const edge = Math.min(id, next) * size + Math.max(id, next)
+      let weight = edges.get(edge)
+      if (weight === undefined) {
+        weight = segmentCost(state, point, nextPoint, terrain)
+        edges.set(edge, weight)
+      }
+      enqueue(next, cost + weight, length + distance(point, nextPoint), id)
+    }
+  }
+
+  if (bestNode >= 0) return routeToNode(previous, bestNode, pointFor, target)
+  return Number.isFinite(straight) ? [target] : null
+}

@@ -1,0 +1,17 @@
+{
+  "name": "crownmere",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "engines": { "node": ">=22.14.0" },
+  "scripts": {
+    "dev": "pnpm --filter @crownmere/game dev",
+    "build": "pnpm --filter @crownmere/game build",
+    "preview": "pnpm --filter @crownmere/game preview",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @crownmere/simulation test",
+    "mobile:sync": "pnpm build && pnpm --filter @crownmere/game exec cap sync",
+    "mobile:ios": "pnpm mobile:sync && pnpm --filter @crownmere/game exec cap open ios",
+    "mobile:android": "pnpm mobile:sync && pnpm --filter @crownmere/game exec cap open android"
+  }
+}
