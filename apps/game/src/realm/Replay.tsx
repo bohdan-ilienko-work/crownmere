@@ -1,0 +1,134 @@
+import { useEffect, useMemo, useReducer, useState } from "react";
+import {
+  atlas, BATTLE_TICK_MS, createBattleReplay, landCost, NAVAL_CIRCLE_RADIUS, stepBattleReplay, tacticalToWorld, terrainBlocksSight,
+} from "@crownmere/simulation";
+import type { BattleSide, Point, ReplayCombat } from "@crownmere/simulation";
+import { Icon } from "../icons";
+import { Board } from "../view/Board";
+import type { BoardMarker } from "../view/Board";
+import type { Combat, CombatLocation } from "./CombatView";
+import { Button, Dialog, factionColor, factionName } from "./ui";
+import "./Replay.css";
+
+interface BattleReplayProps {
+  opening: Combat;
+  ending: Combat;
+  location: CombatLocation;
+  onClose: () => void;
+  reducedMotion?: boolean;
+}
+
+const ignoreBoardSelection = () => {};
+
+function formatTick(tick: number): string {
+  const seconds = Math.floor(tick * BATTLE_TICK_MS / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMarker[] {
+  const factionOf = (side: BattleSide) => side === "attacker" ? location.attacker : location.defender;
+  const alignment = (side: BattleSide) => side === location.playerSide ? "friendly" as const : "enemy" as const;
+  const heading = (facing: readonly [number, number]) => Math.atan2(facing[0], -facing[1]);
+  if (combat.kind === "naval") {
+    const markers: BoardMarker[] = combat.state.ships.filter(({ condition }) => condition > 0).map((ship) => ({
+      id: ship.id, kind: "fleet", point: tacticalToWorld(ship.position, location.field),
+      faction: factionOf(ship.side), color: factionColor(factionOf(ship.side)), side: alignment(ship.side),
+      unitType: ship.kind, strength: ship.condition, heading: heading(ship.facing), moving: ship.path.length > 0,
+    }));
+    markers.push({
+      id: "replay-ring", kind: "landmark", point: tacticalToWorld(combat.state.spec.meeting, location.field),
+      color: "#E6CF9B", label: "Круг", radius: NAVAL_CIRCLE_RADIUS / atlas.coordinates.tacticalUnitsPerStep,
+    });
+    return markers;
+  }
+  const markers: BoardMarker[] = combat.state.units.filter(({ strength, morale }) => strength > 0 && morale > 0).map((unit) => ({
+    id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
+    faction: factionOf(unit.side), color: factionColor(factionOf(unit.side)), side: alignment(unit.side),
+    unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
+  }));
+  if (location.gate) markers.push({
+    id: "replay-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: combat.state.gateStrength,
+  });
+  return markers;
+}
+
+export function BattleReplay({ opening, ending, location, onClose, reducedMotion = false }: BattleReplayProps) {
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<1 | 2>(1);
+  const [restart, setRestart] = useState(0);
+  const [, refresh] = useReducer((version: number) => version + 1, 0);
+  const field = location.field;
+  const gate = location.gate?.point;
+  const cursor = useMemo(() => {
+    const city = gate && atlas.provinces.find(({ gate: point }) => Math.hypot(point[0] - gate[0], point[1] - gate[1]) < 0.0001);
+    const terrain = opening.kind === "land" ? {
+      blocksSight: (from: readonly [number, number], to: readonly [number, number]) =>
+        terrainBlocksSight(tacticalToWorld(from, field), tacticalToWorld(to, field)),
+      costAt: (point: readonly [number, number]) => landCost(tacticalToWorld(point, field), {
+        window: field, cityId: city?.id, gateOpen: Boolean(opening.state.spec.gate),
+      }),
+    } : undefined;
+    return createBattleReplay(opening, ending, terrain);
+  }, [opening, ending, field, gate, restart]);
+
+  useEffect(() => {
+    const pauseOnBackground = () => { if (document.visibilityState === "hidden") setPlaying(false); };
+    document.addEventListener("visibilitychange", pauseOnBackground);
+    return () => document.removeEventListener("visibilitychange", pauseOnBackground);
+  }, []);
+
+  useEffect(() => {
+    if (!playing || !cursor || cursor.status !== "running") return;
+    let last = performance.now();
+    let accrued = 0;
+    let frame = 0;
+    function draw(now: number) {
+      if (!cursor) return;
+      accrued += Math.min(120, now - last) * speed;
+      last = now;
+      const previousTick = cursor.state.tick;
+      for (let count = 0; count < 8 && accrued >= BATTLE_TICK_MS && cursor.status === "running"; count++) {
+        stepBattleReplay(cursor);
+        accrued -= BATTLE_TICK_MS;
+      }
+      if (cursor.state.tick !== previousTick) refresh();
+      if (cursor.status === "running") frame = requestAnimationFrame(draw);
+      else setPlaying(false);
+    }
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [cursor, playing, speed]);
+
+  if (!cursor) return <Dialog title="Повтор боя" onClose={onClose}><p>Начальная расстановка для этого боя не сохранилась.</p></Dialog>;
+
+  const finished = cursor.status !== "running";
+  const current = cursor.status === "mismatch" ? ending : cursor;
+  const center: Point = opening.state.spec.meeting ?? [opening.state.spec.size[0] / 2, opening.state.spec.size[1] / 2];
+  const result = ending.state.result!;
+  const outcome = result.winner === null ? "Оба флота потеряны."
+    : `Победа · ${factionName(result.winner === "attacker" ? location.attacker : location.defender)}`;
+  const summary = cursor.status === "mismatch" ? "Повтор разошёлся с записью. Показано сохранённое состояние боя."
+    : result.reason === "withdrawal" ? "Одна из сторон отступила." : outcome;
+  return <Dialog title="Повтор боя" onClose={onClose} wide>
+    <div className="battle-replay">
+      <div className="battle-replay-summary">
+        <span>{location.label}</span>
+        <time>{formatTick(current.state.tick)} / {formatTick(result.tick)}</time>
+      </div>
+      <div className="battle-replay-board">
+        <Board mode="battle" center={tacticalToWorld(center, field)}
+          bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
+          markers={replayMarkers(current, location)} paused={!playing || reducedMotion} showZoomControls onSelect={ignoreBoardSelection} />
+      </div>
+      <progress aria-label="Время повтора" value={finished ? Math.max(1, result.tick) : current.state.tick} max={Math.max(1, result.tick)} />
+      <div className="battle-replay-controls">
+        <Button primary disabled={finished} onClick={() => setPlaying(!playing)}>
+          <Icon name={playing ? "pause" : "play"} />{playing ? "Пауза" : "Воспроизвести"}
+        </Button>
+        <Button aria-label={`Скорость повтора ${speed}×`} onClick={() => setSpeed(speed === 1 ? 2 : 1)}>{speed}×</Button>
+        <Button onClick={() => { setPlaying(false); setRestart((value) => value + 1); }}><Icon name="back" />С начала</Button>
+        {finished && <span className="battle-replay-result" role="status">{summary}</span>}
+      </div>
+    </div>
+  </Dialog>;
+}

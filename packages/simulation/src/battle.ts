@@ -1,4 +1,5 @@
 import { add, battleTravelCost, crossesWall, direction, distance, dot, findBattleRoute, scale, subtract, tangent } from './battle-navigation'
+import { footprintFits, footprintLineFits, nearbyBattlePoints } from './battle-placement'
 
 export const BATTLE_TICK_MS = 50
 const TICKS_PER_SECOND = 1000 / BATTLE_TICK_MS
@@ -88,7 +89,7 @@ interface QueuedOrder {
 }
 
 export type BattleEvent =
-  | { type: 'order'; tick: number; unitId: string; order: BattleOrder }
+  | { type: 'order'; tick: number; unitId: string; order: BattleOrder; destination?: BattlePoint | null; path?: BattlePoint[]; internal?: boolean }
   | { type: 'clash'; tick: number; unitId: string; strength: number; morale: number }
   | { type: 'gate-open'; tick: number }
   | { type: 'result'; tick: number; winner: BattleSide; reason: BattleEndReason }
@@ -150,25 +151,25 @@ export function createBattle(spec: BattleSpec): BattleState {
 
 export function deployBattleUnit(state: BattleState, unitId: string, point: BattlePoint, terrain?: BattleTerrain): boolean {
   const unit = state.units.find(({ id }) => id === unitId)
-  if (!unit || state.tick || state.result || !Number.isFinite(battleTravelCost(state, point, terrain))) return false
+  if (!unit || !isPresent(unit) || state.tick || state.result || !formationFits(state, point, terrain)) return false
+  if (formationsOverlap(state, unit, point, terrain)) return false
+  const original = state.spec.units.find(({ id }) => id === unitId)
+  if (!original) return false
   const gate = state.spec.gate
-  const axis = gate ? direction(gate.position, gate.courtyard) : direction([0, 0], state.spec.approach)
-  const original = state.spec.units.find(({ id }) => id === unitId)!
-  const meeting = state.spec.meeting ?? scale(state.spec.size, 0.5)
-  const side = unit.side === 'attacker' ? -1 : 1
-  const center = gate && side === 1 ? gate.courtyard : add(gate?.position ?? meeting, scale(axis, 80 * side))
-  const local = subtract(point, center)
-  const insideDefendedYard = gate && unit.side === 'defender' && gate.depth
-    && dot(subtract(point, gate.position), axis) >= 4
-    && dot(subtract(point, gate.position), axis) <= gate.depth - 4
-    && Math.abs(dot(subtract(point, gate.position), tangent(axis))) <= (gate.wallWidth ?? 64) / 2 - 4
-  const insideFieldStrip = (!gate || side === -1) && Math.abs(dot(local, axis)) <= 20 && Math.abs(dot(local, tangent(axis))) <= 60
-  if (!insideDefendedYard && !insideFieldStrip) return false
-  if (state.units.some((other) => other.id !== unitId && isPresent(other) && distance(other.position, point) < 8)) return false
-  const route = findBattleRoute(state, original.position, point, terrain)
-  if (!route) return false
-  const boundary = gate?.position ?? meeting
-  if (route.some((waypoint) => dot(subtract(waypoint, boundary), axis) * side < 0)) return false
+  if (gate?.depth && state.gateStrength > 0) {
+    const axis = direction(gate.position, gate.courtyard)
+    const insideCourt = (position: BattlePoint) => {
+      const local = subtract(position, gate.position)
+      const depth = dot(local, axis)
+      return depth > 0 && depth < gate.depth! && Math.abs(dot(local, tangent(axis))) < (gate.wallWidth ?? 64) / 2
+    }
+    if (insideCourt(original.position) !== insideCourt(point)) return false
+  }
+  const fits = (position: BattlePoint) => distance(position, original.position) <= EPSILON || formationFits(state, position, terrain)
+  if (!footprintLineFits(original.position, point, fits)) {
+    const footprintTerrain = { costAt: (position: BattlePoint) => fits(position) ? battleTravelCost(state, position, terrain) : Infinity }
+    if (!findBattleRoute(state, original.position, point, footprintTerrain)) return false
+  }
   unit.position = point
   state.pending = state.pending.filter((queued) => queued.unitId !== unitId)
   return true
@@ -260,16 +261,54 @@ export function issueBattleOrder(state: BattleState, unitId: string, order: Batt
   if (!unit || !isPresent(unit)) return false
   const queued = prepareOrder(state, unit, order, terrain)
   if (!queued) return false
-  state.pending = state.pending.filter((previous) => previous.unitId !== unitId)
-  state.pending.push(queued)
+  queueBattleOrder(state, queued)
   return true
 }
 
-function setOrder(state: BattleState, unit: BattleUnit, queued: QueuedOrder): void {
+function queueBattleOrder(state: BattleState, queued: QueuedOrder) {
+  state.pending = state.pending.filter((previous) => previous.unitId !== queued.unitId)
+  state.pending.push(queued)
+}
+
+export function issueGroupBattleMove(state: BattleState, unitIds: readonly string[], target: BattlePoint, terrain?: BattleTerrain): number {
+  if (state.result) return 0
+  const selectedIds = new Set(unitIds)
+  const units = state.units.filter((unit) => selectedIds.has(unit.id) && isPresent(unit))
+    .sort((a, b) => a.id === b.id ? 0 : a.id < b.id ? -1 : 1)
+  if (!units.length) return 0
+  if (units.length === 1) return Number(issueBattleOrder(state, units[0].id, { type: 'move', to: target }, terrain))
+  if (!Number.isFinite(battleTravelCost(state, target, terrain))) return 0
+  const positions = [...nearbyBattlePoints(target, 8)]
+  let accepted = 0
+  for (const unit of units) {
+    for (const point of positions) {
+      if (!formationFits(state, point, terrain) || formationsOverlap(state, unit, point, terrain)) continue
+      const radius = formationRadius(state, point, terrain)
+      const reserved = state.units.some((other) => {
+        if (other.id === unit.id || !isPresent(other)) return false
+        const next = state.pending.find(({ unitId }) => unitId === other.id)
+        const destination = next ? next.destination : other.destination
+        return destination && distance(destination, point) < radius + formationRadius(state, destination, terrain) - EPSILON
+      })
+      if (reserved) continue
+      const queued = prepareOrder(state, unit, { type: 'move', to: point }, terrain)
+      if (!queued) continue
+      queueBattleOrder(state, queued)
+      accepted++
+      break
+    }
+  }
+  return accepted
+}
+
+function setOrder(state: BattleState, unit: BattleUnit, queued: QueuedOrder, internal = false): void {
   unit.order = queued.order
   unit.destination = queued.destination
   unit.path = queued.path
-  state.logs.push({ type: 'order', tick: state.tick, unitId: unit.id, order: unit.order })
+  state.logs.push({
+    type: 'order', tick: state.tick, unitId: unit.id, order: unit.order,
+    destination: queued.destination, path: [...queued.path], ...(internal ? { internal } : {}),
+  })
 }
 
 function hold(unit: BattleUnit): void {
@@ -298,6 +337,18 @@ function formationRadius(state: BattleState, point: BattlePoint, terrain?: Battl
   const gate = state.spec.gate
   if (gate && distance(point, gate.position) <= 12) return 2.5
   return [[-4, 0], [4, 0], [0, -4], [0, 4]].some(([x, z]) => !Number.isFinite(battleTravelCost(state, add(point, [x, z]), terrain))) ? 2 : 4
+}
+
+function formationFits(state: BattleState, point: BattlePoint, terrain?: BattleTerrain): boolean {
+  return footprintFits(point, formationRadius(state, point, terrain), (sample) => (
+    Number.isFinite(battleTravelCost(state, sample, terrain)) && !crossesWall(state, point, sample)
+  ))
+}
+
+function formationsOverlap(state: BattleState, unit: BattleUnit, point: BattlePoint, terrain?: BattleTerrain): boolean {
+  const radius = formationRadius(state, point, terrain)
+  return state.units.some((other) => other.id !== unit.id && isPresent(other)
+    && distance(other.position, point) < radius + formationRadius(state, other.position, terrain) - EPSILON)
 }
 
 function canAdvance(state: BattleState, unit: BattleUnit, next: BattlePoint, terrain?: BattleTerrain): boolean {
@@ -353,7 +404,7 @@ function progressUnit(state: BattleState, unit: BattleUnit, terrain?: BattleTerr
   if (order.type === 'gate' && !state.gateStrength) {
     const aftermath = unit.kind === 'S' ? HOLD : { type: 'move', to: state.spec.gate!.courtyard } as const
     const command = prepareOrder(state, unit, aftermath, terrain)
-    if (command) setOrder(state, unit, command)
+    if (command) setOrder(state, unit, command, true)
     else hold(unit)
   }
   if (order.type === 'attack') {

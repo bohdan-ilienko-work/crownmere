@@ -6,6 +6,14 @@ import "@fontsource/literata/cyrillic-600.css";
 import "@fontsource/literata/latin-600.css";
 import "./style.css";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { lazy, Suspense } from "react";
+import { Root } from "./realm/Root";
 
-createRoot(document.getElementById("root")!).render(<App />);
+const search = new URLSearchParams(location.search);
+const Lab = lazy(() => import("./realm/PerformanceLab").then(({ PerformanceLab }) => ({ default: PerformanceLab })));
+const Willow = lazy(() => import("./App").then(({ App }) => ({ default: App })));
+createRoot(document.getElementById("root")!).render(
+  <Suspense fallback={<div className="map-banner">Открываем карту…</div>}>
+    {search.has("lab") ? <Lab /> : search.get("scenario") === "willow" ? <Willow /> : <Root />}
+  </Suspense>,
+);

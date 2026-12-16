@@ -11,7 +11,9 @@ export interface BoardMarker {
   point: Point;
   label?: string;
   color: string;
-  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark';
+  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'beacon';
+  faction?: number | null;
+  radius?: number;
   side?: 'friendly' | 'enemy';
   selected?: boolean;
   strength?: number;
@@ -31,7 +33,17 @@ function ring(radius: number, sides: number, startAngle = 0): Point[] {
   });
 }
 
-function standard(surface: Surface, shade: string, scale: number) {
+const emblems: readonly (readonly (readonly Point[])[])[] = [
+  [joinRing(ring(0.65, 12))],
+  [[[0.7, 0.38], [0.26, 0.66], [-0.33, 0.51], [-0.64, 0.08], [-0.41, -0.51], [0.04, -0.66], [0.57, -0.46], [0.74, 0.01], [0.02, -0.12], [0.7, 0.38]]],
+  [[[-0.74, -0.44], [-0.56, -0.01], [-0.22, -0.25]], [[-0.32, -0.32], [0.0, 0.54], [0.32, -0.32]], [[0.22, -0.25], [0.56, -0.01], [0.74, -0.44]]],
+  [[[-0.62, 0.39], [0.62, 0.39]], [[0, 0.47], [0, -0.58]]],
+  [[[-0.5, -0.63], [0.47, 0.56], [0.05, 0.46], [-0.23, 0.09], [-0.25, -0.32], [0.28, 0.09], [0.47, 0.56]]],
+  [[[0.29, -0.58], [-0.26, -0.56], [-0.56, -0.17], [-0.53, 0.29], [-0.18, 0.58], [0.32, 0.56], [0.61, 0.2], [0.49, -0.17], [0.15, -0.26], [-0.12, -0.08], [-0.05, 0.2], [0.21, 0.19]]],
+  [[[-0.75, 0.20], [-0.40, 0.40], [0.04, 0.17], [0.38, 0.0], [0.75, 0.18]], [[-0.75, -0.23], [-0.40, -0.03], [0.04, -0.26], [0.38, -0.43], [0.75, -0.25]]],
+];
+
+function standard(surface: Surface, shade: string, scale: number, faction?: number | null) {
   const height = 4.7 * scale;
   surface.tower(origin, 0.15, height + 0.3 * scale, 0.14 * scale, 0.11 * scale, '#6F5437', 5);
   surface.tower(origin, height + 0.3 * scale, height + 0.63 * scale, 0.2 * scale, 0.04 * scale, ivory, 5);
@@ -40,8 +52,16 @@ function standard(surface: Surface, shade: string, scale: number) {
     [0.08 * scale, 0, height - 1.6 * scale]] as const;
   surface.triangle(corners[0], corners[1], corners[2], shade);
   surface.quad(corners[0], corners[2], corners[3], corners[4], tint(shade, 0.87));
-  surface.triangle([0.75 * scale, -0.035 * scale, height - 0.4 * scale],
-    [1.38 * scale, 0.02 * scale, height - 0.76 * scale], [0.76 * scale, -0.03 * scale, height - 1.10 * scale], dark);
+  const flagPoint = (x: number, h: number) => [(0.92 + x * 0.55) * scale, 0.28 * scale, height + (h * 0.55 - 0.74) * scale] as const;
+  for (const stroke of emblems[faction ?? 0] ?? emblems[0]) {
+    for (let index = 1; index < stroke.length; index += 1) {
+      const [[a, b], [c, d]] = [stroke[index - 1], stroke[index]];
+      const length = Math.hypot(c - a, d - b);
+      const x = (b - d) / length * 0.102;
+      const h = (c - a) / length * 0.102;
+      surface.quad(flagPoint(a + x, b + h), flagPoint(c + x, d + h), flagPoint(c - x, d - h), flagPoint(a - x, b - h), dark);
+    }
+  }
 }
 
 function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
@@ -51,23 +71,53 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     surface.disc(origin, 1.34, 0.26, '#5D6148', 8);
     surface.disc(origin, 1.09, 0.3, color, 8);
     if (selected) surface.ribbon(joinRing(ring(2.6, 14)), 0.2, 0.32, ivory);
-    standard(surface, color, 0.92);
+    standard(surface, color, 0.92, marker.faction);
+  } else if (kind === 'beacon') {
+    for (let light = 0; light < 5; light += 1) {
+      const x = (light - 2) * 0.63;
+      const shade = light < (marker.strength ?? 0) ? color : '#4C5036';
+      surface.box([x, 1.99], 0.44, 0.19, 9.18, 9.70, shade);
+    }
+  } else if (marker.radius) {
+    surface.ribbon(joinRing(ring(marker.radius, 36)), 0.24, 0.39, color);
+    for (let index = 0; index < 12; index += 1) {
+      const angle = index * Math.PI / 6;
+      surface.disc([Math.cos(angle) * marker.radius, Math.sin(angle) * marker.radius], 0.4, 0.41, '#9CB06E', 6);
+    }
   } else if (kind === 'landmark') {
     surface.disc(origin, selected ? 1.17 : 0.79, 0.41, ivory, 4);
     surface.disc(origin, selected ? 0.67 : 0.39, 0.43, color, 4);
   } else if (kind === 'gate') {
     const indicator = ring(1.7, 4);
     surface.ribbon(joinRing(indicator), 0.22, 3.3, selected ? ivory : color);
+  } else if (kind === 'fleet' && marker.unitType) {
+    const isBarge = marker.unitType === 'barge';
+    const isSwift = marker.unitType === 'swift';
+    const width = isBarge ? 1.6 : 1.0;
+    const length = isSwift ? 2.45 : 1.85;
+    surface.ribbon(joinRing(ring(2.75, side === 'enemy' ? 4 : 16)), 0.18, 0.18, selected ? ivory : color);
+    surface.prism([[0, -length], [-width, -length * 0.48], [-width, length * 0.68],
+      [0, length], [width, length * 0.68], [width, -length * 0.48]], 0.18, 0.67, '#826147');
+    surface.box([0, -length * 0.68], 0.23, 0.26, 0.71, 0.83, ivory);
+    if (isBarge) {
+      surface.box([-0.64, 0.15], 0.96, 1.5, 0.65, 1.26, color);
+      surface.box([0.64, 0.15], 0.96, 1.5, 0.65, 1.26, color);
+    } else if (isSwift) {
+      surface.tower([0, 0.12], 0.55, 2.96, 0.1, 0.07, '#73543A', 5);
+      surface.triangle([0, 0.12, 2.88], [-0.95, 0.12, 1.03], [0.48, 0.10, 1.03], color);
+    } else {
+      surface.tower([0, 0.31], 0.62, 1.21, 0.63, 0.48, color, 8);
+    }
   } else if (kind === 'army' || kind === 'fleet') {
     surface.disc(origin, 2.45, 0.13, dark, 12);
     surface.prism(ring(2.06, kind === 'army' ? 12 : 4), 0.21, 0.7, color);
     surface.disc(origin, 1.56, 0.73, tint(color, 0.8), 12);
     if (selected) surface.ribbon(joinRing(ring(2.72, 16)), 0.25, 0.24, ivory);
-    if (kind === 'army') standard(surface, color, 1.36);
+    if (kind === 'army') standard(surface, color, 1.36, marker.faction);
     else {
       surface.prism([[-1.85, 0], [-1.04, -0.62], [1.04, -0.62], [1.85, 0], [1.04, 0.62], [-1.04, 0.62]], 0.65, 1.15, '#A7793D');
       surface.box(origin, 1.3, 0.39, 1.13, 1.61, color);
-      standard(surface, color, 0.7);
+      standard(surface, color, 0.7, marker.faction);
     }
   } else {
     const sides = side === 'enemy' ? 4 : 16;
@@ -81,14 +131,39 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
 
 function model(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
   const surface = new Surface();
-  const skin = marker.side === 'enemy' ? '#D8A776' : '#9AAD67';
+  const species = marker.faction ?? (marker.side === 'enemy' ? 2 : 1);
+  const skin = ['#C6B392', '#A9BE67', '#EFAB7A', '#B68560', '#E3E4CD', '#AD9BC8', '#AE805E'][species] ?? '#C6B392';
   const cloak = marker.color;
   const isSpear = marker.unitType === 'P';
   const isArcher = marker.unitType === 'B';
+  if (marker.unitType === 'S') {
+    surface.box(origin, 1.18, 1.37, 0.34, 0.86, '#89694E');
+    surface.box([0, 0.19], 1.09, 0.93, 0.88, 1.39, cloak);
+    for (const x of [-0.69, 0.69]) for (const z of [-0.46, 0.49]) {
+      surface.tower([x, z], 0.1, 0.37, 0.31, 0.29, '#59493A', 8);
+    }
+  } else if (marker.unitType === 'R') {
+    surface.tower([0, 0.08], 0.19, 0.75, 0.45, 0.29, '#514E3C', 9);
+    surface.tower([0, -0.02], 0.69, 1.16, 0.27, 0.21, cloak, 6);
+    surface.tower([0, -0.05], 1.12, 1.49, 0.19, 0.16, skin, 7);
+    for (const x of [-0.37, 0.37]) for (const z of [-0.44, 0, 0.45]) {
+      surface.box([x, z], 0.35, 0.10, 0.18, 0.32, '#3F4035');
+    }
+    surface.ribbon([[0.38, 0.35], [0.37, -0.52]], 0.09, 1.12, '#DCCE9F');
+  } else {
   surface.box([-0.16, 0], 0.14, 0.28, 0.03, 0.43, '#574632');
   surface.box([0.16, 0], 0.14, 0.28, 0.03, 0.43, '#574632');
   surface.tower(origin, 0.35, 0.89, 0.34, 0.28, cloak, 5);
   surface.tower([0, -0.07], 0.85, 1.27, 0.29, 0.25, skin, 6);
+  if (marker.unitType === 'H') surface.box(origin, 0.91, 0.43, 0.68, 0.9, tint(cloak, 0.76));
+  if (species === 4) {
+    surface.tower([0, -0.08], 1.09, 1.56, 0.13, 0.10, skin, 6);
+    surface.ribbon([[0, -0.09], [0, -0.44]], 0.10, 1.48, '#D3A14C');
+  } else if (species === 5) {
+    surface.ribbon([[0, -0.31], [0, 0.31]], 0.15, 1.35, cloak);
+  } else if (species === 6 || species === 3) {
+    for (const x of [-0.22, 0.22]) surface.tower([x, 0.10], 1.17, 1.38, 0.115, 0.09, skin, 7);
+  }
   if (isArcher) {
     surface.tower([0, -0.05], 1.14, 1.40, 0.31, 0.11, tint(cloak, 0.78), 6);
     surface.ribbon([offset(origin, 0.3, -0.42), offset(origin, 0.47, 0), offset(origin, 0.30, 0.33)], 0.038, 0.94, '#DEC08A');
@@ -100,6 +175,7 @@ function model(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     if (isSpear) surface.tower([0.37, -0.12], 1.70, 1.99, 0.106, 0.009, '#D4CEB7', 4);
   }
   surface.box([-0.30, -0.10], 0.18, isSpear ? 0.18 : 0.28, 0.53, 0.89, tint(cloak, 0.77));
+  }
   const mesh = surface.mesh(`figurines ${marker.id}`, scene, material);
   mesh.alwaysSelectAsActiveMesh = true;
   mesh.doNotSyncBoundingInfo = true;
@@ -119,7 +195,7 @@ interface Actor {
 }
 
 function glyphKey(marker: BoardMarker) {
-  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}`;
+  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.kind === 'beacon' ? marker.strength : ''}`;
 }
 
 export function markerPoint(marker: BoardMarker): Point {
@@ -147,6 +223,8 @@ export class Actors {
   private items = new Map<string, Actor>();
   private route?: Mesh;
   private routeKey?: string;
+  private tradeRoute?: Mesh;
+  private tradeRouteKey?: string;
   private readonly matrix = new Matrix();
   private readonly rotation = new Quaternion();
   private readonly position = new Vector3();
@@ -165,7 +243,7 @@ export class Actors {
     for (const marker of markers) {
       const actor = this.items.get(marker.id);
       if (!actor || actor.marker.unitType !== marker.unitType || actor.marker.kind !== marker.kind ||
-          actor.marker.color !== marker.color || actor.marker.side !== marker.side) {
+          actor.marker.color !== marker.color || actor.marker.side !== marker.side || actor.marker.faction !== marker.faction) {
         actor?.badge.dispose();
         actor?.model?.dispose();
         this.items.set(marker.id, makeActor(marker, this.scene, this.material));
@@ -207,6 +285,37 @@ export class Actors {
     this.route = surface.mesh('planned path', this.scene, this.material);
   }
 
+  setTradeRoute(points: readonly Point[] | undefined, open: boolean) {
+    const key = points?.length ? `${open}/${points.join('/')}` : undefined;
+    if (key === this.tradeRouteKey) return;
+    this.tradeRouteKey = key;
+    this.tradeRoute?.dispose();
+    if (!points?.length) return;
+    const shade = open ? '#ABDFCD' : '#E5A282';
+    const shadow = open ? '#285649' : '#754438';
+    const surface = new Surface();
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1];
+      const end = points[index];
+      const length = distance(start, end);
+      if (!length) continue;
+      const pointAt = (progress: number): Point => [start[0] + (end[0] - start[0]) * progress / length,
+        start[1] + (end[1] - start[1]) * progress / length];
+      for (let walked = 0; walked < length; walked += 5.2) {
+        const segment = [pointAt(walked), pointAt(Math.min(length, walked + 2.85))];
+        surface.ribbon(segment, 0.96, 0.27, shadow, true);
+        surface.ribbon(segment, 0.54, 0.29, shade, true);
+      }
+    }
+    const target = points[points.length - 1];
+    if (open) surface.ribbon(joinRing(ring(1.7, 10).map(([x, y]) => offset(target, x, y))), 0.39, 0.30, shade);
+    else {
+      surface.ribbon([offset(target, -1.6, -1.6), offset(target, 1.6, 1.6)], 0.53, 0.31, shade);
+      surface.ribbon([offset(target, -1.6, 1.6), offset(target, 1.6, -1.6)], 0.53, 0.31, shade);
+    }
+    this.tradeRoute = surface.mesh('shipping lane', this.scene, this.material);
+  }
+
   frame(delta: number, paused: boolean) {
     let needsAnimation = false;
     for (const actor of this.items.values()) {
@@ -216,6 +325,7 @@ export class Actors {
       const blend = moving ? Math.min(1, delta * 28) : 1;
       actor.point = [actor.point[0] + (point[0] - actor.point[0]) * blend, actor.point[1] + (point[1] - actor.point[1]) * blend];
       badge.position.set(actor.point[0], 0, -actor.point[1]);
+      if (marker.kind === 'fleet' && marker.heading !== undefined) badge.rotation.y = marker.heading;
       const alive = marker.kind !== 'unit' || (marker.strength ?? 100) > 0;
       badge.setEnabled(alive);
       if (!model || !matrices) continue;
@@ -230,14 +340,16 @@ export class Actors {
       const columns = Math.min(capacity, marker.unitType === 'P' ? 6 : 5);
       const rows = Math.ceil(capacity / columns);
       const spacing = marker.unitType === 'P' ? 0.87 : 0.94;
+      const cos = Math.cos(actor.heading);
+      const sin = Math.sin(actor.heading);
+      const [x, y] = actor.point;
       for (let index = 0; index < count; index += 1) {
-        const column = index % columns - (columns - 1) / 2;
-        const row = Math.floor(index / columns) - (rows - 1) / 2;
-        const local = offset(actor.point, column * spacing, row * 0.79, actor.heading);
+        const column = (index % columns - (columns - 1) / 2) * spacing;
+        const row = (Math.floor(index / columns) - (rows - 1) / 2) * 0.79;
         const wave = Math.sin(actor.phase + index * 2.39);
         const pitch = marker.moving ? wave * 0.09 : 0.02;
         const height = 0.18 + (marker.moving ? Math.abs(wave) * 0.14 : 0);
-        this.position.set(local[0], height, -local[1]);
+        this.position.set(x + column * cos - row * sin, height, -y - column * sin - row * cos);
         Quaternion.RotationYawPitchRollToRef(actor.heading, pitch, 0, this.rotation);
         Matrix.ComposeToRef(this.scale, this.rotation, this.position, this.matrix);
         this.matrix.copyToArray(matrices, index * 16);

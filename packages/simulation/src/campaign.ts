@@ -1,6 +1,6 @@
 import {
   atlas, battleWindow, cityCourtyard, findLandRoute, landCost, limitRoute,
-  tacticalToWorld, willowBridge, worldToTactical,
+  tacticalToWorld, terrainBlocksSight, willowBridge, worldToTactical,
 } from "./atlas";
 import type { Point } from "./atlas";
 import { createBattle } from "./battle";
@@ -159,6 +159,7 @@ export function planMarch(campaign: Campaign, target: Point): MarchPlan | null {
 
 export function terrainFor(encounter: Encounter): BattleTerrain {
   return {
+    blocksSight: (from, to) => terrainBlocksSight(tacticalToWorld(from, encounter.field), tacticalToWorld(to, encounter.field)),
     costAt: (point) => landCost(tacticalToWorld(point, encounter.field), {
       window: encounter.field,
       cityId: encounter.type === "assault" ? WILLOW_TOWN : undefined,

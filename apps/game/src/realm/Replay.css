@@ -1,0 +1,51 @@
+.battle-replay {
+  display: grid;
+  gap: 8px;
+  width: min(660px, calc(100vw - 64px));
+  max-width: 100%;
+}
+
+.battle-replay-summary,
+.battle-replay-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.battle-replay-summary {
+  justify-content: space-between;
+  color: var(--hint, #d0c899);
+  font-size: 0.84rem;
+}
+
+.battle-replay-summary time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.battle-replay-board {
+  position: relative;
+  height: clamp(125px, 44dvh, 360px);
+  overflow: hidden;
+  border: 1px solid #57624d;
+  border-radius: 6px;
+}
+
+.battle-replay > progress {
+  width: 100%;
+  height: 6px;
+  accent-color: #c6d687;
+}
+
+.battle-replay-result {
+  flex: 1 1 12rem;
+  color: var(--hint, #d0c899);
+  font-size: 0.82rem;
+}
+
+@media (max-width: 440px) {
+  .battle-replay {
+    width: calc(100vw - 52px);
+  }
+}

@@ -2,12 +2,12 @@ import type { StandardMaterial } from '@babylonjs/core/Materials/standardMateria
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import {
-  atlas, cityCourtyard, crossingOutline, crossings, lakeShoalWidth, landCost, tributaryWidth,
+  atlas, cityCourtyard, crossingOutline, crossings, lakeShoalWidth, landCost, landscape, tributaryWidth,
   waterCost, willowThickets, type Point,
 } from '@crownmere/simulation';
-import { Surface, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
+import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 
-const ground = '#859461';
+const ground = '#838E64';
 const palette = {
   clay: '#C5A677',
   shoal: '#60958C',
@@ -16,8 +16,42 @@ const palette = {
   thicket: '#455F45',
   rail: '#564936',
   gravel: '#C9B384',
-  leaf: ['#536B43', '#6D7E48', '#3E5E47', '#778D54', '#536E53'],
+  leaf: ['#547049', '#75864B', '#45634E', '#81955C', '#607552'],
 };
+
+const biomeColors = {
+  pine: { ground: '#506650', canopy: ['#3E574A', '#4E6850', '#657855', '#76845C'] },
+  mixed: { ground: '#64754F', canopy: ['#4C694B', '#789356', '#5E774D', '#92955C'] },
+  wetland: { ground: '#637E5D', canopy: ['#516D4D', '#71814B', '#607B4D', '#8A9B67'] },
+};
+
+function contains(point: Point, ring: readonly Point[]) {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index++) {
+    const [x, y] = ring[index];
+    const [beforeX, beforeY] = ring[previous];
+    if ((y > point[1]) !== (beforeY > point[1]) &&
+        point[0] < x + (beforeX - x) * (point[1] - y) / (beforeY - y)) inside = !inside;
+  }
+  return inside;
+}
+
+function extents(points: readonly Point[]): BoardBounds {
+  return { minX: Math.min(...points.map(([x]) => x)), minY: Math.min(...points.map(([, y]) => y)),
+    maxX: Math.max(...points.map(([x]) => x)), maxY: Math.max(...points.map(([, y]) => y)) };
+}
+
+function intersects(a: BoardBounds, b: BoardBounds) {
+  return a.minX <= b.maxX && a.minY <= b.maxY && a.maxX >= b.minX && a.maxY >= b.minY;
+}
+
+const forestAreas = landscape.forests.map((forest) => ({ ...forest, bounds: extents(forest.ring) }));
+const lakeBounds = extents(atlas.water.lakeOuterRing);
+const decorWindow = { origin: [0, 0] as const, size: atlas.coordinates.dimensions };
+
+function forestAt(point: Point, forests: typeof forestAreas) {
+  return forests.find(({ bounds, ring }) => isWithin(point, bounds) && contains(point, ring));
+}
 
 export const WORLD_BOUNDS: BoardBounds = { minX: 0, minY: 0, maxX: 720, maxY: 540 };
 
@@ -25,6 +59,23 @@ export interface GateVisual {
   point: Point;
   closed: Mesh;
   opened: Mesh;
+}
+
+export interface ProvinceColor {
+  provinceId: string;
+  color: string;
+}
+
+export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: BoardBounds, ownership: readonly ProvinceColor[]) {
+  const surface = new Surface(bounds);
+  const colors = new Map(ownership.map(({ provinceId, color }) => [provinceId, color]));
+  for (const province of atlas.provinces) {
+    const shade = colors.get(province.id);
+    if (shade) surface.polygon(province.unclippedLandCell, 0.033, shade);
+  }
+  const mesh = surface.mesh('Province ownership overlay', scene, material);
+  mesh.freezeWorldMatrix();
+  return mesh;
 }
 
 function groundTiles(surface: Surface, bounds: BoardBounds) {
@@ -36,12 +87,14 @@ function groundTiles(surface: Surface, bounds: BoardBounds) {
   for (let x = Math.floor(bounds.minX / step) * step - step; x < bounds.maxX + step; x += step) {
     for (let y = Math.floor(bounds.minY / step) * step - step; y < bounds.maxY + step; y += step) {
       const random = rng(x * 9277 + y * 6803 + 41);
-      const broad = 0.045 * (Math.cos(x * 0.049 + y * 0.034) + Math.sin(y * 0.057 - x * 0.012));
-      const shade = 1.00 + broad + random() * 0.045;
+      const humidity = 0.5 + 0.21 * Math.sin(x * 0.018 + y * 0.011) + 0.18 * Math.cos(y * 0.019 - x * 0.009);
+      const terrainColor = color(ground).scale(1 - humidity * 0.30).add(color('#ABAA79').scale(humidity * 0.30));
+      const broad = 0.06 * (Math.cos(x * 0.037 + y * 0.029) + Math.sin(y * 0.043 - x * 0.012));
+      const shade = 1.00 + broad + random() * 0.06;
       const tiling = [x + step * (0.32 + random() * 0.35), y + step * (0.32 + random() * 0.35), 0] as const;
       const corners = [lattice(x, y), lattice(x + step, y), lattice(x + step, y + step), lattice(x, y + step)];
       for (let index = 0; index < corners.length; index += 1) {
-        surface.triangle(corners[index], corners[(index + 1) % corners.length], tiling, tint(ground, shade + random() * 0.045));
+        surface.triangle(corners[index], corners[(index + 1) % corners.length], tiling, tint(terrainColor, shade + random() * 0.04));
       }
     }
   }
@@ -72,8 +125,11 @@ function waterAndRoads(surface: Surface, campaign: boolean) {
   // Province cells overlap water. Draw boundaries lower than the lake surface.
   if (campaign) {
     atlas.provinces.forEach((province) => {
-      surface.ribbon(joinRing(province.unclippedLandCell), 0.65, 0.026, '#798657');
+      surface.ribbon(joinRing(province.unclippedLandCell), 0.48, 0.029, '#778659');
     });
+  }
+  for (const forest of forestAreas) {
+    surface.polygon(forest.ring, 0.035, biomeColors[forest.palette].ground);
   }
   for (const patch of willowThickets) surface.polygon(patch, 0.04, palette.thicket);
   for (const road of atlas.roads) {
@@ -81,10 +137,70 @@ function waterAndRoads(surface: Surface, campaign: boolean) {
     surface.ribbon(road.centerline, road.width, 0.054, palette.road, true);
     surface.ribbon(road.centerline, 0.27, 0.061, '#D4B682', true);
   }
-  for (const river of atlas.water.tributaries) {
-    surface.ribbon(river.centerline, tributaryWidth + 1.25, 0.072, palette.clay, true);
-    surface.ribbon(river.centerline, tributaryWidth, 0.084, '#4D8078', true);
-    surface.ribbon(river.centerline, 0.8, 0.09, '#66968D', true);
+  for (const river of atlas.water.tributaries) stream(surface, river.centerline, tributaryWidth);
+  for (const river of landscape.streams) stream(surface, river.centerline, river.width);
+}
+
+function stream(surface: Surface, points: readonly Point[], width: number) {
+  surface.ribbon(points, width + 3.2, 0.069, '#78855F', true);
+  surface.ribbon(points, width + 0.92, 0.072, '#AC9B72', true);
+  surface.ribbon(points, width, 0.084, '#729587', true);
+  surface.ribbon(points, width * 0.70, 0.088, '#4D7975', true);
+  surface.ribbon(points, width * 0.27, 0.093, '#487473', true);
+}
+
+type Crag = (typeof landscape.crags)[number];
+type Elevation = readonly [number, number, number];
+
+function ridgePoint(crag: Crag, origin: Point) {
+  let closest = { point: crag.center, height: crag.height };
+  let shortest = Infinity;
+  for (let index = 1; index < crag.ridgeline.length; index += 1) {
+    const [a, b] = [crag.ridgeline[index - 1], crag.ridgeline[index]];
+    const [dx, dy] = [b.point[0] - a.point[0], b.point[1] - a.point[1]];
+    const lengthSq = dx * dx + dy * dy;
+    if (!lengthSq) continue;
+    const t = Math.max(0, Math.min(1, ((origin[0] - a.point[0]) * dx + (origin[1] - a.point[1]) * dy) / lengthSq));
+    const point: Point = [a.point[0] + dx * t, a.point[1] + dy * t];
+    const total = distance(point, origin);
+    if (total < shortest) {
+      shortest = total;
+      closest = { point, height: a.height + (b.height - a.height) * t };
+    }
+  }
+  return closest;
+}
+
+function rockFace(surface: Surface, a: Elevation, b: Elevation, c: Elevation, shade: string, bright: number) {
+  const [dx, dy, dh] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const [ex, ey, eh] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const [nx, ny, nh] = [dy * eh - dh * ey, dh * ex - dx * eh, dx * ey - dy * ex];
+  const length = Math.hypot(nx, ny, nh);
+  if (!length) return;
+  const light = (nx * -0.46 + ny * -0.44 + nh * 0.77) * Math.sign(nh || 1) / length;
+  surface.triangle(a, b, c, tint(shade, 0.80 + Math.max(-0.3, light) * 0.27 + bright));
+}
+
+function drawCrag(surface: Surface, crag: Crag) {
+  const contours = crag.ring.map((foot, index) => {
+    const ridge = ridgePoint(crag, foot);
+    const random = rng(Math.floor(foot[0] * 1723 + foot[1] * 379 + index));
+    const stoneAt = (t: number, height: number): Elevation => [foot[0] + (ridge.point[0] - foot[0]) * t,
+      foot[1] + (ridge.point[1] - foot[1]) * t, ridge.height * height + 0.035];
+    return [stoneAt(0, 0), stoneAt(0.27 + random() * 0.12, 0.24 + random() * 0.12),
+      stoneAt(0.62 + random() * 0.12, 0.64 + random() * 0.14), stoneAt(1, 1)] as const;
+  });
+  for (let index = 0; index < contours.length; index += 1) {
+    const left = contours[index];
+    const right = contours[(index + 1) % contours.length];
+    const random = rng(Math.floor(crag.center[0] * 29 + crag.center[1] * 91 + index * 7109));
+    for (let level = 0; level < 3; level += 1) {
+      const shades = level === 0 ? ['#6F7A5D', '#758166', '#89896C'] : level === 1 ?
+        ['#888A79', '#9C9785', '#787E70'] : ['#AAA798', '#B4B1A2', '#8F9386'];
+      const shade = shades[Math.floor(random() * shades.length)];
+      rockFace(surface, left[level], right[level], left[level + 1], shade, random() * 0.10);
+      rockFace(surface, left[level + 1], right[level], right[level + 1], shade, random() * 0.08);
+    }
   }
 }
 
@@ -169,6 +285,73 @@ function gateLeaf(surface: Surface, pivot: Point, angle: number, width: number, 
   }
 }
 
+function stripedTent(surface: Surface, center: Point, width: number, depth: number, angle: number, roof: string, fabric: string) {
+  const eaves = 1.48;
+  const ridge = 2.45;
+  const point = (x: number, y: number, height: number) => {
+    const [px, py] = offset(center, x, y, angle);
+    return [px, py, height] as const;
+  };
+  for (const x of [-width * 0.43, width * 0.43]) for (const y of [-depth * 0.42, depth * 0.42]) {
+    surface.box(offset(center, x, y, angle), 0.16, 0.16, 0.08, eaves, '#805F42', angle);
+  }
+  surface.box(center, width * 0.75, depth * 0.44, 0.08, 0.65, '#A97E54', angle);
+  for (let stripe = 0; stripe < 7; stripe++) {
+    const left = width * (stripe / 7 - 0.5);
+    const right = left + width / 7;
+    const shade = stripe % 2 ? fabric : roof;
+    surface.quad(point(left, -depth / 2, eaves), point(right, -depth / 2, eaves), point(right, 0, ridge), point(left, 0, ridge), tint(shade, 1.06));
+    surface.quad(point(left, depth / 2, eaves), point(right, depth / 2, eaves), point(right, 0, ridge), point(left, 0, ridge), shade);
+  }
+  for (const side of [-1, 1]) {
+    const edge = side * width / 2;
+    surface.triangle(point(edge, -depth / 2, eaves), point(edge, depth / 2, eaves), point(edge, 0, ridge), tint(roof, 0.83));
+  }
+}
+
+function settlementScene(surface: Surface, kind: (typeof atlas.provinces)[number]['type'], gate: Point, angle: number, inside: number) {
+  const at = (x: number, depth: number) => offset(gate, x, depth * inside, angle);
+  if (kind === 'capital') {
+    farmhouse(surface, at(-1.35, 6.45), 5.7, 3.25, 3.85, angle, '#984F37');
+    farmhouse(surface, at(3.35, 6.8), 2.35, 2.65, 1.85, angle, '#6F6860');
+    surface.box(at(0, 3.95), 3.8, 1.4, 0.075, 0.12, '#AF8A5E', angle);
+  } else if (kind === 'marketTown') {
+    surface.disc(at(0, 4.85), 2.66, 0.069, '#D7C197', 12);
+    stripedTent(surface, at(-2.95, 6.35), 3.7, 3.3, angle, '#9E503D', '#F3D9AB');
+    stripedTent(surface, at(2.85, 6.65), 2.8, 2.65, angle, '#4D7976', '#EBD19D');
+    for (const x of [3.65, 4.24]) surface.box(at(x, 4.7), 0.43, 0.45, 0.08, 0.52, '#946D45', angle);
+  } else if (kind === 'hamlet') {
+    farmhouse(surface, at(-2.28, 6.65), 4.8, 2.6, 1.45, angle, '#A27C43');
+    surface.tower(at(2.45, 6.15), 0.08, 1.72, 1.06, 0.18, '#C7A457', 7);
+    surface.tower(at(4.05, 7.47), 0.08, 1.43, 0.85, 0.15, '#E0B967', 7);
+    surface.box(at(3.42, 4.75), 1.47, 0.65, 0.07, 0.12, '#D6B887', angle);
+  } else {
+    surface.box(at(0.25, 5.25), 3.65, 1.5, 0.07, 0.13, '#B79767', angle);
+    farmhouse(surface, at(-3.2, 6.15), 2.53, 2.5, 1.95, angle, '#A86847');
+    farmhouse(surface, at(3.25, 6.45), 2.4, 2.35, 1.95, angle, '#B37650');
+    farmhouse(surface, at(0.3, 7.6), 2.45, 1.9, 1.8, angle, '#AF7049');
+  }
+}
+
+function dockScene(surface: Surface, gate: Point, dock: Point) {
+  const angle = Math.atan2(dock[1] - gate[1], dock[0] - gate[0]);
+  const length = distance(gate, dock);
+  const approach = offset(dock, -length * 0.27, 0, angle);
+  const berth = offset(dock, -0.5, 1.5, angle);
+  surface.box(approach, length * 0.63, 1.9, 0.11, 0.21, '#9B6F48', angle);
+  surface.box(berth, 2.3, 5.2, 0.13, 0.28, '#BE9260', angle);
+  for (const step of [-2, -1, 0, 1, 2]) {
+    surface.box(offset(berth, 0, step * 0.88, angle), 2.20, 0.07, 0.27, 0.295, '#9C744E', angle);
+  }
+  for (const index of [-2, 0, 2]) {
+    const post = offset(dock, -1.0, index + 1.5, angle);
+    surface.tower(post, 0.11, 1.02, 0.23, 0.21, '#795B40', 5);
+  }
+  const post = offset(dock, -0.85, 3.74, angle);
+  surface.tower(post, 0.18, 1.92, 0.21, 0.14, '#6A4D36', 5);
+  surface.tower(offset(post, 0.38, 0, angle), 1.26, 1.78, 0.29, 0.10, '#D7AC60', 6);
+}
+
 function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, bounds: BoardBounds): GateVisual[] {
   const gates: GateVisual[] = [];
   for (const city of atlas.provinces) {
@@ -202,35 +385,8 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
 
     const rear: Point = [(backLeft[0] + backRight[0]) / 2, (backLeft[1] + backRight[1]) / 2];
     const clearY = (rear[0] - city.gate[0]) * -Math.sin(angle) + (rear[1] - city.gate[1]) * Math.cos(angle);
-    const inside = Math.sign(clearY);
-    const left = offset(city.gate, -2.85, 6.2 * inside, angle);
-    const right = offset(city.gate, 2.8, 6.0 * inside, angle);
-    if (city.type === 'marketTown') {
-      for (const [index, point] of [left, right].entries()) {
-        const roof = index === 0 ? '#BB684B' : '#A58D51';
-        farmhouse(surface, point, 3.4, 2.8, 2, angle, roof);
-        surface.box(offset(point, 0, inside * -1.6, angle), 3.8, 0.64, 1.32, 1.43, index === 0 ? '#EDD0A3' : '#D0AD69', angle);
-      }
-    } else {
-      const roof = city.type === 'capital' ? '#9D5740' : '#B87D4F';
-      farmhouse(surface, left, 3.8, 3.2, city.type === 'capital' ? 3.2 : 2.2, angle, roof);
-      if (city.type === 'hamlet') {
-        surface.tower(right, 0.08, 1.55, 1.16, 0.18, '#C5A454');
-      } else {
-        farmhouse(surface, right, 2.9, 2.8, 1.9, angle, '#946746');
-      }
-    }
-    if (city.dock) {
-      const portAngle = Math.atan2(city.dock[1] - city.gate[1], city.dock[0] - city.gate[0]);
-      const length = distance(city.gate, city.dock);
-      const middle = offset(city.dock, -length * 0.27, 0, portAngle);
-      surface.box(middle, length * 0.63, 1.9, 0.11, 0.21, '#9B6F48', portAngle);
-      surface.box(offset(city.dock, -0.5, 1.5, portAngle), 2.3, 5.2, 0.13, 0.28, '#BE9260', portAngle);
-      for (const index of [-2, 0, 2]) {
-        const post = offset(city.dock, -1.0, index + 1.5, portAngle);
-        surface.tower(post, 0.11, 1.02, 0.23, 0.21, '#795B40', 5);
-      }
-    }
+    settlementScene(surface, city.type, city.gate, angle, Math.sign(clearY));
+    if (city.dock) dockScene(surface, city.gate, city.dock);
   }
   return gates;
 }
@@ -252,16 +408,66 @@ function drawBeacon(surface: Surface) {
   }
 }
 
+function tree(surface: Surface, point: Point, type: 'pine' | 'mixed' | 'wetland', canopy: number, height: number, shade: string) {
+  surface.disc(offset(point, canopy * 0.42, canopy * 0.38), canopy * 1.06, 0.042, tint(shade, 0.74), 6, 0.76);
+  surface.tower(point, 0.036, height * 0.75, canopy * 0.12, canopy * 0.064, '#6F5C47', 4);
+  if (type === 'pine') {
+    surface.tower(point, height * 0.25, height * 0.79, canopy, canopy * 0.04, tint(shade, 0.88), 6);
+    surface.tower(offset(point, canopy * 0.12, 0), height * 0.52, height, canopy * 0.76, 0, shade, 6);
+  } else {
+    surface.tower(point, height * 0.37, height * 0.61, canopy * 0.44, canopy, tint(shade, 0.87), 6);
+    surface.tower(offset(point, canopy * 0.14, 0), height * 0.61, height, canopy, canopy * 0.30, shade, 6);
+    if (type === 'wetland') {
+      surface.tower(offset(point, canopy * 0.60, canopy * 0.20), height * 0.38, height * 0.77, canopy * 0.38, canopy * 0.61, tint(shade, 0.92), 5);
+    }
+  }
+}
+
+function reeds(surface: Surface, point: Point, random: () => number) {
+  const shades = ['#65784A', '#8F9562', '#A2A365', '#4E6945'];
+  for (let index = 0; index < 5; index += 1) {
+    const root = offset(point, (random() - 0.5) * 0.94, (random() - 0.5) * 0.76);
+    const height = 0.68 + random() * 1.33;
+    surface.triangle([root[0] - 0.085, root[1], 0.092], [root[0] + 0.085, root[1], 0.092],
+      [root[0] + random() * 0.36, root[1] - height * 0.22, height], shades[index % shades.length]);
+  }
+}
+
+function bankDetails(surface: Surface, bounds: BoardBounds, line: readonly Point[], halfWater: number, coast = false) {
+  for (let index = 1; index < line.length; index += 1) {
+    const from = line[index - 1];
+    const to = line[index];
+    const length = distance(from, to);
+    const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+    const random = rng(Math.round(from[0] * 4951 + from[1] * 7927));
+    for (let advance = 1.4; advance < length - 0.6; advance += 1.55 + random() * 2.4) {
+      const side = coast ? -1 : (random() < 0.5 ? -1 : 1);
+      const shore = offset(from, advance, side * (halfWater + 0.35 + random() * 0.91), angle);
+      if (!isWithin(shore, bounds, 2)) continue;
+      const move = landCost(shore, { window: decorWindow });
+      if (!(move === 1 || move === 1.5)) continue;
+      const grove = 0.42 + Math.sin(shore[0] * 0.082 + shore[1] * 0.081) * 0.36;
+      if (random() < grove || (!coast && random() < 0.23)) reeds(surface, shore, random);
+      else if (random() < 0.39) {
+        const radius = 0.18 + random() * 0.49;
+        surface.tower(shore, 0.089, radius * 0.63 + 0.06, radius, radius * 0.35, '#ADA987', 6);
+      }
+    }
+  }
+}
+
 function foliageAndRipples(surface: Surface, bounds: BoardBounds) {
-  const step = 5;
+  const step = 3.8;
+  const visibleForests = forestAreas.filter(({ bounds: forestBounds }) => intersects(bounds, forestBounds));
   for (let x = Math.floor(bounds.minX / step) * step; x < bounds.maxX; x += step) {
     for (let y = Math.floor(bounds.minY / step) * step; y < bounds.maxY; y += step) {
-      const random = rng(x * 161291 + y * 23447 + 1921);
+      const random = rng(Math.round(x * 161291 + y * 23447 + 1921));
       const point: Point = [x + random() * step, y + random() * step];
+      if (point[0] < bounds.minX || point[0] >= bounds.maxX || point[1] < bounds.minY || point[1] >= bounds.maxY) continue;
       const chance = random();
-      const water = waterCost(point);
+      const water = isWithin(point, lakeBounds) ? waterCost(point) : Infinity;
       if (Number.isFinite(water)) {
-        if (chance > 0.22) continue;
+        if (chance > 0.14) continue;
         const width = 0.9 + random() * 3.4;
         const shade = water === 1 ? '#3A6870' : '#82A79A';
         surface.ribbon([offset(point, -width / 2, 0), offset(point, width / 2, 0)], 0.12 + random() * 0.18, 0.155, shade);
@@ -270,21 +476,22 @@ function foliageAndRipples(surface: Surface, bounds: BoardBounds) {
         }
         continue;
       }
-      const cost = landCost(point);
+      const cost = landCost(point, { window: decorWindow });
       if (!(cost === 1 || cost === 1.5)) continue;
+      const forest = forestAt(point, visibleForests);
+      const biome = forest?.palette ?? (cost === 1.5 ? 'wetland' : 'mixed');
       const grove = 0.4 + Math.sin(x * 0.093 + y * 0.117) * Math.cos(y * 0.072 - x * 0.043) * 0.6;
-      if (cost === 1.5 || chance < 0.135 * grove) {
-        const canopy = 0.65 + random() * 1.4;
-        const height = canopy * (1.45 + random() * 1.25);
-        const shade = palette.leaf[Math.floor(random() * palette.leaf.length)];
-        surface.disc(offset(point, 0.45, 0.48), canopy * 0.93, 0.041, cost === 1.5 ? '#3F583F' : '#748254', 6, 0.7);
-        surface.tower(point, 0.03, height * 0.84, 0.16, 0.08, '#706044', 4);
-        surface.tower(point, height * 0.38, height * 0.67, canopy * 0.85, canopy, tint(shade, 0.93), 5);
-        surface.tower(offset(point, 0.15, 0), height * 0.67, height + canopy * 0.3, canopy, 0.06, shade, 5);
-      } else if (chance < 0.15) {
+      const density = forest ? forest.density * (0.82 + Math.max(0, grove) * 0.24) : cost === 1.5 ? 0.88 : 0.10 * Math.max(0, grove);
+      if (chance < density) {
+        const canopy = (forest ? 0.96 : 0.56) + random() * (forest ? 1.6 : 1.45);
+        const height = canopy * (biome === 'pine' ? 2.45 + random() * 1.50 : 1.50 + random() * 1.03);
+        const shades = forest || cost === 1.5 ? biomeColors[biome].canopy : palette.leaf;
+        const shade = shades[Math.floor(random() * shades.length)];
+        tree(surface, point, biome, canopy, height, shade);
+      } else if (chance < 0.13) {
         const width = 0.20 + random() * 0.36;
         surface.tower(point, 0.034, width * 0.43, width, width * 0.54, '#A8A17B', 5);
-      } else if (chance > 0.63) {
+      } else if (chance > 0.76) {
         const blade = 0.32 + random() * 0.63;
         const shade = chance < 0.82 ? '#788753' : '#A1A773';
         surface.triangle([point[0] - 0.09, point[1], 0.03], [point[0] + 0.10, point[1], 0.03],
@@ -294,14 +501,38 @@ function foliageAndRipples(surface: Surface, bounds: BoardBounds) {
   }
 }
 
+function foliageMeshes(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean) {
+  if (!campaign) {
+    const surface = new Surface(bounds);
+    foliageAndRipples(surface, bounds);
+    surface.mesh('Battle vegetation and ripples', scene, material).freezeWorldMatrix();
+    return;
+  }
+  // Keep the campaign scenery static, while allowing Babylon to skip foliage beyond the camera.
+  const width = 136.8;
+  const height = 114;
+  for (let x = bounds.minX; x < bounds.maxX; x += width) {
+    for (let y = bounds.minY; y < bounds.maxY; y += height) {
+      const tile = { minX: x, minY: y, maxX: Math.min(x + width, bounds.maxX), maxY: Math.min(y + height, bounds.maxY) };
+      const surface = new Surface(bounds);
+      foliageAndRipples(surface, tile);
+      surface.mesh('Campaign vegetation and ripples', scene, material).freezeWorldMatrix();
+    }
+  }
+}
+
 export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean) {
   const surface = new Surface(bounds);
   groundTiles(surface, bounds);
   waterAndRoads(surface, campaign);
+  for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(surface, crag);
+  bankDetails(surface, bounds, joinRing(atlas.water.lakeOuterRing), 0.2, true);
+  for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline, tributaryWidth / 2);
+  for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
   drawCrossings(surface, bounds);
   if (isWithin(atlas.water.beacon, bounds, 55)) drawBeacon(surface);
-  foliageAndRipples(surface, bounds);
   const gates = cityModels(surface, scene, material, bounds);
   surface.mesh('Crownmere atlas terrain', scene, material).freezeWorldMatrix();
+  foliageMeshes(scene, material, bounds, campaign);
   return gates;
 }

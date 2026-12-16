@@ -1,4 +1,5 @@
 import source from './Crownmere-Atlas.json';
+import { generateLandscape } from './landscape';
 
 export type Point = readonly [number, number];
 
@@ -281,6 +282,31 @@ function indexRegions<T>(regions: TerrainRegion<T>[]) {
 
 const insideLake = polygon(atlas.water.lakeOuterRing);
 const insideIsland = polygon(atlas.water.beaconIslandRing);
+export const landscape = generateLandscape({
+  width: atlas.coordinates.dimensions[0],
+  height: atlas.coordinates.dimensions[1],
+  lake: atlas.water.lakeOuterRing,
+  roads: atlas.roads.map(({ centerline }) => centerline),
+  waterways: atlas.water.tributaries.map(({ centerline }) => centerline),
+  settlements: atlas.provinces.map(({ gate }) => gate),
+  shores: atlas.provinces.flatMap(({ dock }) => dock ? [dock] : []),
+  land: (point) => !insideLake(point),
+  preserve: atlas.water.tributaries.flatMap(({ bridge, ford }) => [bridge.center, ford.center]),
+  ridgeSeeds: [[348, 71], [483, 122], [269, 135], [597, 291], [472, 426], [205, 406], [123, 241]],
+});
+export const worldTerrainVersion = `${atlas.version}-relief-1`;
+const rockRegions = indexRegions(landscape.crags.map(({ ring }) => ({
+  points: ring, contains: polygon(ring), value: true,
+})));
+
+export function terrainBlocksSight(from: Point, to: Point): boolean {
+  const count = Math.max(1, Math.ceil(distance(from, to) * 3));
+  for (let index = 0; index <= count; index += 1) {
+    const point = interpolate(from, to, index / count);
+    if (rockRegions(point)?.some((region) => region.contains(point))) return true;
+  }
+  return false;
+}
 const riverStrips = atlas.water.tributaries.map(({ centerline }) => ({
   points: centerline, margin: tributaryWidth / 2, contains: strip(centerline, tributaryWidth), value: Infinity,
 }));
@@ -291,10 +317,15 @@ const landRegions = indexRegions([
   }),
   { points: atlas.water.lakeOuterRing, contains: (point) => insideLake(point) && !insideIsland(point), value: Infinity },
   ...riverStrips,
+  ...landscape.streams.map(({ centerline, width }) => ({
+    points: centerline, margin: width / 2, contains: strip(centerline, width), value: Infinity,
+  })),
+  ...landscape.crags.map(({ ring }) => ({ points: ring, contains: polygon(ring), value: Infinity })),
   ...atlas.roads.map(({ centerline, width, costPerStep }) => ({
     points: centerline, margin: width / 2, contains: strip(centerline, width), value: costPerStep,
   })),
   ...willowThickets.map((points) => ({ points, contains: polygon(points), value: 1.5 })),
+  ...landscape.forests.map(({ ring }) => ({ points: ring, contains: polygon(ring), value: 1.5 })),
 ]);
 const courtyards = indexRegions(atlas.provinces.map((city) => {
   const points = cityCourtyard(city);
@@ -350,18 +381,26 @@ export interface LandRoute {
   segmentCosts: number[];
 }
 
-const sampleSize = 0.5;
-const gridStep = 2;
 const minLandCost = Math.min(1, ...atlas.roads.map(({ costPerStep }) => costPerStep), ...crossings.map(({ costPerStep }) => costPerStep));
 const tolerance = 1e-8;
 
-function segmentCost(start: Point, end: Point, options: TerrainOptions, visit?: (fraction: number, costPerStep: number) => void): number {
+export interface TerrainRouteOptions {
+  window?: BattleWindow;
+  costAt(point: Point): number;
+  minCost: number;
+  validEdge?(from: Point, to: Point): boolean;
+  gridStep?: number;
+  sampleSize?: number;
+}
+
+function segmentCost(start: Point, end: Point, options: TerrainRouteOptions, visit?: (fraction: number, costPerStep: number) => void): number {
+  if (options.validEdge && !options.validEdge(start, end)) return Infinity;
   const length = distance(start, end);
-  const slices = Math.max(1, Math.ceil(length / sampleSize));
+  const slices = Math.max(1, Math.ceil(length / (options.sampleSize ?? 0.5)));
   const step = length / slices;
   let total = 0;
   for (let i = 0; i < slices; i++) {
-    const cost = landCost(interpolate(start, end, (i + 0.5) / slices), options);
+    const cost = options.costAt(interpolate(start, end, (i + 0.5) / slices));
     if (!Number.isFinite(cost)) return Infinity;
     total += cost * step;
     visit?.((i + 1) / slices, cost);
@@ -369,7 +408,7 @@ function segmentCost(start: Point, end: Point, options: TerrainOptions, visit?: 
   return total;
 }
 
-function makeRoute(waypoints: Point[], options: TerrainOptions): LandRoute {
+function makeRoute(waypoints: Point[], options: TerrainRouteOptions): LandRoute {
   const route: LandRoute = { points: [waypoints[0]], segmentCosts: [], cost: 0 };
   for (let i = 1; i < waypoints.length; i++) {
     const a = waypoints[i - 1];
@@ -431,7 +470,7 @@ class RouteQueue {
   }
 }
 
-function reduceWaypoints(path: Point[], options: TerrainOptions): Point[] {
+function reduceWaypoints(path: Point[], options: TerrainRouteOptions): Point[] {
   const reduced = [path[0]];
   let anchor = 0;
   let subtotal = 0;
@@ -450,12 +489,18 @@ function reduceWaypoints(path: Point[], options: TerrainOptions): Point[] {
 }
 
 export function findLandRoute(start: Point, target: Point, options: TerrainOptions = {}): LandRoute | null {
-  if (!Number.isFinite(landCost(start, options)) || !Number.isFinite(landCost(target, options))) return null;
   if (insideIsland(start) !== insideIsland(target)) return null;
-  const directCost = segmentCost(start, target, options);
-  if (directCost <= distance(start, target) * minLandCost + tolerance) return makeRoute([start, target], options);
+  return findTerrainRoute(start, target, { window: options.window, costAt: (point) => landCost(point, options), minCost: minLandCost });
+}
 
-  const { origin, size } = options.window ?? worldWindow;
+export function findTerrainRoute(start: Point, target: Point, options: TerrainRouteOptions): LandRoute | null {
+  const window = options.window ?? worldWindow;
+  if (!inWindow(start, window) || !inWindow(target, window) || !Number.isFinite(options.costAt(start)) || !Number.isFinite(options.costAt(target))) return null;
+  const directCost = segmentCost(start, target, options);
+  if (directCost <= distance(start, target) * options.minCost + tolerance) return makeRoute([start, target], options);
+
+  const { origin, size } = window;
+  const gridStep = options.gridStep ?? 2;
   const columns = Math.floor(size[0] / gridStep) + 1;
   const rows = Math.floor(size[1] / gridStep) + 1;
   const gridId = (column: number, row: number) => row * columns + column;
@@ -478,7 +523,7 @@ export function findLandRoute(start: Point, target: Point, options: TerrainOptio
   const parents = new Int32Array(exitId + 1).fill(-1);
   const queue = new RouteQueue();
   const exitNeighbors = new Set(nearby(target, 1));
-  const heuristic = (point: Point) => minLandCost * distance(point, target);
+  const heuristic = (point: Point) => options.minCost * distance(point, target);
   costs[entryId] = 0;
   costs[exitId] = directCost;
   if (Number.isFinite(directCost)) parents[exitId] = entryId;
@@ -493,7 +538,7 @@ export function findLandRoute(start: Point, target: Point, options: TerrainOptio
     for (const neighbor of neighbors) {
       if (neighbor === node.id) continue;
       const destination = neighbor === exitId ? target : gridPoint(neighbor);
-      if (!Number.isFinite(landCost(destination, options))) continue;
+      if (!Number.isFinite(options.costAt(destination))) continue;
       const cost = node.cost + segmentCost(point, destination, options);
       if (cost >= costs[neighbor] - tolerance) continue;
       costs[neighbor] = cost;

@@ -2,13 +2,16 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Camera } from '@babylonjs/core/Cameras/camera';
 import { Engine } from '@babylonjs/core/Engines/engine';
+import '@babylonjs/core/Engines/Extensions/engine.query';
+import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation';
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
 import { atlas, type Point } from '@crownmere/simulation';
 import { Actors, markerPoint, type BoardMarker } from './actors';
+import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
-import { drawTerrain, WORLD_BOUNDS } from './terrain';
+import { drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
 
 export type { BoardBounds, BoardMarker };
 
@@ -23,11 +26,21 @@ export interface BoardProps {
   bounds?: BoardBounds;
   markers: readonly BoardMarker[];
   route?: readonly Point[];
+  ownership?: readonly ProvinceColor[];
+  tradeRoute?: readonly Point[];
+  tradeRouteOpen?: boolean;
   paused?: boolean;
+  renderProfile?: RenderProfile;
+  adaptiveQuality?: boolean;
+  continuousRender?: boolean;
+  onMetrics?: (metrics: RenderMetrics) => void;
   cameraKey?: string | number;
+  viewKey?: string;
   overview?: boolean;
   showZoomControls?: boolean;
   onSelect: (selection: BoardSelection) => void;
+  onDeploy?: (selection: BoardSelection) => void;
+  dragDeployment?: boolean;
 }
 
 const tilt = 48 * Math.PI / 180;
@@ -35,6 +48,79 @@ const cos = Math.cos(tilt);
 const sin = Math.sin(tilt);
 const customBackground = new Color4(0.085, 0.149, 0.133, 1);
 const dragThreshold = 8;
+const cityTypes = new Map(atlas.provinces.map(({ id, type }) => [id, type]));
+const factionSigns = ['○', '◒', '⌄', '⊤', '◩', '◎', '≈'];
+
+interface LabelBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function labelPriority(marker: BoardMarker) {
+  const priority = { city: 50, gate: 45, army: 40, beacon: 35, fleet: 30, landmark: 20, unit: 0 }[marker.kind];
+  // The main crossing should stay legible if two landmarks share a row.
+  return priority + (marker.selected ? 100 : 0) + (marker.id === 'bridge' ? 2 : 0);
+}
+
+function overlap(a: LabelBox, b: LabelBox) {
+  return a.x < b.x + b.width + 4 && b.x < a.x + a.width + 4 && a.y < b.y + b.height + 3 && b.y < a.y + a.height + 3;
+}
+
+type SavedView = readonly [x: number, y: number, worldWidth: number];
+const viewStorage = 'crownmere.board-views.v1';
+const viewLimit = 24;
+let savedViews: Map<string, SavedView> | undefined;
+let viewWrite: number | undefined;
+
+function boardViews() {
+  if (savedViews) return savedViews;
+  savedViews = new Map();
+  try {
+    const records: unknown = JSON.parse(window.localStorage.getItem(viewStorage) ?? '[]');
+    if (Array.isArray(records)) {
+      for (const entry of records.slice(-viewLimit)) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
+        const view: unknown = entry[1];
+        if (Array.isArray(view) && view.length === 3 && view.every(Number.isFinite) && view[2] > 0) {
+          savedViews.set(entry[0], [view[0], view[1], view[2]]);
+        }
+      }
+    }
+  } catch { /* The in-memory view can still be restored while this page is open. */ }
+  return savedViews;
+}
+
+function flushViews() {
+  if (viewWrite === undefined) return;
+  window.clearTimeout(viewWrite);
+  viewWrite = undefined;
+  try { window.localStorage.setItem(viewStorage, JSON.stringify([...boardViews()])); }
+  catch { /* Camera storage is optional. */ }
+}
+
+function rememberView(key: string, value: SavedView) {
+  const views = boardViews();
+  const previous = views.get(key);
+  if (previous?.every((entry, index) => entry === value[index])) return;
+  views.delete(key);
+  views.set(key, value);
+  if (views.size > viewLimit) views.delete(views.keys().next().value!);
+  if (viewWrite !== undefined) window.clearTimeout(viewWrite);
+  viewWrite = window.setTimeout(flushViews, 200);
+}
+
+export function clearBoardViews(prefix = '') {
+  const views = boardViews();
+  let removed = false;
+  for (const key of views.keys()) {
+    if (key.startsWith(prefix)) removed = views.delete(key) || removed;
+  }
+  if (!removed) return;
+  viewWrite ??= window.setTimeout(flushViews, 0);
+  flushViews();
+}
 
 class BoardView {
   private engine: Engine;
@@ -42,14 +128,19 @@ class BoardView {
   private camera: FreeCamera;
   private actors: Actors;
   private gates: ReturnType<typeof drawTerrain>;
+  private ownershipOverlay?: ReturnType<typeof drawOwnership>;
+  private ownershipMaterial?: ReturnType<typeof boardMaterial>;
+  private ownershipKey?: string;
   private height = 1;
   private width = 1;
   private worldWidth = 240;
   private center: Point = [360, 125];
   private focus: Point | undefined;
   private overview = false;
+  private viewKey?: string;
+  private cameraConfigured = false;
   private markers: readonly BoardMarker[] = [];
-  private drag: { pointerId: number; start: Point; last: Point; moved: boolean } | undefined;
+  private drag: { pointerId: number; start: Point; last: Point; moved: boolean; formation?: string } | undefined;
   private pointers = new Map<number, Point>();
   private pinch: { middle: Point; gap: number } | undefined;
   private hadMultiplePointers = false;
@@ -57,7 +148,18 @@ class BoardView {
   private animating = false;
   private paused = false;
   private canvasBounds = { left: 0, top: 0 };
+  private readonly placedLabels = new Map<string, LabelBox>();
   private readonly resize: ResizeObserver;
+  private readonly meter: RenderMeter;
+  private profile: RenderProfile;
+  private adaptive = false;
+  private continuous = false;
+  private nextFrame = 0;
+  private lastRendered: number | null = null;
+  private warmUntil = Infinity;
+  private onMetrics?: BoardProps['onMetrics'];
+  private sceneInstrumentation?: SceneInstrumentation;
+  private gpuQuery: ReturnType<Engine['startTimeQuery']> = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -65,14 +167,17 @@ class BoardView {
     private readonly bounds: BoardBounds,
     private readonly labels: Map<string, HTMLSpanElement>,
     private readonly select: (selection: BoardSelection) => void,
+    private readonly deploy: (selection?: BoardSelection) => boolean,
     reportError: (message: string | null) => void,
+    profile: RenderProfile,
   ) {
+    this.profile = profile;
+    this.meter = new RenderMeter(profile, false, performance.now());
     this.engine = new Engine(canvas, true, { stencil: false, powerPreference: 'high-performance' });
     if (this.engine.version !== 2) {
       this.engine.dispose();
       throw new Error('WebGL 2');
     }
-    this.engine.setHardwareScalingLevel(1 / Math.min(1.5, window.devicePixelRatio || 1));
     this.scene = new Scene(this.engine);
     this.scene.clearColor = customBackground;
     this.scene.skipPointerMovePicking = true;
@@ -91,20 +196,17 @@ class BoardView {
     this.onResize();
     this.reset();
 
-    this.engine.onContextLostObservable.add(() => reportError('Графический контекст потерян. Ожидаем восстановления…'));
+    this.engine.onContextLostObservable.add(() => {
+      this.gpuQuery = null;
+      reportError('Графический контекст потерян. Ожидаем восстановления…');
+    });
     this.engine.onContextRestoredObservable.add(() => {
       reportError(null);
+      this.resetFrameTiming();
+      this.warmUntil = Infinity;
       this.dirty = true;
     });
-    this.engine.runRenderLoop(() => {
-      if (!this.dirty && !this.animating) return;
-      this.dirty = false;
-      this.animating = this.actors.frame(Math.min(this.engine.getDeltaTime() / 1000, 0.05), this.paused);
-      this.scene.render();
-      // Some WebGL drivers compile a newly introduced material asynchronously.
-      this.dirty ||= !this.scene.isReady();
-      this.projectLabels();
-    });
+    this.engine.runRenderLoop(this.renderFrame);
     canvas.addEventListener('pointerdown', this.down);
     canvas.addEventListener('pointermove', this.move);
     canvas.addEventListener('pointerup', this.up);
@@ -112,6 +214,8 @@ class BoardView {
     canvas.addEventListener('lostpointercapture', this.cancel);
     canvas.addEventListener('wheel', this.wheel, { passive: false });
     canvas.addEventListener('keydown', this.key);
+    document.addEventListener('visibilitychange', this.visibility);
+    window.addEventListener('pagehide', this.pageHide);
   }
 
   dispose() {
@@ -123,17 +227,23 @@ class BoardView {
     this.canvas.removeEventListener('lostpointercapture', this.cancel);
     this.canvas.removeEventListener('wheel', this.wheel);
     this.canvas.removeEventListener('keydown', this.key);
+    document.removeEventListener('visibilitychange', this.visibility);
+    window.removeEventListener('pagehide', this.pageHide);
+    flushViews();
     this.engine.stopRenderLoop();
+    this.sceneInstrumentation?.dispose();
     this.scene.dispose();
     this.engine.dispose();
   }
 
-  setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean) {
+  setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean,
+    tradeRoute?: readonly Point[], tradeRouteOpen = true) {
     if (paused && !this.paused) this.clearGesture();
     this.markers = markers;
     this.paused = paused;
     this.actors.setMarkers(markers);
     this.actors.setRoute(route, this.mode === 'campaign');
+    this.actors.setTradeRoute(this.mode === 'campaign' ? tradeRoute : undefined, tradeRouteOpen);
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);
     for (const gate of this.gates) {
       const marker = activeGates.find(({ point }) => distance(point, gate.point) < 0.25);
@@ -144,23 +254,145 @@ class BoardView {
     this.dirty = true;
   }
 
-  reset(center?: Point, overview = false) {
+  setOwnership(ownership?: readonly ProvinceColor[]) {
+    if (this.mode !== 'campaign') return;
+    const key = ownership?.length ? ownership.map((entry) => `${entry.provinceId}:${entry.color}`).join('/') : undefined;
+    if (key === this.ownershipKey) return;
+    this.ownershipOverlay?.dispose();
+    this.ownershipOverlay = undefined;
+    this.ownershipKey = key;
+    if (key && ownership) {
+      if (!this.ownershipMaterial) {
+        this.ownershipMaterial = boardMaterial(this.scene);
+        this.ownershipMaterial.alpha = 0.29;
+        this.ownershipMaterial.disableDepthWrite = true;
+      }
+      this.ownershipOverlay = drawOwnership(this.scene, this.ownershipMaterial, this.bounds, ownership);
+    }
+    this.dirty = true;
+  }
+
+  setQuality(profile: RenderProfile, adaptive: boolean, continuous: boolean, onMetrics?: BoardProps['onMetrics']) {
+    this.profile = profile;
+    this.adaptive = adaptive;
+    this.continuous = continuous;
+    this.onMetrics = onMetrics;
+    this.meter.configure(profile, adaptive);
+    if (onMetrics && !this.sceneInstrumentation) {
+      this.sceneInstrumentation = new SceneInstrumentation(this.scene);
+    } else if (!onMetrics && this.sceneInstrumentation) {
+      this.sceneInstrumentation.dispose();
+      this.sceneInstrumentation = undefined;
+    }
+    this.resetFrameTiming();
+    this.applyResolution();
+  }
+
+  resetMeasurements() {
+    this.meter.reset();
+    this.resetFrameTiming();
+  }
+
+  private applyResolution() {
+    const density = Math.min(window.devicePixelRatio || 1, 1920 / this.width, 1080 / this.height) * this.meter.scale;
+    this.engine.setHardwareScalingLevel(1 / density);
+    this.dirty = true;
+  }
+
+  private resetFrameTiming = () => {
+    this.nextFrame = 0;
+    this.lastRendered = null;
+    this.meter.interrupt();
+  };
+
+  private visibility = () => {
+    this.resetFrameTiming();
+    if (document.hidden) flushViews();
+  };
+
+  private pageHide = () => { flushViews(); };
+
+  private pollGpu() {
+    if (!this.gpuQuery) return null;
+    const elapsed = this.engine.endTimeQuery(this.gpuQuery);
+    if (elapsed < 0) return null;
+    this.gpuQuery = null;
+    return elapsed / 1e6;
+  }
+
+  private renderFrame = () => {
+    if (document.hidden) return;
+    const active = this.continuous || this.animating;
+    if (!active && !this.dirty) {
+      if (this.lastRendered !== null) this.resetFrameTiming();
+      return;
+    }
+    const start = performance.now();
+    if (start + 1 < this.nextFrame) return;
+    const period = 1000 / RENDER_PROFILES[this.profile].fps;
+    const delta = this.lastRendered === null ? 0 : (start - this.lastRendered) / 1000;
+    this.lastRendered = start;
+    this.nextFrame = Math.max(start + period - 1, this.nextFrame + period);
+    this.dirty = false;
+    this.animating = this.actors.frame(Math.min(delta, 0.05), this.paused);
+    const measureGpu = !!this.onMetrics && !!this.engine.getCaps().timerQuery;
+    let gpuMs = this.pollGpu();
+    const startQuery = measureGpu && !this.gpuQuery;
+    if (startQuery) this.gpuQuery = this.engine.startTimeQuery();
+    const beforeRender = performance.now();
+    this.scene.render();
+    const afterRender = performance.now();
+    if (startQuery) gpuMs = this.pollGpu() ?? gpuMs;
+    // Some WebGL drivers compile a newly introduced material asynchronously.
+    const ready = this.scene.isReady();
+    this.dirty ||= !ready;
+    this.projectLabels();
+    if (!ready || (!this.adaptive && !this.onMetrics)) return;
+    this.meter.firstFrame(afterRender);
+    if (this.warmUntil === Infinity) this.warmUntil = afterRender + 250;
+    if (!active || start < this.warmUntil) return;
+    const scale = this.meter.scale;
+    const sample = this.meter.add({ time: start, renderCpu: afterRender - beforeRender, matrixCpu: beforeRender - start,
+      gpuMs, drawCalls: this.sceneInstrumentation?.drawCallsCounter.current ?? 0,
+      width: this.engine.getRenderWidth(), height: this.engine.getRenderHeight() });
+    if (sample) this.onMetrics?.(sample);
+    if (scale !== this.meter.scale) {
+      this.applyResolution();
+      this.resetFrameTiming();
+      this.warmUntil = afterRender + 200;
+    }
+  };
+
+  configureCamera(center: Point | undefined, overview: boolean, viewKey?: string) {
+    const restore = !this.cameraConfigured || this.viewKey !== viewKey;
+    this.cameraConfigured = true;
+    this.viewKey = viewKey;
+    this.reset(center, overview, restore);
+  }
+
+  reset(center?: Point, overview = false, restore = false) {
     this.focus = center;
     this.overview = overview;
     this.center = overview || this.mode === 'battle' ? [
       (this.bounds.minX + this.bounds.maxX) / 2, (this.bounds.minY + this.bounds.maxY) / 2,
     ] : center ?? [360, 125];
     this.worldWidth = overview || this.mode === 'battle' ? this.maxWidth() : Math.max(212, Math.min(315, 171 * this.aspect()));
+    const saved = restore && this.viewKey ? boardViews().get(this.viewKey) : undefined;
+    if (saved) {
+      this.center = [saved[0], saved[1]];
+      this.worldWidth = Math.max(this.minWidth(), Math.min(this.maxWidth(), saved[2]));
+    }
     this.applyCamera();
+    if (!restore) this.rememberCamera();
   }
 
   zoom(factor: number, anchor: Point = [this.width / 2, this.height / 2]) {
     const worldAnchor = this.worldAt(anchor);
-    const minWidth = this.mode === 'battle' ? 45 : 96;
-    this.worldWidth = Math.max(minWidth, Math.min(this.maxWidth(), this.worldWidth * factor));
+    this.worldWidth = Math.max(this.minWidth(), Math.min(this.maxWidth(), this.worldWidth * factor));
     const updated = this.worldAt(anchor);
     this.center = [this.center[0] + worldAnchor[0] - updated[0], this.center[1] + worldAnchor[1] - updated[1]];
     this.applyCamera();
+    this.rememberCamera();
   }
 
   private onResize = () => {
@@ -169,13 +401,19 @@ class BoardView {
     this.canvasBounds = rect;
     this.width = Math.max(1, rect.width);
     this.height = Math.max(1, rect.height);
-    this.engine.resize();
+    this.applyResolution();
     this.worldWidth = fittedBefore ? this.maxWidth() : Math.min(this.maxWidth(), this.worldWidth);
     this.applyCamera();
   };
 
   private aspect() {
     return this.width / this.height;
+  }
+
+  private minWidth() { return this.mode === 'battle' ? 45 : 96; }
+
+  private rememberCamera() {
+    if (this.viewKey) rememberView(this.viewKey, [this.center[0], this.center[1], this.worldWidth]);
   }
 
   private maxWidth() {
@@ -188,7 +426,8 @@ class BoardView {
     const halfWidth = this.worldWidth / 2;
     const halfHeight = halfWidth / this.aspect();
     const clampCenter = (value: number, min: number, max: number, halfSpan: number) => {
-      const allowance = Math.min(halfSpan, (max - min) * 0.5);
+      const allowance = this.mode === 'battle' ? Math.min(halfSpan * 0.72, (max - min) * 0.42) :
+        Math.min(halfSpan, (max - min) * 0.5);
       return Math.max(min + allowance, Math.min(max - allowance, value));
     };
     this.center = [clampCenter(this.center[0], this.bounds.minX, this.bounds.maxX, halfWidth),
@@ -225,42 +464,48 @@ class BoardView {
   }
 
   private projectLabels() {
-    const placed: { point: Point; width: number }[] = [];
-    const sorted = [...this.markers].sort((a, b) => {
-      const priority = (marker: BoardMarker) => Number(!!marker.selected) * 4 + (marker.kind === 'city' ? 1 : 2);
-      return priority(b) - priority(a);
-    });
-    for (const marker of sorted) {
+    this.placedLabels.clear();
+    const labels = this.markers.flatMap((marker) => {
       const label = this.labels.get(marker.id);
-      if (!label) continue;
-      const point = this.labelPosition(marker);
-      const province = marker.kind === 'city' ? atlas.provinces.find(({ id }) => id === marker.id) : undefined;
-      const local = this.worldWidth < 430 || province?.type === 'capital' || !province;
-      const width = label.offsetWidth;
-      const overlaps = placed.some(({ point: other, width: otherWidth }) =>
-        Math.abs(point[0] - other[0]) < (width + otherWidth) / 2 + 5 && Math.abs(point[1] - other[1]) < 22);
-      const onBoard = point[0] > width / 2 && point[0] < this.width - width / 2 && point[1] > 4 && point[1] < this.height - 18;
-      const visible = onBoard && (local || marker.selected) && (!overlaps || marker.selected);
-      label.style.visibility = visible ? 'visible' : 'hidden';
-      if (!visible) continue;
-      label.style.transform = `translate(${Math.round(point[0] - width / 2)}px, ${Math.round(point[1])}px)`;
-      placed.push({ point, width });
+      return label ? [{ marker, label, width: label.offsetWidth, height: label.offsetHeight }] : [];
+    }).sort((a, b) => labelPriority(b.marker) - labelPriority(a.marker));
+    for (const { marker, label, width, height } of labels) {
+      const [x, y] = this.labelPosition(marker);
+      const type = marker.kind === 'city' ? cityTypes.get(marker.id) : undefined;
+      const hasDetail = this.worldWidth < 430 || !type || type === 'capital' || marker.selected;
+      const inFrame = x >= 0 && x <= this.width && y >= -6 && y < this.height;
+      const box = inFrame && hasDetail ? this.placeLabel(x, y, width, height, marker.kind) : undefined;
+      label.style.visibility = box ? 'visible' : 'hidden';
+      if (!box) continue;
+      label.style.transform = `translate(${box.x}px, ${box.y}px)`;
+      this.placedLabels.set(marker.id, box);
     }
   }
 
-  private pick(pixel: Point) {
+  private placeLabel(x: number, y: number, width: number, height: number, kind: BoardMarker['kind']) {
+    if (width > this.width - 8 || height > this.height - 8) return undefined;
+    const distance = height + 5;
+    const offsets = kind === 'landmark' ? [0, distance, -distance] : [0, -distance, distance, -2 * distance];
+    const left = Math.round(Math.max(4, Math.min(this.width - width - 4, x - width / 2)));
+    const placed = [...this.placedLabels.values()];
+    for (const offset of offsets) {
+      const top = Math.round(Math.max(4, Math.min(this.height - height - 4, y + offset)));
+      const box = { x: left, y: top, width, height };
+      if (!placed.some((other) => overlap(box, other))) return box;
+    }
+    return undefined;
+  }
+
+  private pick(pixel: Point): BoardSelection | undefined {
     const point = this.worldAt(pixel);
-    if (!isWithin(point, this.bounds)) return;
     let score = Number.POSITIVE_INFINITY;
     let selected: BoardMarker | undefined;
     const scale = this.width / this.worldWidth;
     for (const marker of this.markers) {
       if (marker.kind === 'unit' && marker.strength === 0) continue;
       const base = this.pixelAt(markerPoint(marker), marker.kind === 'unit' ? 0.9 : 0.3);
-      const label = this.labels.get(marker.id);
-      const labelPoint = this.labelPosition(marker);
-      const clickedLabel = label?.style.visibility === 'visible' &&
-        Math.abs(labelPoint[0] - pixel[0]) <= label.offsetWidth / 2 && pixel[1] >= labelPoint[1] && pixel[1] <= labelPoint[1] + label.offsetHeight;
+      const box = this.placedLabels.get(marker.id);
+      const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
       const markerRadius = marker.kind === 'unit' ? 3.7 * scale : marker.kind === 'city' ? 2 * scale : 3.0 * scale;
       const radius = Math.max(14, markerRadius + 3);
       const fromBase = distance(base, pixel);
@@ -270,7 +515,8 @@ class BoardView {
       score = markerScore;
       selected = marker;
     }
-    this.select(selected ? { point: selected.point, markerId: selected.id } : { point });
+    if (selected) return { point: selected.point, markerId: selected.id };
+    return isWithin(point, this.bounds) ? { point } : undefined;
   }
 
   private moveCamera(from: Point, to: Point) {
@@ -278,6 +524,7 @@ class BoardView {
     const b = this.worldAt(to);
     this.center = [this.center[0] + a[0] - b[0], this.center[1] + a[1] - b[1]];
     this.applyCamera();
+    this.rememberCamera();
   }
 
   private pinchState() {
@@ -298,7 +545,10 @@ class BoardView {
       return;
     }
     this.hadMultiplePointers = false;
-    this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false };
+    const picked = this.deploy() ? this.pick(point) : undefined;
+    const formation = this.markers.find(({ id, kind, side }) =>
+      id === picked?.markerId && side === 'friendly' && (kind === 'unit' || kind === 'fleet'))?.id;
+    this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false, formation };
   };
 
   private move = (event: PointerEvent) => {
@@ -314,15 +564,26 @@ class BoardView {
     }
     if (!this.drag || this.drag.pointerId !== event.pointerId) return;
     if (distance(this.drag.start, point) > dragThreshold) this.drag.moved = true;
-    if (!this.drag.moved) return;
+    if (!this.drag.moved || this.drag.formation) return;
     this.moveCamera(this.drag.last, point);
     this.drag.last = point;
   };
 
   private up = (event: PointerEvent) => {
     const point = this.relative(event);
-    if (!this.hadMultiplePointers && this.drag?.pointerId === event.pointerId &&
-        !this.drag.moved && distance(this.drag.start, point) <= dragThreshold) this.pick(point);
+    if (!this.hadMultiplePointers && this.drag?.pointerId === event.pointerId) {
+      const moved = this.drag.moved || distance(this.drag.start, point) > dragThreshold;
+      if (!moved) {
+        const picked = this.pick(point);
+        if (picked) {
+          this.meter.markInput(performance.now());
+          this.select(picked);
+        }
+      } else if (this.drag.formation) {
+        const world = this.worldAt(point);
+        if (isWithin(world, this.bounds)) this.deploy({ point: world, markerId: this.drag.formation });
+      }
+    }
     this.pointers.delete(event.pointerId);
     if (this.pointers.size < 2) this.pinch = undefined;
     if (this.pointers.size === 0) this.clearGesture();
@@ -376,24 +637,35 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, paused = false, cameraKey,
-  overview = false, showZoomControls = false, onSelect }: BoardProps) {
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, ownership, tradeRoute, tradeRouteOpen,
+  paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
+  overview = false, showZoomControls = false, onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<BoardView>(null);
   const labelNodes = useRef(new Map<string, HTMLSpanElement>());
   const onSelectRef = useRef(onSelect);
+  const onDeployRef = useRef(onDeploy);
+  const dragDeploymentRef = useRef(dragDeployment);
   const [message, setMessage] = useState<string | null>(null);
   const { minX, minY, maxX, maxY } = bounds;
   const [centerX, centerY] = center ?? [];
 
-  useLayoutEffect(() => { onSelectRef.current = onSelect; }, [onSelect]);
+  useLayoutEffect(() => {
+    onSelectRef.current = onSelect;
+    onDeployRef.current = onDeploy;
+    dragDeploymentRef.current = dragDeployment;
+  }, [dragDeployment, onDeploy, onSelect]);
 
   useLayoutEffect(() => {
     if (!canvas.current) return;
     setMessage(null);
     try {
       view.current = new BoardView(canvas.current, mode, { minX, minY, maxX, maxY }, labelNodes.current,
-        (selection) => onSelectRef.current(selection), setMessage);
+        (selection) => onSelectRef.current(selection), (selection) => {
+          if (!dragDeploymentRef.current) return false;
+          if (selection) onDeployRef.current?.(selection);
+          return Boolean(onDeployRef.current);
+        }, setMessage, 'basic');
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
       setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
@@ -405,10 +677,21 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, pau
   }, [mode, minX, minY, maxX, maxY]);
 
   useLayoutEffect(() => {
-    view.current?.reset(centerX === undefined || centerY === undefined ? undefined : [centerX, centerY], overview);
-  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, overview]);
+    view.current?.configureCamera(centerX === undefined || centerY === undefined ? undefined : [centerX, centerY], overview, viewKey);
+    view.current?.resetMeasurements();
+  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview]);
 
-  useLayoutEffect(() => { view.current?.setData(markers, route, paused); }, [mode, minX, minY, maxX, maxY, markers, route, paused]);
+  useLayoutEffect(() => {
+    view.current?.setQuality(renderProfile, adaptiveQuality, continuousRender, onMetrics);
+  }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics]);
+
+  useLayoutEffect(() => {
+    view.current?.setData(markers, route, paused, tradeRoute, tradeRouteOpen);
+  }, [mode, minX, minY, maxX, maxY, markers, route, paused, tradeRoute, tradeRouteOpen]);
+
+  useLayoutEffect(() => {
+    view.current?.setOwnership(ownership);
+  }, [mode, minX, minY, maxX, maxY, ownership]);
 
   return (
     <div style={{ ...fill, overflow: 'hidden', background: '#1d332b' }}>
@@ -421,12 +704,14 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, pau
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);
           }}>
-            <span style={{ display: 'inline-block', width: 5, height: 5, background: marker.color, transform: 'rotate(45deg)' }} />
+            {marker.kind === 'city' || marker.faction != null ? <span style={{ color: marker.selected ? '#334031' : marker.color,
+              fontSize: 13, lineHeight: '12px', textShadow: 'none' }}>{factionSigns[marker.faction ?? 0] ?? factionSigns[0]}</span> :
+              <span style={{ display: 'inline-block', width: 5, height: 5, background: marker.color, transform: 'rotate(45deg)' }} />}
             {marker.label}
           </span>
         ))}
       </div>
-      {showZoomControls && !message && <div style={{ position: 'absolute', top: '50%', right: 12,
+      {showZoomControls && !message && <div style={{ position: 'absolute', top: '50%', right: 'max(12px, env(safe-area-inset-right))',
         transform: 'translateY(-50%)', display: 'grid', gap: 4 }}>
         <button type="button" style={zoomButton} aria-label="Приблизить" onClick={() => view.current?.zoom(0.8)}>+</button>
         <button type="button" style={zoomButton} aria-label="Отдалить" onClick={() => view.current?.zoom(1.25)}>−</button>

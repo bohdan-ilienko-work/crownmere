@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { autoResolveBattle, createBattle, deployBattleUnit, issueBattleOrder, resetBattleDeployment, stepBattle } from './battle'
+import { autoResolveBattle, createBattle, deployBattleUnit, issueBattleOrder, issueGroupBattleMove, resetBattleDeployment, stepBattle } from './battle'
 import type { BattleSpec, BattleState, BattleTerrain, BattleUnitSpec } from './battle'
 import { findBattleRoute } from './battle-navigation'
 
@@ -124,17 +124,47 @@ describe('land combat', () => {
     expect(state.result).toMatchObject({ winner: 'defender', reason: 'attacker-routed', tick: 3600, units: { frogs: 91, carps: 91 } })
   })
 
-  it('allows redeployment on an unoccupied position in the original approach strip', () => {
+  it('deploys across the field while rejecting overlap, an invalid footprint and a disconnected bank', () => {
     const state = createBattle(field([
       { id: 'frogs', side: 'attacker', kind: 'L', strength: 100, position: [28, 70] },
       { id: 'carps', side: 'defender', kind: 'P', strength: 100, position: [190, 70] },
     ]))
-    expect(deployBattleUnit(state, 'frogs', [25, 30])).toBe(true)
-    expect(deployBattleUnit(state, 'frogs', [190, 30])).toBe(false)
-    expect(state.units[0].position).toEqual([25, 30])
+    expect(deployBattleUnit(state, 'frogs', [190, 30])).toBe(true)
+    expect(deployBattleUnit(state, 'frogs', [190, 66])).toBe(false)
+    expect(deployBattleUnit(state, 'frogs', [0.5, 33])).toBe(false)
+    const river: BattleTerrain = { costAt: ([x]) => x >= 102 && x <= 116 ? Infinity : 1 }
+    expect(deployBattleUnit(state, 'frogs', [180, 90], river)).toBe(false)
+    expect(state.units[0].position).toEqual([190, 30])
     resetBattleDeployment(state)
     expect(state.units[0].position).toEqual([28, 70])
     stepBattle(state)
     expect(deployBattleUnit(state, 'frogs', [25, 30])).toBe(false)
+  })
+
+  it('permits placements anywhere reachable outside an intact wall but rejects its courtyard', () => {
+    const state = createBattle(gateBattle([
+      { id: 'frogs', side: 'attacker', kind: 'L', strength: 100, position: [45, 70] },
+      { id: 'guard', side: 'defender', kind: 'P', strength: 100, position: [132, 70] },
+    ]))
+    expect(deployBattleUnit(state, 'frogs', [152, 100])).toBe(true)
+    expect(deployBattleUnit(state, 'frogs', [130, 58])).toBe(false)
+  })
+
+  it('reserves separate group destinations in stable ID order and preserves single moves', () => {
+    const spec = field([
+      { id: 'b', side: 'attacker', kind: 'L', strength: 100, position: [30, 60] },
+      { id: 'a', side: 'attacker', kind: 'P', strength: 100, position: [30, 80] },
+      { id: 'enemy', side: 'defender', kind: 'P', strength: 100, position: [210, 80] },
+    ])
+    const group = createBattle(spec)
+    expect(issueGroupBattleMove(group, ['b', 'a', 'b'], [120, 65])).toBe(2)
+    expect(group.pending.map(({ unitId, destination }) => [unitId, destination])).toEqual([
+      ['a', [120, 65]], ['b', [128, 65]],
+    ])
+    const direct = createBattle(spec)
+    const single = createBattle(spec)
+    expect(issueBattleOrder(direct, 'a', { type: 'move', to: [120, 65] })).toBe(true)
+    expect(issueGroupBattleMove(single, ['a'], [120, 65])).toBe(1)
+    expect(single).toEqual(direct)
   })
 })
