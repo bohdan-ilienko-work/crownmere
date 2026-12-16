@@ -98,11 +98,12 @@ export function applyNavalResult(
   if (encounter.spec.id !== result.id) return null;
   const attacker = fleets.find(({ id }) => id === encounter.attackerId);
   const defender = fleets.find(({ id }) => id === encounter.defenderId);
-  if (!attacker || !defender) return null;
+  if (!attacker || !defender || attacker.held || defender.held) return null;
   const winner = result.winner === 'attacker' ? attacker : result.winner === 'defender' ? defender : null;
   const loser = result.winner === 'attacker' ? defender : result.winner === 'defender' ? attacker : null;
   const battlePositions = new Map([[attacker.id, encounter.attackerPosition], [defender.id, encounter.defenderPosition]]);
   const otherFleets = fleets.filter(({ id }) => !battlePositions.has(id));
+  const activeOutsiders = otherFleets.filter(({ held }) => !held);
   const winnerPosition = winner && battlePositions.get(winner.id)!;
   const retained = (fleet: Fleet): Ship[] => fleet.ships.flatMap((ship) => result.ships[ship.id] > 0
     ? [{ ...ship, condition: result.ships[ship.id] }] : []);
@@ -115,8 +116,8 @@ export function applyNavalResult(
     const ships = retained(loser);
     const escaping = { ...loser, position: battlePositions.get(loser.id)! };
     const position = ships.length ? fleetRetreat(escaping, winnerPosition, {
-      blocked: otherFleets.filter((fleet) => atWar(loser.faction, fleet.faction)).map(({ position }) => position),
-      occupied: otherFleets.map(({ position }) => position),
+      blocked: activeOutsiders.filter((fleet) => atWar(loser.faction, fleet.faction)).map(({ position }) => position),
+      occupied: activeOutsiders.map(({ position }) => position),
       forbiddenDocks: ports.filter(({ owner }) => owner !== loser.faction).map(({ dock }) => dock),
       approach: result.winner === 'attacker' ? encounter.spec.approach : scale(encounter.spec.approach, -1),
     }) : null;

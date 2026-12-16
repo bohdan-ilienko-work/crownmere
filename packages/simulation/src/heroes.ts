@@ -165,12 +165,17 @@ export function learnSkill(roster: HeroRoster, heroId: string, branch: HeroBranc
   return true
 }
 
+export function nextBotSkillBranch(hero: Hero, guardsHome: boolean): HeroBranch | undefined {
+  if (!availableSkills(hero)) return undefined
+  if (guardsHome && hero.skills.logistics < 2) return 'logistics'
+  return hero.skills.profession < 3 ? 'profession' : 'logistics'
+}
+
 export function learnBotSkills(roster: HeroRoster, heroId: string, context: HeroSkillContext, guardsHome: boolean): HeroBranch[] {
   const hero = roster.heroes.find(({ id }) => id === heroId)
   if (!hero) return []
   const learned: HeroBranch[] = []
-  while (availableSkills(hero)) {
-    const branch = guardsHome && hero.skills.logistics < 2 ? 'logistics' : 'profession'
+  for (let branch = nextBotSkillBranch(hero, guardsHome); branch; branch = nextBotSkillBranch(hero, guardsHome)) {
     if (!learnSkill(roster, heroId, branch, context)) break
     learned.push(branch)
   }

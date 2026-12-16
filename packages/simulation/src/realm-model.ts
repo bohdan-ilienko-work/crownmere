@@ -2,7 +2,7 @@ import type { BattleWindow, LandRoute, Point, Province } from './atlas';
 import type { BattleSpec, BattleState, LandUnitKind } from './battle';
 import type { Agreement, DiplomacyState, PeaceTreaty } from './diplomacy';
 import type { HeroBranch, HeroRoster } from './heroes';
-import type { Blockade, Fleet, NavalBattleResult, NavalEncounter, ShipKind } from './naval';
+import type { Blockade, Fleet, NavalBattleResult, NavalEncounter, ShipKind, TradeVoyage } from './naval';
 
 export type RealmDifficulty = 'calm' | 'current' | 'flood';
 
@@ -23,7 +23,10 @@ export interface RealmUnit {
 export interface RealmArmy {
   id: string;
   faction: number;
+  held?: true;
   position: Point;
+  lastApproach?: Point;
+  marchPath?: Point[];
   movement: number;
   retreated: boolean;
   commanderId: string;
@@ -55,6 +58,8 @@ export interface RealmLedger {
   landUpkeep: number;
   fleetUpkeep: number;
   net: number;
+  voyages?: TradeVoyage[];
+  round?: number;
 }
 
 export interface RealmFaction {
@@ -159,6 +164,7 @@ export interface RealmState {
 export type RealmAction =
   | { type: 'end-turn' }
   | { type: 'march'; armyId: string; target: Point }
+  | { type: 'march-unit'; armyId: string; unitId: string; target: Point }
   | { type: 'engage'; armyId: string; targetId: string }
   | { type: 'assault' | 'siege'; armyId: string; cityId: string }
   | { type: 'sortie'; cityId: string }
@@ -177,7 +183,7 @@ export type RealmAction =
   | { type: 'lift-blockade'; fleetId: string }
   | { type: 'recruit-ship'; cityId: string; kind: ShipKind }
   | { type: 'repair-ship'; cityId: string; shipId: string }
-  | { type: 'transfer-ships'; fleetId: string; shipIds: string[]; targetFleetId?: string; target?: Point }
+  | { type: 'transfer-ships'; fleetId: string; shipIds: string[]; targetFleetId?: string; target?: Point; replacementCommander?: string }
   | { type: 'offer'; target: number; treaty: Agreement }
   | { type: 'answer-offer'; id: string; accept: boolean }
   | { type: 'war'; target: number; confirmBreach?: boolean }
@@ -193,6 +199,11 @@ export interface RealmMarchPlan {
   movement: number;
   contact: { kind: 'army' | 'city'; id: string } | null;
   explanation?: string;
+}
+
+export interface RealmUnitMarchPlan extends RealmMarchPlan {
+  detaches: boolean;
+  parentMovement: number | null;
 }
 
 export const realmCityYield: Record<Province['type'], readonly [number, number]> = {

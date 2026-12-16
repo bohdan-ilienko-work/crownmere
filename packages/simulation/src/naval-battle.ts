@@ -2,7 +2,7 @@ import { findTerrainRoute, tacticalToWorld, waterCost } from './atlas';
 import type { BattleWindow, Point } from './atlas';
 import { BATTLE_TICK_MS } from './battle';
 import type { BattleSide } from './battle';
-import { add, direction, distance, scale, subtract, tangent } from './battle-navigation';
+import { add, compareBattleIds, direction, distance, scale, subtract, tangent } from './battle-navigation';
 import { footprintFits, footprintLineFits, nearbyBattlePoints } from './battle-placement';
 import { NAVAL_SHIPS } from './naval-navigation';
 import type { Ship } from './naval-navigation';
@@ -82,10 +82,6 @@ export interface NavalBattleState {
 const HOLD: NavalOrder = { type: 'hold' };
 const SIDES = ['attacker', 'defender'] as const;
 
-function stableId(a: { id: string }, b: { id: string }): number {
-  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
-}
-
 export function navalTerrain(spec: NavalBattleSpec): NavalTerrain {
   return { costAt: (point) => waterCost(tacticalToWorld(point, spec.field)) };
 }
@@ -111,15 +107,18 @@ function directWater(spec: NavalBattleSpec, from: Point, to: Point, terrain: Nav
     .every((point) => availableWater(spec, point, terrain));
 }
 
-export function findNavalBattlePath(spec: NavalBattleSpec, from: Point, to: Point, terrain: NavalTerrain, shoalSpeed = 0.5): Point[] | null {
-  const route = findTerrainRoute(from, to, {
+function navalBattleRoute(spec: NavalBattleSpec, from: Point, to: Point, terrain: NavalTerrain, shoalSpeed = 0.5) {
+  return findTerrainRoute(from, to, {
     window: { origin: [0, 0], size: spec.size },
     costAt: (point) => sailRate(terrain.costAt(point), shoalSpeed),
     minCost: 1,
     gridStep: 4,
     sampleSize: 1.5,
   });
-  return route ? route.points.slice(1) : null;
+}
+
+export function findNavalBattlePath(spec: NavalBattleSpec, from: Point, to: Point, terrain: NavalTerrain, shoalSpeed = 0.5): Point[] | null {
+  return navalBattleRoute(spec, from, to, terrain, shoalSpeed)?.points.slice(1) ?? null;
 }
 
 function setupShips(spec: NavalBattleSpec): NavalBattleShip[] {
@@ -131,7 +130,7 @@ function setupShips(spec: NavalBattleSpec): NavalBattleShip[] {
     order: HOLD,
     destination: null,
     path: [],
-  })).sort(stableId);
+  })).sort(compareBattleIds);
 }
 
 export function createNavalBattle(spec: NavalBattleSpec): NavalBattleState {
@@ -183,7 +182,7 @@ function nearestRival(state: NavalBattleState, ship: NavalBattleShip, terrain: N
     const selected = rivals.find(({ id }) => id === targetId);
     if (selected) return selected;
   }
-  return rivals.sort((a, b) => distance(a.position, ship.position) - distance(b.position, ship.position) || stableId(a, b))[0];
+  return rivals.sort((a, b) => distance(a.position, ship.position) - distance(b.position, ship.position) || compareBattleIds(a, b))[0];
 }
 
 function occupied(state: NavalBattleState, ship: NavalBattleShip, point: Point): boolean {
@@ -195,20 +194,29 @@ function occupied(state: NavalBattleState, ship: NavalBattleShip, point: Point):
   });
 }
 
-function berthOrder(state: NavalBattleState, ship: NavalBattleShip, order: Extract<NavalOrder, { type: 'circle' | 'move' }>, terrain: NavalTerrain,
-  fitHull = false): NavalPendingOrder | null {
-  if (order.type === 'circle' && radiusContains(state.spec.meeting, NAVAL_CIRCLE_RADIUS, ship.position)) {
+function berthOrder(state: NavalBattleState, ship: NavalBattleShip, order: Extract<NavalOrder, { type: 'circle' | 'move' }>, terrain: NavalTerrain): NavalPendingOrder | null {
+  const center = state.spec.meeting;
+  if (order.type === 'circle' && radiusContains(center, NAVAL_CIRCLE_RADIUS, ship.position)) {
     return { shipId: ship.id, order, destination: ship.position, path: [] };
   }
   if (order.type === 'move' && !availableWater(state.spec, order.to, terrain)) return null;
-  const points = [...nearbyBattlePoints(order.type === 'circle' ? state.spec.meeting : order.to, 2 * SHIP_RADIUS)];
+  const points = [...nearbyBattlePoints(order.type === 'circle' ? center : order.to, 2 * SHIP_RADIUS)];
   if (order.type === 'circle') points.sort((a, b) => distance(ship.position, a) - distance(ship.position, b));
-  for (const point of points) {
-    if (!availableWater(state.spec, point, terrain) || occupied(state, ship, point) || (fitHull && !shipFits(state.spec, point, terrain))) continue;
-    const path = findNavalBattlePath(state.spec, ship.position, point, terrain, ship.shoalSpeed);
-    if (path) return { shipId: ship.id, order, destination: point, path };
+  function seek(points: Point[]): NavalPendingOrder | null {
+    for (const point of points) {
+      if (!shipFits(state.spec, point, terrain) || occupied(state, ship, point)) continue;
+      const path = findNavalBattlePath(state.spec, ship.position, point, terrain, ship.shoalSpeed);
+      if (path) return { shipId: ship.id, order, destination: point, path };
+    }
+    return null;
   }
-  return order.type === 'circle' ? { shipId: ship.id, order, destination: null, path: [] } : null;
+  const berth = seek(points);
+  if (berth || order.type === 'move') return berth;
+  const waitingRadius = NAVAL_CIRCLE_RADIUS + SHIP_RADIUS;
+  const waiting = [...nearbyBattlePoints(center, waitingRadius / 4)]
+    .filter((point) => distance(center, point) > NAVAL_CIRCLE_RADIUS)
+    .sort((a, b) => distance(ship.position, a) - distance(ship.position, b));
+  return seek(waiting) ?? { shipId: ship.id, order, destination: null, path: [] };
 }
 
 function prepareOrder(state: NavalBattleState, ship: NavalBattleShip, order: NavalOrder, terrain: NavalTerrain): NavalPendingOrder | null {
@@ -239,13 +247,17 @@ export function issueGroupNavalMove(state: NavalBattleState, shipIds: readonly s
   terrain = navalTerrain(state.spec)): number {
   if (state.result) return 0;
   const selectedIds = new Set(shipIds);
-  const ships = state.ships.filter((ship) => ship.condition > 0 && selectedIds.has(ship.id)).sort(stableId);
+  const ships = state.ships.filter((ship) => ship.condition > 0 && selectedIds.has(ship.id));
   const order = { type: 'move', to: target } as const;
   if (!ships.length) return 0;
   if (ships.length === 1) return Number(issueNavalOrder(state, ships[0].id, order, terrain));
+  if (!availableWater(state.spec, target, terrain)) return 0;
+  const ranked = ships.map((ship) => ({
+    ship, cost: navalBattleRoute(state.spec, ship.position, target, terrain, ship.shoalSpeed)?.cost ?? Infinity,
+  })).sort((a, b) => a.cost === b.cost ? compareBattleIds(a.ship, b.ship) : a.cost - b.cost);
   let accepted = 0;
-  for (const ship of ships) {
-    const prepared = berthOrder(state, ship, order, terrain, true);
+  for (const { ship } of ranked) {
+    const prepared = berthOrder(state, ship, order, terrain);
     if (!prepared) continue;
     queueNavalOrder(state, prepared);
     accepted++;
@@ -367,16 +379,30 @@ export function withdrawNavalSide(state: NavalBattleState, side: BattleSide): vo
   if (!state.result) finishNavalBattle(state, side === 'attacker' ? 'defender' : 'attacker', 'withdrawal');
 }
 
+function orderNavalSide(state: NavalBattleState, side: BattleSide, terrain: NavalTerrain): void {
+  const own = state.ships.filter((ship) => ship.side === side && ship.condition > 0);
+  const available = own.filter((ship) => ship.order.type === 'hold' && !state.pending.some(({ shipId }) => shipId === ship.id));
+  const center = state.spec.meeting;
+  const enemy = side === 'attacker' ? 'defender' : 'attacker';
+  available.sort((a, b) => distance(a.position, center) - distance(b.position, center) || compareBattleIds(a, b));
+  if (state.weight[side] <= state.weight[enemy] && available.length) {
+    const closest = available.shift()!;
+    issueNavalOrder(state, closest.id, { type: 'circle' }, terrain);
+  }
+  for (const ship of available) {
+    const rival = !radiusContains(center, NAVAL_CIRCLE_RADIUS, ship.position) && nearestRival(state, ship, terrain);
+    if (rival) issueNavalOrder(state, ship.id, { type: 'contest', targetId: rival.id }, terrain);
+    else issueNavalOrder(state, ship.id, { type: 'circle' }, terrain);
+  }
+}
+
 export function stepNavalBattle(
   state: NavalBattleState, terrain = navalTerrain(state.spec), aiSides: readonly BattleSide[] = ['defender'],
 ): NavalBattleState {
   if (state.result) return state;
   state.tick++;
   if (state.tick % 5 === 1) {
-    for (const ship of state.ships) {
-      if (!aiSides.includes(ship.side) || ship.condition <= 0 || ship.order.type !== 'hold' || state.pending.some(({ shipId }) => shipId === ship.id)) continue;
-      issueNavalOrder(state, ship.id, { type: 'circle' }, terrain);
-    }
+    for (const side of SIDES) if (aiSides.includes(side)) orderNavalSide(state, side, terrain);
   }
   const orders = state.pending;
   state.pending = [];

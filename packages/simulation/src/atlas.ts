@@ -1,5 +1,7 @@
 import source from './Crownmere-Atlas.json';
+import { buildContinentWorld } from './continent-world';
 import { generateLandscape } from './landscape';
+export type { WorldCauseway, WorldContinent } from './continent-world';
 
 export type Point = readonly [number, number];
 
@@ -187,7 +189,7 @@ export const crossings: readonly Crossing[] = atlas.water.tributaries.flatMap((t
   ];
 });
 
-export function crossingOutline(crossing: Crossing): Point[] {
+export function crossingOutline(crossing: Pick<Crossing, 'centerline' | 'width'>): Point[] {
   const [a, b] = crossing.centerline;
   const edge = normal(unitVector(a, b));
   const halfWidth = crossing.width / 2;
@@ -260,7 +262,7 @@ interface TerrainRegion<T> {
 }
 
 function indexRegions<T>(regions: TerrainRegion<T>[]) {
-  const cellSize = 24;
+  const cellSize = regionCellSize;
   const [width, height] = atlas.coordinates.dimensions;
   const columns = Math.floor(width / cellSize) + 1;
   const rows = Math.floor(height / cellSize) + 1;
@@ -280,8 +282,51 @@ function indexRegions<T>(regions: TerrainRegion<T>[]) {
   return ([x, z]: Point) => grid[Math.floor(z / cellSize) * columns + Math.floor(x / cellSize)];
 }
 
-const insideLake = polygon(atlas.water.lakeOuterRing);
-const insideIsland = polygon(atlas.water.beaconIslandRing);
+const regionCellSize = 24;
+const worldGeography = buildContinentWorld({ lake: atlas.water.lakeOuterRing, beacon: atlas.water.beaconIslandRing, roads: atlas.roads });
+export const worldContinents = worldGeography.continents;
+export const worldLandmasses = worldContinents.map(({ ring }) => ring);
+export const worldIslands = worldGeography.islands;
+export const worldCoastlines = [...worldLandmasses, ...worldIslands];
+export const worldCauseways = worldGeography.spans;
+
+const coastEdges = indexRegions(worldCoastlines.flatMap((ring) => ring.map((a, index) => {
+  const b = ring[(index + 1) % ring.length];
+  return { points: [a, b], margin: lakeShoalWidth, value: true,
+    contains: (point: Point) => distanceToSegmentSquared(point, a, b) <= lakeShoalWidth ** 2 };
+})));
+const containingLand = worldCoastlines.map(polygon);
+const [worldWidth, worldHeight] = atlas.coordinates.dimensions;
+const regionColumns = Math.floor(worldWidth / regionCellSize) + 1;
+const regionRows = Math.floor(worldHeight / regionCellSize) + 1;
+const inlandCells = new Int16Array(regionColumns * regionRows).fill(-2);
+
+function inWorld([x, z]: Point): boolean {
+  return x >= 0 && x <= worldWidth && z >= 0 && z <= worldHeight;
+}
+
+function landIndex(point: Point): number {
+  if (!inWorld(point)) return -1;
+  if (coastEdges(point).length) return containingLand.findIndex((containsPoint) => containsPoint(point));
+  const column = Math.floor(point[0] / regionCellSize);
+  const row = Math.floor(point[1] / regionCellSize);
+  const index = row * regionColumns + column;
+  if (inlandCells[index] === -2) {
+    const center: Point = [column * regionCellSize + regionCellSize / 2, row * regionCellSize + regionCellSize / 2];
+    inlandCells[index] = containingLand.findIndex((containsPoint) => containsPoint(center));
+  }
+  return inlandCells[index];
+}
+
+export function worldContinentAt(point: Point) {
+  return worldContinents[landIndex(point)];
+}
+
+const spanDecks = indexRegions(worldCauseways.map(({ centerline, width, costPerStep }) => {
+  const deck = crossingOutline({ centerline, width });
+  return { points: deck, value: costPerStep, contains: polygon(deck) };
+}));
+
 export const landscape = generateLandscape({
   width: atlas.coordinates.dimensions[0],
   height: atlas.coordinates.dimensions[1],
@@ -290,11 +335,12 @@ export const landscape = generateLandscape({
   waterways: atlas.water.tributaries.map(({ centerline }) => centerline),
   settlements: atlas.provinces.map(({ gate }) => gate),
   shores: atlas.provinces.flatMap(({ dock }) => dock ? [dock] : []),
-  land: (point) => !insideLake(point),
+  land: (point) => worldContinentAt(point) !== undefined,
   preserve: atlas.water.tributaries.flatMap(({ bridge, ford }) => [bridge.center, ford.center]),
   ridgeSeeds: [[348, 71], [483, 122], [269, 135], [597, 291], [472, 426], [205, 406], [123, 241]],
 });
-export const worldTerrainVersion = `${atlas.version}-relief-1`;
+export const previousWorldTerrainVersion = `${atlas.version}-relief-1`;
+export const worldTerrainVersion = `${atlas.version}-continents-2`;
 const rockRegions = indexRegions(landscape.crags.map(({ ring }) => ({
   points: ring, contains: polygon(ring), value: true,
 })));
@@ -315,7 +361,6 @@ const landRegions = indexRegions([
     const points = crossingOutline(crossing);
     return { points, contains: polygon(points), value: crossing.costPerStep };
   }),
-  { points: atlas.water.lakeOuterRing, contains: (point) => insideLake(point) && !insideIsland(point), value: Infinity },
   ...riverStrips,
   ...landscape.streams.map(({ centerline, width }) => ({
     points: centerline, margin: width / 2, contains: strip(centerline, width), value: Infinity,
@@ -331,8 +376,6 @@ const courtyards = indexRegions(atlas.provinces.map((city) => {
   const points = cityCourtyard(city);
   return { points, contains: polygon(points), value: city.id };
 }));
-const lakeRim = strip([...atlas.water.lakeOuterRing, atlas.water.lakeOuterRing[0]], 2 * lakeShoalWidth);
-const islandRim = strip([...atlas.water.beaconIslandRing, atlas.water.beaconIslandRing[0]], 2 * lakeShoalWidth);
 
 export interface TerrainOptions {
   window?: BattleWindow;
@@ -353,19 +396,24 @@ export function landCost(point: Point, options: TerrainOptions = {}): number {
   if (options.window && !options.ignoreCourtyards && courtyards(point).some((yard) => (
     !(yard.value === options.cityId && options.gateOpen) && yard.contains(point)
   ))) return Infinity;
+  const deck = spanDecks(point).find((candidate) => candidate.contains(point));
+  if (deck) return deck.value;
+  if (landIndex(point) < 0) return Infinity;
   return landRegions(point).find((region) => region.contains(point))?.value ?? 1;
 }
 
 export function waterCost(point: Point): number {
-  if (!insideLake(point) || insideIsland(point)) return Infinity;
-  return lakeRim(point) || islandRim(point) ? 2 : 1;
+  if (!inWorld(point) || landIndex(point) >= 0) return Infinity;
+  return coastEdges(point).some((edge) => edge.contains(point)) ? 2 : 1;
 }
 
 export function provinceAt(point: Point): Province | undefined {
-  if (!inWindow(point, worldWindow) || insideLake(point) || riverStrips.some((river) => river.contains(point))) return undefined;
+  const continent = worldContinentAt(point);
+  if (!continent || riverStrips.some((river) => river.contains(point))) return undefined;
   let closest: Province | undefined;
   let best = Infinity;
   for (const city of atlas.provinces) {
+    if (!continent.factionIds.includes(city.sector)) continue;
     const distanceSquared = (city.gate[0] - point[0]) ** 2 + (city.gate[1] - point[1]) ** 2;
     if (distanceSquared < best || (distanceSquared === best && closest && city.id < closest.id)) {
       best = distanceSquared;
@@ -373,6 +421,17 @@ export function provinceAt(point: Point): Province | undefined {
     }
   }
   return closest;
+}
+
+export function nearestWorldPosition(origin: Point, available: (point: Point) => boolean, maxRadius = 96): Point | undefined {
+  if (inWorld(origin) && available(origin)) return origin;
+  for (let radius = 1; radius <= maxRadius; radius += 1) {
+    for (let bearing = 0; bearing < 360; bearing += 15) {
+      const angle = bearing * Math.PI / 180;
+      const candidate = offset(origin, [Math.cos(angle), Math.sin(angle)], radius);
+      if (inWorld(candidate) && available(candidate)) return candidate;
+    }
+  }
 }
 
 export interface LandRoute {
@@ -489,7 +548,9 @@ function reduceWaypoints(path: Point[], options: TerrainRouteOptions): Point[] {
 }
 
 export function findLandRoute(start: Point, target: Point, options: TerrainOptions = {}): LandRoute | null {
-  if (insideIsland(start) !== insideIsland(target)) return null;
+  const startLand = landIndex(start);
+  const targetLand = landIndex(target);
+  if ((startLand >= worldContinents.length || targetLand >= worldContinents.length) && startLand !== targetLand) return null;
   return findTerrainRoute(start, target, { window: options.window, costAt: (point) => landCost(point, options), minCost: minLandCost });
 }
 

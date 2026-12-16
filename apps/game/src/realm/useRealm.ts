@@ -1,17 +1,20 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
+  actRealm, advanceRealmBot, atlas, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
   deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
-  stepBattle, stepNavalBattle, withdrawBattleSide, withdrawNavalSide,
+  canEnterLand, landCost, nearestWorldPosition, provinceAt, stepBattle, stepNavalBattle, waterCost,
+  withdrawBattleSide, withdrawNavalSide, worldTerrainVersion,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
 import { useEffect, useRef, useState } from "react";
 import type { Combat, CombatControls } from "./CombatView";
 import { createCheckpointStore } from "./checkpoints";
 import { cue } from "./audio";
+import type { BotUpdate } from "./realm-bot.worker";
 
 interface RealmSnapshot {
+  campaignId?: string;
   realm: RealmState;
   combat: Combat | null;
   opening: Combat | null;
@@ -26,7 +29,52 @@ function isSnapshot(raw: unknown): raw is RealmSnapshot {
   return snapshot.realm?.format === 1 && Array.isArray(snapshot.realm.factions) && Array.isArray(snapshot.realm.cities)
     && (!snapshot.combat || snapshot.realm.pending?.id === snapshot.combat.state.id);
 }
-const store = createCheckpointStore(isSnapshot);
+const store = createCheckpointStore<RealmSnapshot>({
+  validate: isSnapshot,
+  encounter: (state) => state.realm.pending?.id,
+  campaignId: (state) => state.campaignId,
+  migrate(state, previous) {
+    const sameAtlas = previous.map === "crownmere-atlas-v1" || previous.map === String(atlas.version)
+      || previous.map.startsWith(`${atlas.version}-relief-`) || previous.map.startsWith(`${atlas.version}-continents-`);
+    if (!sameAtlas || previous.rules > 1 || state.realm.pending || state.combat) return null;
+    const realm: RealmState = JSON.parse(JSON.stringify(state.realm));
+    const close = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.1;
+    for (const army of realm.armies) {
+      if (army.held || Number.isFinite(landCost(army.position))) continue;
+      const available = (point: Point) => {
+        const owner = realm.cities.find(({ id }) => id === provinceAt(point)?.id)?.owner ?? null;
+        return Number.isFinite(landCost(point)) && canEnterLand(realm.diplomacy, army.faction, owner)
+          && !realm.armies.some((other) => !other.held && other.id !== army.id && close(point, other.position));
+      };
+      const nearestHome = atlas.provinces.filter(({ id }) => realm.cities.some((city) => city.id === id && city.owner === army.faction))
+        .sort((a, b) => Math.hypot(a.gate[0] - army.position[0], a.gate[1] - army.position[1])
+          - Math.hypot(b.gate[0] - army.position[0], b.gate[1] - army.position[1]))[0];
+      const position = nearestWorldPosition(army.position, available)
+        ?? (nearestHome ? nearestWorldPosition(nearestHome.gate, available, 20) : undefined);
+      if (!position) return null;
+      for (const city of realm.cities) {
+        if (city.armyId === army.id) city.armyId = null;
+        if (city.siegeArmyId === army.id) city.siegeArmyId = null;
+      }
+      army.position = position;
+      army.cityId = null;
+      army.siegeCityId = null;
+      army.movement = 0;
+      delete army.marchPath;
+    }
+    for (const fleet of realm.fleets) {
+      if (fleet.held || Number.isFinite(waterCost(fleet.position))) continue;
+      const position = nearestWorldPosition(fleet.position, (point) => Number.isFinite(waterCost(point))
+        && !realm.fleets.some((other) => !other.held && other.id !== fleet.id && close(point, other.position)));
+      if (!position) return null;
+      fleet.position = position;
+      fleet.movement = 0;
+      realm.blockades = realm.blockades.filter(({ fleetId }) => fleetId !== fleet.id);
+    }
+    return { ...state, lastBattle: null, realm: { ...realm, mapVersion: worldTerrainVersion } };
+  },
+});
+const newCampaignId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const copyCombat = (combat: Combat) => JSON.parse(JSON.stringify(combat)) as Combat;
 const opposite = (side: BattleSide) => side === "attacker" ? "defender" : "attacker";
 
@@ -52,6 +100,7 @@ export function useRealm() {
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [save, setSave] = useState<{ time: number | null; error: boolean }>({ time: null, error: false });
+  const [loadIssue, setLoadIssue] = useState<"incompatible" | "damaged" | "recovery" | null>(null);
 
   function checkpoint(state = current.current) {
     if (!state) return;
@@ -62,6 +111,12 @@ export function useRealm() {
   }
 
   function publish(state: RealmSnapshot, persist = true) {
+    const previous = current.current;
+    const encounter = state.realm.pending?.id;
+    if (persist && encounter && previous && !previous.realm.pending
+      && previous.campaignId === state.campaignId) {
+      void store.beforeEncounter(previous, encounter).catch(() => undefined);
+    }
     current.current = state;
     render(cloneView(state));
     if (persist) checkpoint(state);
@@ -92,10 +147,16 @@ export function useRealm() {
 
   useEffect(() => {
     let closed = false;
-    void store.read().then((restored) => {
-      if (closed || !restored) return;
-      publish(restored.value, false);
-      setSave({ time: restored.time, error: false });
+    void store.read().then((result) => {
+      if (closed) return;
+      if (result.kind === "loaded") {
+        const { value, time, recovered } = result.checkpoint;
+        publish({ ...value, campaignId: value.campaignId ?? newCampaignId() }, false);
+        setLoadIssue(recovered ? "recovery" : null);
+        setSave({ time, error: false });
+      } else if (result.kind !== "empty") {
+        setLoadIssue(result.kind);
+      }
     }).catch(() => {
       if (!closed) setSave({ time: null, error: true });
     }).finally(() => {
@@ -127,32 +188,56 @@ export function useRealm() {
   const combat = snapshot?.combat;
   const combatStage = combat?.stage;
 
+  const botTurn = open && realm && realm.turn !== realm.player && !realm.pending && !realm.report
+    && !realm.diplomacy.pending && realm.phase !== "finished" ? `${snapshot.campaignId}/${realm.round}` : null;
+
   useEffect(() => {
-    if (!open || !realm || realm.pending || realm.report || realm.phase === "finished" || realm.turn === realm.player
-      || realm.diplomacy.pending) return;
+    const starting = current.current?.realm;
+    if (!botTurn || !starting) return;
+    let latest = starting;
     let worker: Worker | undefined;
     let fallback: ReturnType<typeof setTimeout> | undefined;
-    function accept(progressed: RealmState) {
-      const state = current.current;
-      if (state && state.realm === realm && progressed !== realm) publish({ ...state, realm: progressed });
+    let closed = false;
+
+    function acceptsMoves(state: RealmState) {
+      return state.turn !== state.player && !state.pending && !state.report && !state.diplomacy.pending
+        && state.phase !== "finished";
     }
+
+    function accept(progressed: RealmState) {
+      const currentGame = current.current;
+      if (closed || !currentGame || currentGame.realm !== latest || !acceptsMoves(latest)) return false;
+      latest = progressed;
+      publish({ ...currentGame, realm: progressed });
+      return true;
+    }
+
     function onFailure() {
       worker?.terminate();
-      fallback = setTimeout(() => { if (realm) accept(advanceRealmBot(realm)); }, 35);
+      fallback = setTimeout(function next() {
+        if (closed || !acceptsMoves(latest)) return;
+        const progressed = advanceRealmBot(latest);
+        if (progressed !== latest && accept(progressed)) fallback = setTimeout(next, 40);
+      }, 35);
     }
+
     try {
       worker = new Worker(new URL("./realm-bot.worker.ts", import.meta.url), { type: "module" });
-      worker.addEventListener("message", (event: MessageEvent<RealmState>) => accept(event.data), { once: true });
+      worker.addEventListener("message", ({ data }: MessageEvent<BotUpdate>) => {
+        if (!data.advanced || !accept(data.realm)) return;
+        if (data.done && acceptsMoves(latest)) worker?.postMessage(latest);
+      });
       worker.addEventListener("error", (event) => { event.preventDefault(); onFailure(); }, { once: true });
-      worker.postMessage(realm);
+      worker.postMessage(starting);
     } catch {
       onFailure();
     }
     return () => {
+      closed = true;
       worker?.terminate();
       clearTimeout(fallback);
     };
-  }, [open, realm]);
+  }, [botTurn]);
 
   useEffect(() => {
     if (!open || !playing || combatStage !== "active" || !match || !realm) return;
@@ -267,15 +352,22 @@ export function useRealm() {
   }
 
   return {
-    snapshot, realm, ready, open, playing, save, notice, controls, message, send, finish,
+    snapshot, realm, ready, open, playing, save, loadIssue, notice, controls, message, send, finish,
     goToMenu,
-    continueGame() { setOpen(true); setPlaying(false); message(""); },
+    continueGame() {
+      if (loadIssue === "recovery") checkpoint();
+      setLoadIssue(null);
+      setOpen(true);
+      setPlaying(false);
+      message("");
+    },
     startGame(config: RealmConfig) {
       setOpen(true);
       setPlaying(false);
       setSpeed(1);
       message("");
-      publish({ realm: createRealm(config), combat: null, opening: null, lastBattle: null, hints: Boolean(config.tutorial), tutorialMarks: [] });
+      setLoadIssue(null);
+      publish({ campaignId: newCampaignId(), realm: createRealm(config), combat: null, opening: null, lastBattle: null, hints: Boolean(config.tutorial), tutorialMarks: [] });
     },
     repeat() {
       const state = current.current;

@@ -21,9 +21,10 @@ const difficulties = [
   ["flood", "Половодье"],
 ] as const;
 
-export function StartScreen({ save, ready, onContinue, onStart, settings, toggle }: {
+export function StartScreen({ save, ready, loadIssue, onContinue, onStart, settings, toggle }: {
   save: ContinueInfo | null;
   ready: boolean;
+  loadIssue: "incompatible" | "damaged" | "recovery" | null;
   onContinue: () => void;
   onStart: (options: RealmConfig) => void;
   settings: Settings;
@@ -35,6 +36,7 @@ export function StartScreen({ save, ready, onContinue, onStart, settings, toggle
   const [opponentCount, setCount] = useState(5);
   const [opponents, setOpponents] = useState<number[] | null>(null);
   const [pendingNew, setPendingNew] = useState<RealmConfig | null>(null);
+  const [confirmRecovery, setConfirmRecovery] = useState(false);
   const [inspected, setInspected] = useState<string | null>(null);
   const chosen = atlas.factions.find((faction) => faction.id === player)!;
   const details = factionTheme(player);
@@ -49,8 +51,13 @@ export function StartScreen({ save, ready, onContinue, onStart, settings, toggle
   }));
 
   function begin(options: RealmConfig) {
-    if (save) setPendingNew(options);
+    if (save || loadIssue) setPendingNew(options);
     else onStart(options);
+  }
+
+  function resume() {
+    if (loadIssue === "recovery") setConfirmRecovery(true);
+    else onContinue();
   }
 
   return <main className="start-screen">
@@ -70,11 +77,13 @@ export function StartScreen({ save, ready, onContinue, onStart, settings, toggle
         {screen !== "setup" ? <div className="start-actions">
           <h1>Пять огней<br />на маяке</h1>
           <div className="action-stack">
-            <Button primary={Boolean(save)} disabled={!ready || !save} onClick={onContinue}><Icon name="play" /> Продолжить</Button>
+            <Button primary={Boolean(save)} disabled={!ready || !save} onClick={resume}><Icon name="play" /> Продолжить</Button>
             <Button primary={!save} disabled={!ready} onClick={() => setScreen("setup")}><Icon name="flag" /> Новая кампания</Button>
             <Button disabled={!ready} onClick={() => begin({ player: 1, opponents: [4], difficulty: "calm", tutorial: true })}><Icon name="book" /> Первый колокол</Button>
             <Button onClick={() => setScreen("options")}><Icon name="menu" /> Настройки</Button>
           </div>
+          {loadIssue === "incompatible" && <p className="start-save-warning" role="status">Для этой кампании нужна совместимая версия. Сохранение на устройстве.</p>}
+          {loadIssue === "damaged" && <p className="start-save-warning" role="status">Не удалось прочитать сохранение кампании.</p>}
         </div> : <div className="start-setup">
           <div className="setup-heading"><h1>Новая кампания</h1><Button onClick={() => setScreen("menu")} aria-label="Назад"><Icon name="back" /></Button></div>
           <div className="faction-picks" aria-label="Народ">
@@ -116,10 +125,20 @@ export function StartScreen({ save, ready, onContinue, onStart, settings, toggle
     {screen === "options" && <Dialog title="Настройки" onClose={() => setScreen("menu")}>
       <Preferences settings={settings} toggle={toggle} />
     </Dialog>}
-    {pendingNew && save && <Dialog title="Заменить текущую кампанию?" onClose={() => setPendingNew(null)}>
-      <p>{factionName(save.player)} · Раунд {save.round} · Городов {save.cities} · Огни {save.streak}/5</p>
-      {save.time && <p>Последняя запись {new Date(save.time).toLocaleString("ru")}</p>}
-      <div className="action-stack"><Button autoFocus primary onClick={onContinue}>Продолжить кампанию</Button>
+    {confirmRecovery && <Dialog title="Вернуться к точке перед боем?" onClose={() => setConfirmRecovery(false)}>
+      <p>Незавершённый бой сохранён по предыдущим правилам. Можно возобновить кампанию с записи перед встречей.</p>
+      <p>Расстановка и приказы этой встречи будут потеряны.</p>
+      <div className="action-stack"><Button autoFocus onClick={() => setConfirmRecovery(false)}>К меню</Button>
+        <Button primary onClick={onContinue}>Загрузить точку перед боем</Button></div>
+    </Dialog>}
+    {pendingNew && <Dialog title="Заменить текущую кампанию?" onClose={() => setPendingNew(null)}>
+      {save ? <p>{factionName(save.player)} · Раунд {save.round} · Городов {save.cities} · Огни {save.streak}/5</p>
+        : <p>Новая кампания займёт место сохранения на устройстве.</p>}
+      {save?.time && <p>Последняя запись {new Date(save.time).toLocaleString("ru")}</p>}
+      <div className="action-stack"><Button autoFocus primary onClick={() => {
+        if (save) { setPendingNew(null); resume(); }
+        else setPendingNew(null);
+      }}>{save ? "Продолжить кампанию" : "К меню"}</Button>
         <Button onClick={() => { onStart(pendingNew); setPendingNew(null); }}>Заменить сохранение</Button></div>
     </Dialog>}
   </main>;

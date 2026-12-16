@@ -9,10 +9,19 @@ const neighbors: readonly BattlePoint[] = [
 
 export const add = (a: BattlePoint, b: BattlePoint): BattlePoint => [a[0] + b[0], a[1] + b[1]]
 export const subtract = (a: BattlePoint, b: BattlePoint): BattlePoint => [a[0] - b[0], a[1] - b[1]]
-export const scale = (point: BattlePoint, factor: number): BattlePoint => [point[0] * factor, point[1] * factor]
+export function scale(point: BattlePoint, factor: number): BattlePoint {
+  const x = point[0] * factor
+  const z = point[1] * factor
+  return [x === 0 ? 0 : x, z === 0 ? 0 : z]
+}
 export const dot = (a: BattlePoint, b: BattlePoint): number => a[0] * b[0] + a[1] * b[1]
 export const tangent = (point: BattlePoint): BattlePoint => [-point[1], point[0]]
 export const distance = (a: BattlePoint, b: BattlePoint): number => Math.hypot(a[0] - b[0], a[1] - b[1])
+
+const battleIds = new Intl.Collator('en', { numeric: true })
+export function compareBattleIds(a: { id: string }, b: { id: string }): number {
+  return battleIds.compare(a.id, b.id) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1)
+}
 export function direction(from: BattlePoint, to: BattlePoint): BattlePoint {
   const length = distance(from, to)
   return length > EPSILON ? scale(subtract(to, from), 1 / length) : [1, 0]
@@ -84,18 +93,33 @@ export function battleTravelCost(state: BattleState, point: BattlePoint, terrain
   return cost >= MIN_COST ? cost : Infinity
 }
 
-function segmentCost(state: BattleState, from: BattlePoint, to: BattlePoint, terrain?: BattleTerrain): number {
+export function battleWidthClear(state: BattleState, point: BattlePoint, heading: BattlePoint, terrain?: BattleTerrain, clearance = 2): boolean {
+  if (!clearance || (!terrain && !state.spec.gate)) return true
+  const lateral = scale(tangent(heading), clearance)
+  const left = add(point, lateral)
+  const right = subtract(point, lateral)
+  return Number.isFinite(battleTravelCost(state, left, terrain)) && Number.isFinite(battleTravelCost(state, right, terrain))
+    && !crossesWall(state, point, left) && !crossesWall(state, point, right)
+}
+
+function segmentCost(state: BattleState, from: BattlePoint, to: BattlePoint, terrain?: BattleTerrain, clearance = 2): number {
   if (crossesWall(state, from, to) || !Number.isFinite(battleTravelCost(state, to, terrain))) return Infinity
   const length = distance(from, to)
   const pieces = Math.max(1, Math.ceil(length / 2))
   const step = scale(subtract(to, from), 1 / pieces)
+  const heading = direction(from, to)
   let total = 0
   for (let i = 0; i < pieces; i++) {
-    const cost = battleTravelCost(state, add(from, scale(step, i + 0.5)), terrain)
-    if (!Number.isFinite(cost)) return Infinity
+    const center = add(from, scale(step, i + 0.5))
+    const cost = battleTravelCost(state, center, terrain)
+    if (!Number.isFinite(cost) || (length > EPSILON && !battleWidthClear(state, center, heading, terrain, clearance))) return Infinity
     total += cost
   }
   return total * length / pieces
+}
+
+export function battlePathCost(state: BattleState, start: BattlePoint, path: readonly BattlePoint[], terrain?: BattleTerrain): number {
+  return path.reduce((total, point, index) => total + segmentCost(state, path[index - 1] ?? start, point, terrain, 0), 0)
 }
 
 interface SearchNode {
@@ -149,7 +173,7 @@ interface TerrainGrid {
 
 const terrainGrids = new WeakMap<BattleTerrain, Map<string, TerrainGrid>>()
 
-function terrainGrid(state: BattleState, terrain?: BattleTerrain): TerrainGrid {
+function terrainGrid(state: BattleState, terrain: BattleTerrain | undefined, clearance: number): TerrainGrid {
   const [width, height] = state.spec.size
   const columns = Math.floor(width / GRID_SIZE) + 1
   const rows = Math.floor(height / GRID_SIZE) + 1
@@ -160,7 +184,7 @@ function terrainGrid(state: BattleState, terrain?: BattleTerrain): TerrainGrid {
     terrainGrids.set(terrain, grids)
   }
   const gate = state.spec.gate
-  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0])
+  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0, clearance])
   const existing = grids.get(key)
   if (existing) return existing
   const grid = { columns, rows, edges: new Map<number, number>() }
@@ -174,13 +198,13 @@ function routeToNode(previous: Int32Array, node: number, pointFor: (id: number) 
   return path.reverse()
 }
 
-export function findBattleRoute(state: BattleState, start: BattlePoint, target: BattlePoint, terrain?: BattleTerrain): BattlePoint[] | null {
+export function findBattleRoute(state: BattleState, start: BattlePoint, target: BattlePoint, terrain?: BattleTerrain, clearance = 2): BattlePoint[] | null {
   if (!Number.isFinite(battleTravelCost(state, target, terrain))) return null
-  const straight = segmentCost(state, start, target, terrain)
+  const straight = segmentCost(state, start, target, terrain, clearance)
   const maxShortcutCost = distance(start, target) * MIN_COST + EPSILON
   if (straight <= maxShortcutCost || (!terrain && Number.isFinite(straight))) return [target]
 
-  const { columns, rows, edges } = terrainGrid(state, terrain)
+  const { columns, rows, edges } = terrainGrid(state, terrain, clearance)
   const size = columns * rows
   const localRadius = GRID_SIZE * Math.SQRT2 + EPSILON
   const pointFor = (id: number): BattlePoint => [id % columns * GRID_SIZE, Math.floor(id / columns) * GRID_SIZE]
@@ -209,7 +233,7 @@ export function findBattleRoute(state: BattleState, start: BattlePoint, target: 
       const id = z * columns + x
       const point = pointFor(id)
       const length = distance(start, point)
-      if (length <= localRadius) enqueue(id, segmentCost(state, start, point, terrain), length, -1)
+      if (length <= localRadius) enqueue(id, segmentCost(state, start, point, terrain, clearance), length, -1)
     }
   }
 
@@ -220,7 +244,7 @@ export function findBattleRoute(state: BattleState, start: BattlePoint, target: 
     const point = pointFor(id)
     const remaining = distance(point, target)
     if (remaining <= localRadius) {
-      const total = cost + segmentCost(state, point, target, terrain)
+      const total = cost + segmentCost(state, point, target, terrain, clearance)
       if (Number.isFinite(total) && (total < bestCost || (total === bestCost && length + remaining < bestLength))) {
         bestCost = total
         bestLength = length + remaining
@@ -237,7 +261,7 @@ export function findBattleRoute(state: BattleState, start: BattlePoint, target: 
       const edge = Math.min(id, next) * size + Math.max(id, next)
       let weight = edges.get(edge)
       if (weight === undefined) {
-        weight = segmentCost(state, point, nextPoint, terrain)
+        weight = segmentCost(state, point, nextPoint, terrain, clearance)
         edges.set(edge, weight)
       }
       enqueue(next, cost + weight, length + distance(point, nextPoint), id)

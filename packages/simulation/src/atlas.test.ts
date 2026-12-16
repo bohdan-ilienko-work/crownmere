@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   atlas, battleWindow, cityCourtyard, clipLineToWindow, clipPolygonToWindow, crossingOutline, crossings,
-  findLandRoute, landCost, limitRoute, provinceAt, tacticalToWorld, waterCost, willowBridge, willowFord, worldToTactical,
+  findLandRoute, landCost, limitRoute, nearestWorldPosition, provinceAt, tacticalToWorld, waterCost, willowBridge, willowFord,
+  worldCauseways, worldContinentAt, worldContinents, worldIslands, worldToTactical,
 } from './atlas';
 import type { Point } from './atlas';
+import { findWaterRoute } from './naval-navigation';
 
 describe('campaign atlas', () => {
   it('retains the authored gates, ports, factions and roads', () => {
@@ -58,6 +60,41 @@ describe('campaign atlas', () => {
       }
     }
     expect(findLandRoute(start, atlas.water.beacon)).toBeNull();
+  });
+
+  it('places the six states on two continents and keeps every authored capital connected to its towns', () => {
+    expect(worldContinents.map(({ factionIds }) => factionIds)).toEqual([[1, 5, 6], [2, 3, 4]]);
+    expect(worldIslands.length).toBeGreaterThan(2);
+    for (const city of atlas.provinces) {
+      expect(worldContinentAt(city.gate)?.factionIds).toContain(city.sector);
+      expect(provinceAt(city.gate)?.id).toBe(city.id);
+      if (city.dock) {
+        expect(waterCost(city.dock)).toBeLessThan(Infinity);
+        expect(atlas.water.tradeEntrances.some(({ point }) => findWaterRoute(city.dock!, point) !== null)).toBe(true);
+      } else {
+        const capital = atlas.provinces.find(({ sector, dock }) => sector === city.sector && dock)!;
+        expect(findLandRoute(capital.gate, city.gate)).not.toBeNull();
+      }
+    }
+  });
+
+  it('opens both maritime channels without closing either land bridge', () => {
+    for (const bridge of worldCauseways) {
+      const road = atlas.roads.find(({ id }) => id === bridge.onRoad)!;
+      const [a, b] = bridge.centerline;
+      const center: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      expect(worldContinentAt(center)).toBeUndefined();
+      expect(landCost(center)).toBe(road.costPerStep);
+      expect(waterCost(center)).toBeLessThan(Infinity);
+      expect(findLandRoute(road.centerline[0], road.centerline.at(-1)!)).not.toBeNull();
+    }
+    const bay: Point = [360, 220];
+    expect(findWaterRoute([479, 4], bay)).not.toBeNull();
+    expect(findWaterRoute([219, 537], bay)).not.toBeNull();
+    expect(landCost([479, 4])).toBe(Infinity);
+    const moved = nearestWorldPosition([479, 4], (point) => worldContinentAt(point) !== undefined && Number.isFinite(landCost(point)));
+    expect(moved).toBeDefined();
+    expect(landCost(moved!)).toBeLessThan(Infinity);
   });
 });
 

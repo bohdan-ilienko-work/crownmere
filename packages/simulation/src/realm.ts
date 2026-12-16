@@ -1,33 +1,33 @@
 import { landCost } from './atlas';
 import type { Point } from './atlas';
 import {
-  answerAllianceCall, declareWar, evaluateAgreement, evaluateAllianceCall, notifyTreatyTermination, offerAgreement, recordBlockade, respondToAgreement,
+  answerAllianceCall, declareWar, evaluateAgreement, evaluateAllianceCall, notifyTreatyTermination, offerAgreement, respondToAgreement,
 } from './diplomacy';
 import { learnSkill, releaseHero, replaceHero } from './heroes';
 import { canBlockade, clearInvalidBlockades, NAVAL_SHIPS, navalContact, planFleetApproach, planFleetMarch, waterLineCost } from './naval';
 import type { Fleet, WaterRouteOptions } from './naval';
 import { answerRealmBattle, applyRealmLandResult, enterRealmLandBattle, enterRealmNavalBattle, finishRealmNavalResult } from './realm-combat';
-import { atWar, CONTACT_COST, CONTACT_RANGE, directLegal, distance, planRealmMarch, province, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
+import { atWar, CONTACT_COST, CONTACT_RANGE, directLegal, distance, planRealmMarch, province, realmArmyInContact, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
 import { realmRecruitOptions } from './realm-model';
-import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmState, RealmUnit } from './realm-model';
+import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmMarchPlan, RealmState, RealmUnit, RealmUnitMarchPlan } from './realm-model';
 import { chooseRealmBotAction } from './realm-ai';
 import {
   advanceRealmTurn, buildRealmArmy, buildRealmFleet, clearRealmSiege, evictRealmGuests, finishRealmPreparation, fleetAtPort, initializeRealm, leaveRealmCity,
-  nextRealmId, noteRealm, realmPorts, removeRealmArmy, removeRealmFleet,
+  nextRealmId, noteRealm, noteRealmBlockade, realmAgreementForecast, realmPorts, removeRealmArmy, removeRealmFleet,
 } from './realm-turn';
 
 export * from './realm-model';
 export { cityCount, planRealmMarch, realmBattleTerrain, realmVisibleTo } from './realm-land';
-export { nextRealmOpener, realmIncome, realmPorts, selectRealmOpponents } from './realm-turn';
+export { forecastRealmIncome, forecastRealmTrade, nextRealmOpener, realmAgreementForecast, realmIncome, realmPorts, selectRealmOpponents } from './realm-turn';
 
 export const createRealm = (config: RealmConfig) => initializeRealm(config);
 
 function ownedArmy(state: RealmState, id: string) {
-  return state.armies.find((army) => army.id === id && army.faction === state.turn);
+  return state.armies.find((army) => !army.held && army.id === id && army.faction === state.turn);
 }
 
 function ownedFleet(state: RealmState, id: string) {
-  return state.fleets.find((fleet) => fleet.id === id && fleet.faction === state.turn);
+  return state.fleets.find((fleet) => !fleet.held && fleet.id === id && fleet.faction === state.turn);
 }
 
 function capacity(cityId: string | null): number {
@@ -42,9 +42,11 @@ function splitPoint(start: Point, available: (point: Point) => boolean): Point |
   }
 }
 
-function troopsWithin(state: RealmState, army: RealmArmy): boolean {
-  return state.armies.some((other) => !other.cityId && other.id !== army.id && atWar(state, army.faction, other.faction)
-    && distance(army.position, other.position) <= CONTACT_RANGE && directLegal(army.position, other.position, (point) => Number.isFinite(landCost(point))));
+function fleetInContact(state: RealmState, fleet: Fleet): boolean {
+  const canReach = (point: Point) => distance(fleet.position, point) <= CONTACT_RANGE + 0.00001
+    && Number.isFinite(waterLineCost(fleet.position, point));
+  return state.fleets.some((other) => !other.held && other.id !== fleet.id && atWar(state, fleet.faction, other.faction) && canReach(other.position))
+    || realmPorts(state).some(({ owner, dock }) => atWar(state, fleet.faction, owner) && canReach(dock));
 }
 
 function armyBesieged(state: RealmState, army: RealmArmy) {
@@ -65,7 +67,7 @@ function recruitLand(state: RealmState, cityId: string, kind: RealmUnit['kind'])
   const price = realmRecruitOptions[kind];
   if (faction.gold < price.gold || faction.reserves < price.reserves) return 'Недостаточно золота или резервов.';
   let army = state.armies.find(({ id }) => id === city.armyId);
-  if (army ? army.units.length >= capacity(city.id) : state.armies.filter(({ faction }) => faction === state.turn).length >= 4) return 'Достигнут предел вместимости.';
+  if (army && army.units.length >= capacity(city.id)) return 'В гарнизоне нет свободного места для полевого отряда.';
   if (!army) army = buildRealmArmy(state, state.turn, province(city.id).gate, [], city.id);
   army.units.push({ id: nextRealmId(state, 'unit'), kind, strength: 100 });
   army.movement = 0;
@@ -91,29 +93,65 @@ function replenishLand(state: RealmState, cityId: string, unitId: string): strin
   noteRealm(state, 'refill', `${province(city.id).name} · состав восстановлен до ${unit.strength}.`, faction.id, [faction.id]);
 }
 
-function marchLand(state: RealmState, armyId: string, target: Point): string | undefined {
-  const army = ownedArmy(state, armyId);
-  if (army && armyBesieged(state, army)) return 'Ворота закрыты осадой. Армия может сделать вылазку.';
-  const plan = army ? planRealmMarch(state, armyId, target, false) : null;
-  if (!army || !plan || plan.route.cost <= 0.000001) return plan?.explanation ?? 'Армии недоступен этот маршрут.';
+function applyLandMarch(state: RealmState, army: RealmArmy, plan: RealmMarchPlan): string | undefined {
   const destination = state.cities.find((city) => city.owner === state.turn && distance(province(city.id).gate, plan.stop) < 0.0001);
   if (destination && (destination.siegeArmyId || destination.armyId || army.units.length > capacity(destination.id))) {
     return 'Армия не может занять место у этих ворот.';
   }
-  if (state.armies.some((other) => other.id !== army.id && distance(plan.stop, other.position) < 0.1)) return 'Точка занята другой армией.';
+  if (state.armies.some((other) => !other.held && other.id !== army.id && distance(plan.stop, other.position) < 0.1)) return 'Точка занята другой армией.';
   clearRealmSiege(state, army);
   leaveRealmCity(state, army);
+  const previous = plan.route.points.at(-2) ?? army.position;
+  const lastLength = distance(previous, plan.stop);
+  if (lastLength > 0.000001) army.lastApproach = [(plan.stop[0] - previous[0]) / lastLength, (plan.stop[1] - previous[1]) / lastLength];
+  army.marchPath = [...plan.route.points];
   army.position = plan.stop;
   army.movement = plan.movement;
   if (destination) {
     army.cityId = destination.id;
     destination.armyId = army.id;
   }
-  noteRealm(state, 'march', 'Армия закончила переход.', army.faction, [army.faction]);
+  noteRealm(state, 'march', army.units.length === 1 ? 'Отряд закончил переход.' : 'Армия закончила переход.', army.faction, [army.faction]);
+}
+
+function marchLand(state: RealmState, armyId: string, target: Point): string | undefined {
+  const army = ownedArmy(state, armyId);
+  if (army && armyBesieged(state, army)) return 'Ворота закрыты осадой. Армия может сделать вылазку.';
+  const plan = army ? planRealmMarch(state, armyId, target, false) : null;
+  if (!army || !plan || plan.route.cost <= 0.000001) return plan?.explanation ?? 'Армии недоступен этот маршрут.';
+  return applyLandMarch(state, army, plan);
+}
+
+export function planRealmUnitMarch(state: RealmState, armyId: string, unitId: string, target: Point, visibleOnly = true): RealmUnitMarchPlan | null {
+  const army = ownedArmy(state, armyId);
+  const unit = army?.units.find(({ id, strength }) => id === unitId && strength > 0);
+  if (!army || !unit) return null;
+  const detaches = army.units.length > 1;
+  if (detaches && (army.siegeCityId || realmArmyInContact(state, army, visibleOnly))) return null;
+  const plan = planRealmMarch(state, armyId, target, visibleOnly);
+  if (!plan || plan.route.cost <= 0.000001) return null;
+  if (!detaches) return { ...plan, detaches, parentMovement: null };
+  const movement = plan.contact && unit.kind !== 'S' && plan.movement + 0.000001 >= CONTACT_COST ? CONTACT_COST : 0;
+  return { ...plan, movement, detaches, parentMovement: Math.max(0, plan.movement - movement) };
+}
+
+function marchUnit(state: RealmState, action: Extract<RealmAction, { type: 'march-unit' }>): string | undefined {
+  const source = ownedArmy(state, action.armyId);
+  const unit = source?.units.find(({ id }) => id === action.unitId);
+  if (!source || !unit) return 'Выберите отряд своей армии.';
+  const plan = planRealmUnitMarch(state, source.id, unit.id, action.target, false);
+  if (!plan) return 'Отряд не может пройти по указанному маршруту.';
+  if (!plan.detaches) return applyLandMarch(state, source, plan);
+  const detached = buildRealmArmy(state, source.faction, source.position, [unit], null);
+  detached.retreated = source.retreated;
+  const error = applyLandMarch(state, detached, plan);
+  if (error) return error;
+  source.units = source.units.filter(({ id }) => id !== unit.id);
+  source.movement = plan.parentMovement!;
 }
 
 function armyCanFight(army: RealmArmy | undefined): army is RealmArmy {
-  return Boolean(army && army.movement + 0.00001 >= CONTACT_COST && army.units.some(({ kind }) => kind !== 'S'));
+  return Boolean(army && !army.held && army.movement + 0.00001 >= CONTACT_COST && army.units.some(({ kind }) => kind !== 'S'));
 }
 
 function siegeOrAssault(state: RealmState, armyId: string, cityId: string, assault: boolean): string | undefined {
@@ -148,8 +186,10 @@ function disband(state: RealmState, unitIds: string[]): string | undefined {
     const water = fleets.flatMap(({ ships }) => ships).filter(({ id }) => remove.has(id)).reduce((sum, ship) => sum + NAVAL_SHIPS[ship.kind].upkeep, 0);
     if (!due || faction.gold < due.landUpkeep + due.fleetUpkeep - land - water) return 'После роспуска всё ещё не хватает золота.';
     faction.ledger = { ...due, landUpkeep: due.landUpkeep - land, fleetUpkeep: due.fleetUpkeep - water, net: due.net + land + water };
-  } else if (armies.some((army) => army.siegeCityId || armyBesieged(state, army) || troopsWithin(state, army)) || fleets.some((fleet) => state.blockades.some(({ fleetId }) => fleetId === fleet.id)
-    || state.fleets.some((other) => other.id !== fleet.id && distance(other.position, fleet.position) <= CONTACT_RANGE && atWar(state, fleet.faction, other.faction)))) {
+  } else if (armies.some(({ held }) => held) || fleets.some(({ held }) => held)) {
+    return 'Группа ждёт возвращения на карту.';
+  } else if (armies.some((army) => army.siegeCityId || armyBesieged(state, army) || realmArmyInContact(state, army))
+    || fleets.some((fleet) => state.blockades.some(({ fleetId }) => fleetId === fleet.id) || fleetInContact(state, fleet))) {
     return 'Сначала освободите группу от контакта, осады или блокады.';
   }
   for (const army of armies) {
@@ -167,14 +207,15 @@ function disband(state: RealmState, unitIds: string[]): string | undefined {
 function transferLand(state: RealmState, action: Extract<RealmAction, { type: 'transfer' }>): string | undefined {
   const source = ownedArmy(state, action.armyId);
   const target = action.targetArmyId ? ownedArmy(state, action.targetArmyId) : undefined;
-  if (!source || source.movement <= 0 || source.siegeCityId || armyBesieged(state, source) || troopsWithin(state, source)) return 'Армия не свободна для передачи.';
+  if (!source || source.movement <= 0 || source.siegeCityId || armyBesieged(state, source) || realmArmyInContact(state, source)) return 'Армия не свободна для передачи.';
   const selection = new Set(action.unitIds);
   const units = source.units.filter(({ id }) => selection.has(id));
   if (!units.length || units.length !== selection.size) return 'Выберите целые отряды для передачи.';
-  if (action.targetArmyId && (!target || target === source || target.movement <= 0 || target.siegeCityId || armyBesieged(state, target) || troopsWithin(state, target)
+  if (action.targetArmyId && (!target || target === source || target.movement <= 0 || target.siegeCityId || armyBesieged(state, target) || realmArmyInContact(state, target)
     || distance(target.position, source.position) > CONTACT_RANGE || target.units.length + units.length > capacity(target.cityId)
     || !directLegal(source.position, target.position, (point) => realmCanEnter(state, source.faction, point)))) return 'Передача в эту армию недоступна.';
   const retreat = source.retreated || Boolean(target?.retreated);
+  let movement = 0;
   if (target) {
     if (action.replacementCommander && units.length === source.units.length && action.replacementCommander === source.commanderId) {
       releaseHero(state.heroes, target.id, realmFaction(state, source.faction)?.turns ?? 0);
@@ -188,26 +229,32 @@ function transferLand(state: RealmState, action: Extract<RealmAction, { type: 't
   } else {
     const available = (point: Point) => {
       const gap = distance(source.position, point);
-      return gap <= 1.00001 && gap >= 0.01 && !state.armies.some(({ position }) => distance(position, point) < 0.1)
-        && directLegal(source.position, point, (sample) => realmCanEnter(state, source.faction, sample));
+      return gap <= 1.00001 && gap >= 0.01 && !state.armies.some(({ position, held }) => !held && distance(position, point) < 0.1)
+        && directLegal(source.position, point, (sample) => realmCanEnter(state, source.faction, sample))
+        && !realmArmyInContact(state, { ...source, position: point, cityId: null });
     };
     const point = action.target ?? splitPoint(source.position, available);
-    if (!point || units.length === source.units.length || state.armies.filter(({ faction }) => faction === source.faction).length >= 4
-      || !available(point)) return 'Нет свободного места для новой армии.';
+    if (!point || units.length === source.units.length || !available(point)) return 'Нет свободного места для новой армии.';
+    const center: Point = [(source.position[0] + point[0]) / 2, (source.position[1] + point[1]) / 2];
+    const remaining = source.movement - distance(source.position, point) * landCost(center);
+    if (remaining < 0) return 'На разделение армии не хватает очков пути.';
     const newArmy = buildRealmArmy(state, source.faction, point, units, null);
+    newArmy.movement = remaining * units.length / source.units.length;
+    newArmy.marchPath = [source.position, point];
     newArmy.retreated = retreat;
+    movement = remaining - newArmy.movement;
   }
   source.units = source.units.filter(({ id }) => !selection.has(id));
-  source.movement = 0;
+  source.movement = movement;
   source.retreated = retreat;
   if (!source.units.length) removeRealmArmy(state, source);
 }
 
 function waterRestrictions(state: RealmState, fleet: Fleet, visibleOnly: boolean): WaterRouteOptions {
   return {
-    blocked: state.fleets.filter((other) => other.id !== fleet.id && atWar(state, fleet.faction, other.faction)
+    blocked: state.fleets.filter((other) => !other.held && other.id !== fleet.id && atWar(state, fleet.faction, other.faction)
       && (!visibleOnly || state.seen[fleet.faction]?.some((item) => item.id === other.id && item.visible))).map(({ position }) => position),
-    occupied: state.fleets.filter(({ id, faction }) => id !== fleet.id && (!visibleOnly || faction === fleet.faction
+    occupied: state.fleets.filter(({ id, faction, held }) => !held && id !== fleet.id && (!visibleOnly || faction === fleet.faction
       || state.seen[fleet.faction]?.some((item) => item.id === id && item.visible))).map(({ position }) => position),
     forbiddenDocks: realmPorts(state).filter(({ owner }) => owner !== fleet.faction).map(({ dock }) => dock),
   };
@@ -256,7 +303,7 @@ function transferShips(state: RealmState, action: Extract<RealmAction, { type: '
   const fleet = ownedFleet(state, action.fleetId);
   const target = action.targetFleetId ? ownedFleet(state, action.targetFleetId) : undefined;
   const available = (group: Fleet) => group.movement > 0 && !state.blockades.some(({ fleetId }) => fleetId === group.id)
-    && !state.fleets.some((other) => navalContact(group, other, (a, b) => atWar(state, a, b)));
+    && !fleetInContact(state, group);
   if (!fleet || !available(fleet)) return 'Флот не свободен для передачи.';
   const selection = new Set(action.shipIds);
   const ships = fleet.ships.filter(({ id }) => selection.has(id));
@@ -265,14 +312,20 @@ function transferShips(state: RealmState, action: Extract<RealmAction, { type: '
   if (action.targetFleetId && (!target || target === fleet || !available(target) || distance(target.position, fleet.position) > CONTACT_RANGE
     || target.ships.length + ships.length > 4 || !Number.isFinite(waterLineCost(fleet.position, target.position)))) return 'Передача в этот флот недоступна.';
   if (target) {
+    if (action.replacementCommander === fleet.commanderId && ships.length === fleet.ships.length) {
+      releaseHero(state.heroes, target.id, realmFaction(state, fleet.faction)?.turns ?? 0);
+      const incoming = state.heroes.heroes.find(({ id }) => id === fleet.commanderId);
+      if (incoming) incoming.groupId = target.id;
+      target.commanderId = fleet.commanderId;
+    }
     target.ships.push(...ships);
     target.movement = 0;
     target.retreated = retreat;
   } else {
     const available = (point: Point) => {
       const gap = distance(point, fleet.position);
-      return gap <= 1.00001 && gap >= 0.01 && !state.fleets.some((other) => distance(other.position, point) < 0.1)
-        && Number.isFinite(waterLineCost(fleet.position, point));
+      return gap <= 1.00001 && gap >= 0.01 && !state.fleets.some((other) => !other.held && distance(other.position, point) < 0.1)
+        && Number.isFinite(waterLineCost(fleet.position, point)) && !fleetInContact(state, { ...fleet, position: point });
     };
     const position = action.target ?? splitPoint(fleet.position, available);
     if (!position || ships.length === fleet.ships.length || state.fleets.filter(({ faction }) => faction === fleet.faction).length >= 3
@@ -307,8 +360,8 @@ function resolveBotsInCouncil(state: RealmState): void {
     const actor = realmDiplomacyActor(state);
     if (!pending || !actor || actor === state.player) break;
     if (pending.kind === 'offer') {
-      const openPorts = Object.fromEntries(realmPorts(state).filter(({ owner }) => owner != null).map(({ owner }) => [owner, 1]));
-      const score = evaluateAgreement(state.diplomacy, actor, pending.from, pending.treaty, { openPorts });
+      const forecast = realmAgreementForecast(state, actor, pending.from, pending.treaty);
+      const score = evaluateAgreement(state.diplomacy, actor, pending.from, pending.treaty, forecast);
       const decision = respondToAgreement(state.diplomacy, actor, pending.id, score.accepted);
       if (decision.peace) peaceCleanup(state);
     } else {
@@ -350,12 +403,12 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
   }
   if (action.type === 'end-turn') {
     advanceRealmTurn(state);
-    peaceCleanup(state);
     return;
   }
   state.firstOrder = true;
   switch (action.type) {
     case 'march': return marchLand(state, action.armyId, action.target);
+    case 'march-unit': return marchUnit(state, action);
     case 'recruit': return recruitLand(state, action.cityId, action.kind);
     case 'refill': return replenishLand(state, action.cityId, action.unitId);
     case 'disband': return disband(state, action.unitIds);
@@ -369,7 +422,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
     }
     case 'engage': {
       const army = ownedArmy(state, action.armyId);
-      const foe = state.armies.find(({ id, cityId }) => id === action.targetId && !cityId);
+      const foe = state.armies.find(({ id, cityId, held }) => id === action.targetId && !cityId && !held);
       if (!armyCanFight(army) || army.cityId || !foe || !atWar(state, army.faction, foe.faction)
         || distance(army.position, foe.position) > CONTACT_RANGE + 0.00001 || !directLegal(army.position, foe.position, (point) => Number.isFinite(landCost(point)))) {
         return 'Нет законного полевого контакта. Нужно 10 ОП и до восьми шагов.';
@@ -395,7 +448,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
     }
     case 'engage-fleet': {
       const fleet = ownedFleet(state, action.fleetId);
-      const target = state.fleets.find(({ id }) => id === action.targetId);
+      const target = state.fleets.find(({ id, held }) => id === action.targetId && !held);
       if (!fleet || !target || !navalContact(fleet, target, (a, b) => atWar(state, a, b))) return 'Нет законного контакта на воде.';
       const port = realmPorts(state).find(({ dock, owner }) => owner === target.faction && distance(dock, target.position) < 0.01);
       const blockade = state.blockades.find(({ fleetId }) => fleetId === target.id);
@@ -410,11 +463,9 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
       if (error) return error;
       if (free) delete state.freeBlockade;
       fleet.movement = 0;
-      state.blockades.push({ fleetId: fleet.id, portId: port.id });
-      const city = state.cities.find(({ id }) => id === port.id)!;
-      city.marineBlocked = true;
-      if (port.owner !== null) recordBlockade(state.diplomacy, port.owner, fleet.faction, port.id, nextRealmId(state, 'blockade'));
-      noteRealm(state, 'naval', `${province(port.id).name} · блокада порта.`);
+      const blockade = { fleetId: fleet.id, portId: port.id };
+      state.blockades.push(blockade);
+      noteRealmBlockade(state, blockade, nextRealmId(state, 'blockade'));
       return;
     }
     case 'lift-blockade': {
@@ -425,7 +476,11 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
     case 'recruit-ship': return recruitShip(state, action);
     case 'repair-ship': return repairShip(state, action);
     case 'transfer-ships': return transferShips(state, action);
-    case 'learn-skill': return learnSkill(state.heroes, action.heroId, action.branch, { actingFaction: state.turn, freePhase: true }) ? undefined : 'Навык недоступен.';
+    case 'learn-skill': {
+      const group = state.heroes.heroes.find(({ id }) => id === action.heroId)?.groupId;
+      if (!group || !(ownedArmy(state, group) || ownedFleet(state, group))) return 'Командир пока недоступен.';
+      return learnSkill(state.heroes, action.heroId, action.branch, { actingFaction: state.turn, freePhase: true }) ? undefined : 'Навык недоступен.';
+    }
     case 'appoint': {
       const army = ownedArmy(state, action.groupId);
       const fleet = ownedFleet(state, action.groupId);
@@ -448,6 +503,10 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
   const next = JSON.parse(JSON.stringify(state)) as RealmState;
   const error = perform(next, action);
   if (error) return { state, error };
+  for (const army of next.armies) {
+    const pathEnd = army.marchPath?.at(-1);
+    if (pathEnd && distance(pathEnd, army.position) > 0.000001) delete army.marchPath;
+  }
   if (action.type !== 'dismiss-report') refreshRealmSight(next);
   return { state: next };
 }

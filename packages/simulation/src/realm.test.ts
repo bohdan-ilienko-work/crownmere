@@ -1,9 +1,13 @@
 import { expect, it } from 'vitest';
 import { atlas, provinceAt } from './atlas';
 import { autoResolveBattle } from './battle';
-import { getDiplomaticPair } from './diplomacy';
-import { prepareRealmLandBattle } from './realm-land';
-import { createRealm, actRealm, advanceRealmBot, nextRealmOpener, planRealmMarch, realmBattleTerrain, realmIncome, selectRealmOpponents } from './realm';
+import { declareWar, getDiplomaticPair } from './diplomacy';
+import { autoResolveNavalBattle } from './naval';
+import { prepareRealmLandBattle, refreshRealmSight } from './realm-land';
+import { captureRealmCity } from './realm-combat';
+import { buildRealmArmy, buildRealmFleet, evictRealmGuests } from './realm-turn';
+import { createRealm, actRealm, advanceRealmBot, forecastRealmTrade, nextRealmOpener, planRealmMarch,
+  realmAgreementForecast, realmBattleTerrain, realmIncome, realmVisibleTo, selectRealmOpponents } from './realm';
 import type { RealmAction, RealmState } from './realm';
 
 function act(realm: RealmState, action: RealmAction) {
@@ -183,4 +187,132 @@ it('finds legal initial positions on a shore-facing encounter after the regular 
   const terrain = realmBattleTerrain(encounter);
   for (const unit of encounter.battle.units) expect(Number.isFinite(terrain.costAt(unit.position))).toBe(true);
   expect(encounter.field.size).toEqual([120, 90]);
+});
+
+it('forecasts only observed commerce, applies bot trade evaluation and retains a settled port ledger', () => {
+  let state = createRealm({ player: 1, opponents: [2, 3] });
+  expect(declareWar(state.diplomacy, 3, 2).ok).toBe(true);
+  const interceptor = state.fleets.find(({ faction }) => faction === 3)!;
+  interceptor.position = [485, 215];
+  refreshRealmSight(state);
+  expect(forecastRealmTrade(state, 2, 1).portIncome).toBe(25);
+  expect(forecastRealmTrade(state, 2).portIncome).toBe(0);
+  expect(realmAgreementForecast(state, 2, 1, 'trade').openPorts).toMatchObject({ 1: 1, 2: 0 });
+  state = act(state, { type: 'offer', target: 2, treaty: 'trade' });
+  expect(getDiplomaticPair(state.diplomacy, 1, 2)?.treaties).toEqual([]);
+  state = act(state, { type: 'end-turn' });
+  const settled = state.factions.find(({ id }) => id === 2)!.ledger;
+  expect(settled).toMatchObject({ portIncome: 0, voyages: [{ portId: 'P05', reason: 'intercepted' }], round: 1 });
+  state.fleets.find(({ faction }) => faction === 3)!.position = [425, 219];
+  expect(realmIncome(state, 2).portIncome).toBe(25);
+  expect(state.factions.find(({ id }) => id === 2)!.ledger).toBe(settled);
+});
+
+it('records a blockade from naval victory and keeps port service closed for the turn', () => {
+  let state = createRealm({ player: 1, opponents: [2] });
+  state = act(state, { type: 'war', target: 2 });
+  const ourFleet = state.fleets[0];
+  const otherFleet = state.fleets[1];
+  ourFleet.position = [485, 215];
+  ourFleet.ships = [{ id: 'barge', kind: 'barge', condition: 100 }, ...ourFleet.ships];
+  otherFleet.retreated = true;
+  otherFleet.ships = [{ id: 'swift', kind: 'swift', condition: 100 }];
+  state = act(state, { type: 'engage-fleet', fleetId: ourFleet.id, targetId: otherFleet.id });
+  state = act(state, { type: 'answer-battle', choice: 'auto' });
+  if (state.pending?.kind !== 'naval') throw new Error('Expected naval battle');
+  const result = autoResolveNavalBattle(state.pending.spec).result!;
+  expect(result.winner).toBe('attacker');
+  state = act(state, { type: 'apply-naval-battle', result, stayAtPort: true });
+  expect(state.blockades).toEqual([{ fleetId: ourFleet.id, portId: 'P05' }]);
+  expect(state.cities.find(({ id }) => id === 'P05')!.marineBlocked).toBe(true);
+  expect(state.diplomacy.memories).toContainEqual(expect.objectContaining({ kind: 'blockade', from: 2, to: 1, subject: 'P05' }));
+  const repeated = act(state, { type: 'apply-naval-battle', result, stayAtPort: true });
+  expect(repeated.diplomacy.memories).toEqual(state.diplomacy.memories);
+});
+
+it('does not allow vessels to split or disband just because contact cannot pay the 10-point battle fee', () => {
+  let state = createRealm({ player: 1, opponents: [2] });
+  state = act(state, { type: 'war', target: 2 });
+  const fleet = state.fleets[0];
+  fleet.position = [420, 219];
+  fleet.movement = 5;
+  state.fleets[1].position = [424, 219];
+  expect(actRealm(state, { type: 'transfer-ships', fleetId: fleet.id, shipIds: [fleet.ships[0].id] }).state).toBe(state);
+  expect(actRealm(state, { type: 'disband', unitIds: [fleet.ships[0].id] }).state).toBe(state);
+});
+
+it('evicts an army before the opening faction receives its movement after passage expires', () => {
+  let state = createRealm({ player: 1, opponents: [2] });
+  const pair = getDiplomaticPair(state.diplomacy, 1, 2)!;
+  pair.treaties.push({ kind: 'passage', signedRound: 1, terminatesAfter: 1 });
+  const guest = state.armies.find(({ faction }) => faction === 2)!;
+  state.cities.find(({ id }) => id === guest.cityId)!.armyId = null;
+  guest.cityId = null;
+  guest.position = [349, 132];
+  expect(state.cities.find(({ id }) => id === provinceAt(guest.position)?.id)?.owner).toBe(1);
+  state = act(state, { type: 'end-turn' });
+  state = act(state, { type: 'end-turn' });
+  const expelled = state.armies.find(({ id }) => id === guest.id)!;
+  expect(state.queue[0]).toBe(2);
+  expect(expelled.movement).toBe(100);
+  expect(state.cities.find(({ id }) => id === provinceAt(expelled.position)?.id)?.owner).not.toBe(1);
+});
+
+it('holds an encircled displaced army off-map with its roster and upkeep until a later own turn', () => {
+  let state = createRealm({ player: 1, opponents: [2, 3] });
+  const guest = state.armies.find(({ faction }) => faction === 1)!;
+  const previous = { commanderId: guest.commanderId, units: guest.units };
+  for (const city of state.cities) if (city.id !== 'P01' && city.id !== 'P09') city.owner = 2;
+  state.cities[0].armyId = null;
+  guest.cityId = null;
+  guest.position = [154, 415];
+  expect(declareWar(state.diplomacy, 1, 2).ok).toBe(true);
+  expect(declareWar(state.diplomacy, 1, 3).ok).toBe(true);
+  const enclosing = Array.from({ length: 8 }, (_, index) => {
+    const bearing = index * Math.PI / 4;
+    return buildRealmArmy(state, 3, [360 + 7 * Math.cos(bearing), 138 + 7 * Math.sin(bearing)],
+      [{ id: `blocking-${index}`, kind: 'P', strength: 100 }], null).id;
+  });
+  evictRealmGuests(state, { from: 1, to: 2 });
+  refreshRealmSight(state);
+  expect(guest).toMatchObject({ held: true, movement: 0, ...previous });
+  expect(realmVisibleTo(state, 1, guest.position)).toBe(false);
+  expect(state.seen[2]?.some(({ id, visible }) => id === guest.id && visible)).toBe(false);
+  expect(realmIncome(state, 1).landUpkeep).toBe(19);
+  expect(actRealm(state, { type: 'march', armyId: guest.id, target: [158, 405] }).state).toBe(state);
+  state.armies = state.armies.filter(({ id }) => !enclosing.includes(id));
+  do state = act(state, { type: 'end-turn' }); while (state.turn !== 1);
+  const returned = state.armies.find(({ id }) => id === guest.id)!;
+  expect(returned).toMatchObject({ movement: 100, ...previous });
+  expect(returned.held).toBeUndefined();
+  expect(returned.position).not.toEqual(guest.position);
+});
+
+it('retains a fleet trapped at a captured dock and returns it after its route opens', () => {
+  let state = createRealm({ player: 1, opponents: [2] });
+  state = act(state, { type: 'war', target: 2 });
+  const victim = state.fleets.find(({ faction }) => faction === 2)!;
+  const previous = { commanderId: victim.commanderId, ships: victim.ships };
+  const first = state.fleets.find(({ faction }) => faction === 1)!;
+  first.position = [485, 215];
+  const encircling = [first.id, ...([[494, 211], [494, 219]] as const).map((position, index) =>
+    buildRealmFleet(state, 1, position, [{ id: `block-ship-${index}`, kind: 'boat', condition: 100 }]).id)];
+  const city = state.cities.find(({ id }) => id === 'P05')!;
+  const nearest = atlas.provinces.find(({ id }) => id === city.id)!;
+  const invader = state.armies.find(({ faction }) => faction === 1)!;
+  state.cities[0].armyId = null;
+  invader.cityId = null;
+  invader.position = nearest.gate;
+  captureRealmCity(state, city, invader, 'captured-dock');
+  refreshRealmSight(state);
+  expect(victim).toMatchObject({ held: true, movement: 0, ...previous });
+  expect(realmIncome(state, 2).fleetUpkeep).toBe(8);
+  expect(state.seen[1]?.some(({ id, visible }) => id === victim.id && visible)).toBe(false);
+  expect(actRealm(state, { type: 'engage-fleet', fleetId: encircling[0], targetId: victim.id }).state).toBe(state);
+  state.fleets = state.fleets.filter(({ id }) => !encircling.includes(id));
+  state = act(state, { type: 'end-turn' });
+  const returned = state.fleets.find(({ id }) => id === victim.id)!;
+  expect(returned).toMatchObject({ movement: 120, ...previous });
+  expect(returned.held).toBeUndefined();
+  expect(returned.position).not.toEqual(nearest.dock);
 });

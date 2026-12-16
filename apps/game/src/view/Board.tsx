@@ -7,11 +7,11 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
-import { atlas, type Point } from '@crownmere/simulation';
-import { Actors, markerPoint, type BoardMarker } from './actors';
+import { atlas, LAND_UNITS, NAVAL_SHIPS, landCost, waterCost, type LandUnitKind, type Point } from '@crownmere/simulation';
+import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
-import { battleBackdrop, drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
+import { battleBackdrop, boardSurfaceHeight, drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
 
 export type { BoardBounds, BoardMarker };
 
@@ -19,6 +19,13 @@ export interface BoardSelection {
   point: Point;
   markerId?: string;
 }
+
+export interface BattleApproach {
+  point: Point;
+  bounds: BoardBounds;
+}
+
+export const BATTLE_APPROACH_MS = 600;
 
 export interface BoardProps {
   mode: 'campaign' | 'battle';
@@ -37,7 +44,10 @@ export interface BoardProps {
   cameraKey?: string | number;
   viewKey?: string;
   overview?: boolean;
+  battleApproach?: BattleApproach;
   showZoomControls?: boolean;
+  zoomSide?: 'left' | 'right';
+  pickMode?: 'markers' | 'point';
   onSelect: (selection: BoardSelection) => void;
   onDeploy?: (selection: BoardSelection) => void;
   dragDeployment?: boolean;
@@ -46,8 +56,7 @@ export interface BoardProps {
 const tilt = 48 * Math.PI / 180;
 const cos = Math.cos(tilt);
 const sin = Math.sin(tilt);
-const customBackground = new Color4(0.085, 0.149, 0.133, 1);
-const tacticalBackground = new Color4(0.53, 0.57, 0.40, 1);
+const seaBackground = new Color4(35 / 255, 85 / 255, 98 / 255, 1);
 const dragThreshold = 8;
 const cityTypes = new Map(atlas.provinces.map(({ id, type }) => [id, type]));
 const factionSigns = ['○', '◒', '⌄', '⊤', '◩', '◎', '≈'];
@@ -57,6 +66,17 @@ interface LabelBox {
   y: number;
   width: number;
   height: number;
+}
+
+interface MarkerHit {
+  marker: BoardMarker;
+  point: Point;
+  score: number;
+}
+
+interface BoardChoices {
+  point: Point;
+  options: readonly BoardMarker[];
 }
 
 function labelPriority(marker: BoardMarker) {
@@ -70,6 +90,13 @@ function overlap(a: LabelBox, b: LabelBox) {
 }
 
 type SavedView = readonly [x: number, y: number, worldWidth: number];
+interface ApproachAnimation extends BattleApproach {
+  from: SavedView;
+  restore: SavedView;
+  startedAt: number;
+  finished: boolean;
+  outline: HTMLDivElement;
+}
 const viewStorage = 'crownmere.board-views.v1';
 const viewLimit = 24;
 let savedViews: Map<string, SavedView> | undefined;
@@ -140,12 +167,14 @@ class BoardView {
   private overview = false;
   private viewKey?: string;
   private cameraConfigured = false;
+  private approach?: ApproachAnimation;
   private markers: readonly BoardMarker[] = [];
   private drag: { pointerId: number; start: Point; last: Point; moved: boolean; formation?: string } | undefined;
   private pointers = new Map<number, Point>();
   private pinch: { middle: Point; gap: number } | undefined;
   private hadMultiplePointers = false;
   private dirty = true;
+  private running = false;
   private animating = false;
   private paused = false;
   private canvasBounds = { left: 0, top: 0 };
@@ -169,6 +198,8 @@ class BoardView {
     private readonly labels: Map<string, HTMLSpanElement>,
     private readonly select: (selection: BoardSelection) => void,
     private readonly deploy: (selection?: BoardSelection) => boolean,
+    private readonly pointPicking: () => boolean,
+    private readonly showChoices: (choices: BoardChoices | null) => void,
     reportError: (message: string | null) => void,
     profile: RenderProfile,
   ) {
@@ -180,7 +211,7 @@ class BoardView {
       throw new Error('WebGL 2');
     }
     this.scene = new Scene(this.engine);
-    this.scene.clearColor = mode === 'campaign' ? customBackground : tacticalBackground;
+    this.scene.clearColor = seaBackground;
     this.scene.skipPointerMovePicking = true;
     this.scene.detachControl();
     this.camera = new FreeCamera('Orthographic board camera', new Vector3(), this.scene);
@@ -202,24 +233,28 @@ class BoardView {
 
     this.engine.onContextLostObservable.add(() => {
       this.gpuQuery = null;
+      this.interruptGesture();
+      this.park();
       reportError('Графический контекст потерян. Ожидаем восстановления…');
     });
     this.engine.onContextRestoredObservable.add(() => {
       reportError(null);
       this.resetFrameTiming();
       this.warmUntil = Infinity;
-      this.dirty = true;
+      this.invalidate();
     });
-    this.engine.runRenderLoop(this.renderFrame);
     canvas.addEventListener('pointerdown', this.down);
     canvas.addEventListener('pointermove', this.move);
     canvas.addEventListener('pointerup', this.up);
     canvas.addEventListener('pointercancel', this.cancel);
     canvas.addEventListener('lostpointercapture', this.cancel);
+    canvas.addEventListener('pointerleave', this.leave);
     canvas.addEventListener('wheel', this.wheel, { passive: false });
     canvas.addEventListener('keydown', this.key);
     document.addEventListener('visibilitychange', this.visibility);
     window.addEventListener('pagehide', this.pageHide);
+    window.addEventListener('pageshow', this.pageShow);
+    window.addEventListener('blur', this.interruptGesture);
   }
 
   dispose() {
@@ -229,10 +264,13 @@ class BoardView {
     this.canvas.removeEventListener('pointerup', this.up);
     this.canvas.removeEventListener('pointercancel', this.cancel);
     this.canvas.removeEventListener('lostpointercapture', this.cancel);
+    this.canvas.removeEventListener('pointerleave', this.leave);
     this.canvas.removeEventListener('wheel', this.wheel);
     this.canvas.removeEventListener('keydown', this.key);
     document.removeEventListener('visibilitychange', this.visibility);
     window.removeEventListener('pagehide', this.pageHide);
+    window.removeEventListener('pageshow', this.pageShow);
+    window.removeEventListener('blur', this.interruptGesture);
     flushViews();
     this.engine.stopRenderLoop();
     this.sceneInstrumentation?.dispose();
@@ -255,7 +293,7 @@ class BoardView {
       gate.closed.setEnabled(!open);
       gate.opened.setEnabled(open);
     }
-    this.dirty = true;
+    this.invalidate();
   }
 
   setOwnership(ownership?: readonly ProvinceColor[]) {
@@ -273,7 +311,7 @@ class BoardView {
       }
       this.ownershipOverlay = drawOwnership(this.scene, this.ownershipMaterial, this.bounds, ownership);
     }
-    this.dirty = true;
+    this.invalidate();
   }
 
   setQuality(profile: RenderProfile, adaptive: boolean, continuous: boolean, onMetrics?: BoardProps['onMetrics']) {
@@ -300,7 +338,21 @@ class BoardView {
   private applyResolution() {
     const density = Math.min(window.devicePixelRatio || 1, 1920 / this.width, 1080 / this.height) * this.meter.scale;
     this.engine.setHardwareScalingLevel(1 / density);
+    this.invalidate();
+  }
+
+  private invalidate() {
     this.dirty = true;
+    if (this.running || document.hidden) return;
+    this.running = true;
+    this.engine.runRenderLoop(this.renderFrame);
+  }
+
+  private park() {
+    if (!this.running) return;
+    this.running = false;
+    this.engine.stopRenderLoop(this.renderFrame);
+    this.resetFrameTiming();
   }
 
   private resetFrameTiming = () => {
@@ -311,10 +363,20 @@ class BoardView {
 
   private visibility = () => {
     this.resetFrameTiming();
-    if (document.hidden) flushViews();
+    if (document.hidden) {
+      this.interruptGesture();
+      this.park();
+      flushViews();
+    } else this.invalidate();
   };
 
-  private pageHide = () => { flushViews(); };
+  private pageHide = () => {
+    this.interruptGesture();
+    this.park();
+    flushViews();
+  };
+
+  private pageShow = () => { this.invalidate(); };
 
   private pollGpu() {
     if (!this.gpuQuery) return null;
@@ -325,10 +387,11 @@ class BoardView {
   }
 
   private renderFrame = () => {
-    if (document.hidden) return;
-    const active = this.continuous || this.animating;
+    if (document.hidden) { this.park(); return; }
+    const active = this.continuous || this.animating || (this.approach && !this.approach.finished) ||
+      (this.mode === 'battle' && this.adaptive && !this.paused);
     if (!active && !this.dirty) {
-      if (this.lastRendered !== null) this.resetFrameTiming();
+      this.park();
       return;
     }
     const start = performance.now();
@@ -338,7 +401,13 @@ class BoardView {
     this.lastRendered = start;
     this.nextFrame = Math.max(start + period - 1, this.nextFrame + period);
     this.dirty = false;
-    this.animating = this.actors.frame(Math.min(delta, 0.05), this.paused);
+    this.advanceApproach(start);
+    const pixelsPerStep = this.width / this.worldWidth;
+    this.animating = this.actors.frame(Math.min(delta, 0.05), this.paused, (point) => {
+      const [x, y] = this.pixelAt(point);
+      const margin = 6 * pixelsPerStep + 4;
+      return x >= -margin && x <= this.width + margin && y >= -margin && y <= this.height + margin;
+    }, 1.8 * cos * pixelsPerStep);
     const measureGpu = !!this.onMetrics && !!this.engine.getCaps().timerQuery;
     let gpuMs = this.pollGpu();
     const startQuery = measureGpu && !this.gpuQuery;
@@ -368,10 +437,51 @@ class BoardView {
   };
 
   configureCamera(center: Point | undefined, overview: boolean, viewKey?: string) {
+    if (this.approach) return;
     const restore = !this.cameraConfigured || this.viewKey !== viewKey;
     this.cameraConfigured = true;
     this.viewKey = viewKey;
     this.reset(center, overview, restore);
+  }
+
+  setBattleApproach(value?: BattleApproach, outline?: HTMLDivElement | null) {
+    if (this.mode !== 'campaign') return;
+    if (!value || !outline) {
+      if (!this.approach) return;
+      const [x, y, width] = this.approach.restore;
+      this.approach = undefined;
+      this.center = [x, y];
+      this.worldWidth = Math.max(this.minWidth(), Math.min(this.maxWidth(), width));
+      this.applyCamera();
+      return;
+    }
+    const from = [this.center[0], this.center[1], this.worldWidth] as const;
+    this.interruptGesture();
+    if (!this.approach) this.rememberCamera();
+    this.approach = { ...value, from, restore: this.approach?.restore ?? from,
+      startedAt: performance.now(), finished: false, outline };
+    this.advanceApproach(this.approach.startedAt);
+    this.invalidate();
+  }
+
+  private advanceApproach(now: number) {
+    const approach = this.approach;
+    if (!approach) return;
+    const { bounds, from, point, outline } = approach;
+    if (!approach.finished) {
+      const progress = Math.min(1, (now - approach.startedAt) / BATTLE_APPROACH_MS);
+      const fraction = progress * progress * (3 - 2 * progress);
+      const width = Math.max(this.minWidth(), Math.min(this.maxWidth(), this.maxWidth(bounds)));
+      this.center = [from[0] + (point[0] - from[0]) * fraction, from[1] + (point[1] - from[1]) * fraction];
+      this.worldWidth = from[2] + (width - from[2]) * fraction;
+      approach.finished = progress >= 1;
+      this.applyCamera();
+    }
+    const [left, top] = this.pixelAt([bounds.minX, bounds.minY]);
+    const [right, bottom] = this.pixelAt([bounds.maxX, bounds.maxY]);
+    outline.style.transform = `translate(${left}px, ${top}px)`;
+    outline.style.width = `${right - left}px`;
+    outline.style.height = `${bottom - top}px`;
   }
 
   reset(center?: Point, overview = false, restore = false) {
@@ -391,6 +501,7 @@ class BoardView {
   }
 
   zoom(factor: number, anchor: Point = [this.width / 2, this.height / 2]) {
+    if (this.approach) return;
     const worldAnchor = this.worldAt(anchor);
     this.worldWidth = Math.max(this.minWidth(), Math.min(this.maxWidth(), this.worldWidth * factor));
     const updated = this.worldAt(anchor);
@@ -420,9 +531,9 @@ class BoardView {
     if (this.viewKey) rememberView(this.viewKey, [this.center[0], this.center[1], this.worldWidth]);
   }
 
-  private maxWidth() {
-    const fitWidth = this.bounds.maxX - this.bounds.minX;
-    const fitHeight = this.bounds.maxY - this.bounds.minY;
+  private maxWidth(bounds = this.bounds) {
+    const fitWidth = bounds.maxX - bounds.minX;
+    const fitHeight = bounds.maxY - bounds.minY;
     return Math.max(fitWidth, fitHeight * this.aspect() * sin) * 1.08;
   }
 
@@ -442,7 +553,7 @@ class BoardView {
     this.camera.orthoRight = halfWidth;
     this.camera.orthoTop = halfHeight;
     this.camera.orthoBottom = -halfHeight;
-    this.dirty = true;
+    this.invalidate();
   }
 
   private relative(event: MouseEvent): Point {
@@ -462,7 +573,9 @@ class BoardView {
   }
 
   private labelPosition(marker: BoardMarker): Point {
-    const point = this.pixelAt(markerPoint(marker), marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : 0);
+    const position = this.actors.positionOf(marker);
+    const ground = marker.kind === 'fleet' ? 0 : boardSurfaceHeight(position);
+    const point = this.pixelAt(position, ground + (marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : 0));
     if (marker.kind === 'army' || marker.kind === 'gate') return [point[0], point[1] - 9];
     return [point[0], point[1] + 8];
   }
@@ -500,27 +613,41 @@ class BoardView {
     return undefined;
   }
 
-  private pick(pixel: Point): BoardSelection | undefined {
-    const point = this.worldAt(pixel);
-    let score = Number.POSITIVE_INFINITY;
-    let selected: BoardMarker | undefined;
+  private markerHits(pixel: Point): MarkerHit[] {
+    const hits: MarkerHit[] = [];
     const scale = this.width / this.worldWidth;
     for (const marker of this.markers) {
       if (marker.kind === 'unit' && marker.strength === 0) continue;
-      const base = this.pixelAt(markerPoint(marker), marker.kind === 'unit' ? 0.9 : 0.3);
+      const position = this.actors.positionOf(marker);
+      const ground = marker.kind === 'fleet' ? 0 : boardSurfaceHeight(position);
+      const base = this.pixelAt(position, ground + (marker.kind === 'unit' ? 0.9 : 0.3));
       const box = this.placedLabels.get(marker.id);
       const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
       const markerRadius = marker.kind === 'unit' ? 3.7 * scale : marker.kind === 'city' ? 2 * scale : 3.0 * scale;
       const radius = Math.max(14, markerRadius + 3);
       const fromBase = distance(base, pixel);
-      const fromFlag = marker.kind === 'army' ? distance(this.pixelAt(markerPoint(marker), 4.8), pixel) : fromBase;
-      const markerScore = clickedLabel ? -1 : Math.min(fromBase, fromFlag) / radius;
-      if (markerScore >= score || markerScore > 1) continue;
-      score = markerScore;
-      selected = marker;
+      const fromFlag = marker.kind === 'army' ? distance(this.pixelAt(position, ground + 4.8), pixel) : fromBase;
+      const score = clickedLabel ? -1 : Math.min(fromBase, fromFlag) / radius;
+      if (score <= 1) hits.push({ marker, point: base, score });
     }
-    if (selected) return { point: selected.point, markerId: selected.id };
-    return isWithin(point, this.bounds) ? { point } : undefined;
+    return hits.sort((a, b) => a.score - b.score);
+  }
+
+  private tap(pixel: Point) {
+    const point = this.worldAt(pixel);
+    const [closest, ...remaining] = this.pointPicking() ? [] : this.markerHits(pixel);
+    if (closest) {
+      const overlap = closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
+        distance(hit.point, closest.point) <= 23);
+      if (overlap.length) this.showChoices({ point: pixel, options: [closest.marker, ...overlap.map(({ marker }) => marker)] });
+      else this.confirmSelection({ markerId: closest.marker.id, point: closest.marker.point });
+    } else if (isWithin(point, this.bounds)) this.confirmSelection({ point });
+  }
+
+  confirmSelection(selection: BoardSelection) {
+    this.showChoices(null);
+    this.meter.markInput(performance.now());
+    this.select(selection);
   }
 
   private moveCamera(from: Point, to: Point) {
@@ -537,21 +664,25 @@ class BoardView {
   }
 
   private down = (event: PointerEvent) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || this.approach) return;
+    this.showChoices(null);
     this.canvasBounds = this.canvas.getBoundingClientRect();
     const point = this.relative(event);
-    this.canvas.setPointerCapture(event.pointerId);
+    try { this.canvas.setPointerCapture(event.pointerId); }
+    catch { /* Safari may cancel a gesture before capture. */ }
     this.pointers.set(event.pointerId, point);
     if (this.pointers.size > 1) {
       this.pinch = this.pinchState();
       this.hadMultiplePointers = true;
       this.drag = undefined;
+      this.actors.setDeploymentGhost();
+      this.invalidate();
       return;
     }
     this.hadMultiplePointers = false;
-    const picked = this.deploy() ? this.pick(point) : undefined;
+    const picked = this.deploy() ? this.markerHits(point)[0]?.marker : undefined;
     const formation = this.markers.find(({ id, kind, side }) =>
-      id === picked?.markerId && side === 'friendly' && (kind === 'unit' || kind === 'fleet'))?.id;
+      id === picked?.id && side === 'friendly' && (kind === 'unit' || kind === 'fleet'))?.id;
     this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false, formation };
   };
 
@@ -568,7 +699,14 @@ class BoardView {
     }
     if (!this.drag || this.drag.pointerId !== event.pointerId) return;
     if (distance(this.drag.start, point) > dragThreshold) this.drag.moved = true;
-    if (!this.drag.moved || this.drag.formation) return;
+    if (!this.drag.moved) return;
+    if (this.drag.formation) {
+      const world = this.worldAt(point);
+      const naval = this.markers.find(({ id }) => id === this.drag?.formation)?.kind === 'fleet';
+      this.actors.setDeploymentGhost(world, isWithin(world, this.bounds) && Number.isFinite(naval ? waterCost(world) : landCost(world)));
+      this.invalidate();
+      return;
+    }
     this.moveCamera(this.drag.last, point);
     this.drag.last = point;
   };
@@ -577,13 +715,8 @@ class BoardView {
     const point = this.relative(event);
     if (!this.hadMultiplePointers && this.drag?.pointerId === event.pointerId) {
       const moved = this.drag.moved || distance(this.drag.start, point) > dragThreshold;
-      if (!moved) {
-        const picked = this.pick(point);
-        if (picked) {
-          this.meter.markInput(performance.now());
-          this.select(picked);
-        }
-      } else if (this.drag.formation) {
+      if (!moved) this.tap(point);
+      else if (this.drag.formation) {
         const world = this.worldAt(point);
         if (isWithin(world, this.bounds)) this.deploy({ point: world, markerId: this.drag.formation });
       }
@@ -594,23 +727,41 @@ class BoardView {
   };
 
   private clearGesture() {
+    const captures = [...this.pointers.keys()];
     this.pointers.clear();
+    const preview = this.drag?.formation && this.drag.moved;
     this.drag = undefined;
     this.pinch = undefined;
     this.hadMultiplePointers = false;
+    for (const id of captures) if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+    if (preview) {
+      this.actors.setDeploymentGhost();
+      this.invalidate();
+    }
   }
+
+  private interruptGesture = () => {
+    this.clearGesture();
+    this.showChoices(null);
+  };
 
   private cancel = (event: PointerEvent) => {
     if (this.pointers.has(event.pointerId)) this.clearGesture();
   };
 
+  private leave = (event: PointerEvent) => {
+    if (!this.canvas.hasPointerCapture(event.pointerId)) this.cancel(event);
+  };
+
   private wheel = (event: WheelEvent) => {
     event.preventDefault();
+    this.showChoices(null);
     this.canvasBounds = this.canvas.getBoundingClientRect();
     this.zoom(Math.exp(Math.max(-150, Math.min(150, event.deltaY)) * 0.0028), this.relative(event));
   };
 
   private key = (event: KeyboardEvent) => {
+    if (this.approach) return;
     const delta = 40;
     const pan: Record<string, Point> = { ArrowLeft: [delta, 0], ArrowRight: [-delta, 0],
       ArrowUp: [0, delta], ArrowDown: [0, -delta] };
@@ -618,6 +769,7 @@ class BoardView {
     else if (event.key === '+' || event.key === '=') this.zoom(0.8);
     else if (event.key === '-') this.zoom(1.25);
     else if (event.key === 'Home') this.reset(this.focus, this.overview);
+    else if (event.key === 'Escape') this.showChoices(null);
     else return;
     event.preventDefault();
   };
@@ -627,6 +779,17 @@ const fill: CSSProperties = { position: 'absolute', inset: 0, width: '100%', hei
 const labelsStyle: CSSProperties = { ...fill, pointerEvents: 'none', overflow: 'hidden' };
 const zoomButton: CSSProperties = { width: 44, height: 44, borderRadius: 8, cursor: 'pointer', fontSize: 20,
   background: '#20322b', color: '#f5deb0', border: '1px solid #87916a' };
+
+function choiceName(marker: BoardMarker, options: readonly BoardMarker[]) {
+  if (marker.label) return marker.label;
+  const land = LAND_UNITS[marker.unitType as LandUnitKind];
+  const fleet = NAVAL_SHIPS[marker.unitType as keyof typeof NAVAL_SHIPS];
+  const name = land?.name ?? fleet?.name ?? (marker.kind === 'fleet' ? 'Флот' : marker.kind === 'unit' ? 'Отряд' : 'Цель');
+  const similar = options.filter((other) => other.unitType === marker.unitType && other.side === marker.side);
+  const number = similar.length > 1 ? ` ${similar.indexOf(marker) + 1}` : '';
+  const side = marker.side === 'friendly' ? ' · свои' : marker.side === 'enemy' ? ' · противник' : '';
+  return `${name}${number}${side}`;
+}
 
 function markerStyle(marker: BoardMarker): CSSProperties {
   const selected = marker.selected;
@@ -643,16 +806,28 @@ function markerStyle(marker: BoardMarker): CSSProperties {
 
 export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, ownership, tradeRoute, tradeRouteOpen,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
-  overview = false, showZoomControls = false, onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
+  overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
+  pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const approachOutline = useRef<HTMLDivElement>(null);
   const view = useRef<BoardView>(null);
   const labelNodes = useRef(new Map<string, HTMLSpanElement>());
   const onSelectRef = useRef(onSelect);
   const onDeployRef = useRef(onDeploy);
   const dragDeploymentRef = useRef(dragDeployment);
+  const pickModeRef = useRef(pickMode);
   const [message, setMessage] = useState<string | null>(null);
+  const [choices, setChoices] = useState<BoardChoices | null>(null);
   const { minX, minY, maxX, maxY } = bounds;
   const [centerX, centerY] = center ?? [];
+  const [approachX, approachY] = battleApproach?.point ?? [];
+  const { minX: fieldMinX, minY: fieldMinY, maxX: fieldMaxX, maxY: fieldMaxY } = battleApproach?.bounds ?? {};
+  const approach = useMemo((): BattleApproach | undefined => {
+    if (approachX === undefined || approachY === undefined || fieldMinX === undefined || fieldMinY === undefined ||
+        fieldMaxX === undefined || fieldMaxY === undefined) return undefined;
+    return { point: [approachX, approachY], bounds: { minX: fieldMinX, minY: fieldMinY, maxX: fieldMaxX, maxY: fieldMaxY } };
+  }, [approachX, approachY, fieldMinX, fieldMinY, fieldMaxX, fieldMaxY]);
+  const approaching = mode === 'campaign' && !!approach;
   const localMarkers = useMemo(() => mode === 'campaign' ? markers : markers.filter(({ point }) =>
     isWithin(point, { minX, minY, maxX, maxY })), [mode, markers, minX, minY, maxX, maxY]);
 
@@ -660,7 +835,10 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
     onSelectRef.current = onSelect;
     onDeployRef.current = onDeploy;
     dragDeploymentRef.current = dragDeployment;
-  }, [dragDeployment, onDeploy, onSelect]);
+    pickModeRef.current = pickMode;
+  }, [dragDeployment, onDeploy, onSelect, pickMode]);
+
+  useLayoutEffect(() => { setChoices(null); }, [mode, cameraKey, viewKey, pickMode, dragDeployment]);
 
   useLayoutEffect(() => {
     if (!canvas.current) return;
@@ -671,7 +849,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
           if (!dragDeploymentRef.current) return false;
           if (selection) onDeployRef.current?.(selection);
           return Boolean(onDeployRef.current);
-        }, setMessage, 'basic');
+        }, () => pickModeRef.current === 'point', setChoices, setMessage, 'basic');
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
       setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
@@ -683,6 +861,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
   }, [mode, minX, minY, maxX, maxY]);
 
   useLayoutEffect(() => {
+    if (!approachOutline.current) view.current?.setBattleApproach();
     view.current?.configureCamera(centerX === undefined || centerY === undefined ? undefined : [centerX, centerY], overview, viewKey);
     view.current?.resetMeasurements();
   }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview]);
@@ -699,13 +878,20 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
     view.current?.setOwnership(ownership);
   }, [mode, minX, minY, maxX, maxY, ownership]);
 
+  useLayoutEffect(() => {
+    view.current?.setBattleApproach(approach, approachOutline.current);
+  }, [mode, minX, minY, maxX, maxY, approach]);
+
   return (
     <div style={{ ...fill, overflow: 'hidden', background: '#1d332b' }}>
       <canvas ref={canvas} tabIndex={0} style={{ ...fill, display: 'block', touchAction: 'none', cursor: 'crosshair' }}
         aria-label={mode === 'campaign' ? 'Карта плёса. Стрелки перемещают камеру, плюс и минус меняют масштаб.' :
           'Поле боя. Стрелки перемещают камеру, плюс и минус меняют масштаб.'} />
+      {approaching && <div ref={approachOutline} aria-hidden="true" data-battle-approach-frame=""
+        style={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, pointerEvents: 'none',
+          border: '2px dashed #F0DBA8', boxShadow: '0 0 0 1px #423b2a7f, inset 0 0 52px #f0dbab29' }} />}
       <div style={labelsStyle} aria-hidden="true">
-        {localMarkers.filter((marker) => marker.label && marker.kind !== 'unit').map((marker) => (
+        {localMarkers.filter((marker) => (marker.label || marker.count !== undefined) && marker.kind !== 'unit').map((marker) => (
           <span key={marker.id} style={markerStyle(marker)} ref={(element) => {
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);
@@ -714,13 +900,34 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
               fontSize: 13, lineHeight: '12px', textShadow: 'none' }}>{factionSigns[marker.faction ?? 0] ?? factionSigns[0]}</span> :
               <span style={{ display: 'inline-block', width: 5, height: 5, background: marker.color, transform: 'rotate(45deg)' }} />}
             {marker.label}
+            {marker.count !== undefined && <span style={{ background: marker.selected ? '#344735' : '#f0d7a1',
+              color: marker.selected ? '#fff3d4' : '#2b3728', minWidth: 13, padding: '0 3px', borderRadius: 3,
+              fontSize: 10, lineHeight: '13px', textAlign: 'center', textShadow: 'none' }}>{marker.count}</span>}
           </span>
         ))}
       </div>
-      {showZoomControls && !message && <div style={{ position: 'absolute', top: '50%', right: 'max(12px, env(safe-area-inset-right))',
+      {showZoomControls && !message && <div style={{ position: 'absolute', top: '50%', [zoomSide]: `max(12px, env(safe-area-inset-${zoomSide}))`,
         transform: 'translateY(-50%)', display: 'grid', gap: 4 }}>
-        <button type="button" style={zoomButton} aria-label="Приблизить" onClick={() => view.current?.zoom(0.8)}>+</button>
-        <button type="button" style={zoomButton} aria-label="Отдалить" onClick={() => view.current?.zoom(1.25)}>−</button>
+        <div aria-label="Север сверху" style={{ position: 'absolute', bottom: 'calc(100% + 6px)', justifySelf: 'center',
+          color: '#f5deb0', fontSize: 11, display: 'grid', justifyItems: 'center', textShadow: '0 1px 3px #162920' }}>
+          С <span aria-hidden="true">↑</span>
+        </div>
+        <button type="button" style={zoomButton} aria-label="Приблизить" disabled={approaching} onClick={() => view.current?.zoom(0.8)}>+</button>
+        <button type="button" style={zoomButton} aria-label="Отдалить" disabled={approaching} onClick={() => view.current?.zoom(1.25)}>−</button>
+      </div>}
+      {choices && <div role="group" aria-label="Цели под касанием" onKeyDown={(event) => {
+        if (event.key === 'Escape') { setChoices(null); canvas.current?.focus(); }
+      }} style={{ position: 'absolute', top: `clamp(8px, ${choices.point[1] + 8}px, calc(100% - ${Math.min(3, choices.options.length) * 44 + 12}px))`,
+        left: `clamp(8px, ${choices.point[0] - 82}px, calc(100% - 216px))`, width: 'min(208px, calc(100% - 16px))',
+        maxHeight: 'min(180px, calc(100% - 24px))', overflow: 'auto', border: '1px solid #87916a',
+        borderRadius: 8, background: '#20322b', boxShadow: '0 4px 16px #132a21aa', color: '#fff3d4' }}>
+        {choices.options.map((marker) => <button key={marker.id} type="button" onClick={() =>
+          view.current?.confirmSelection({ point: marker.point, markerId: marker.id })} style={{ minHeight: 44, padding: '4px 9px',
+          width: '100%', display: 'flex', alignItems: 'center', gap: 7, textAlign: 'left', background: 'transparent', border: 0,
+          color: 'inherit', font: '700 12px Manrope, sans-serif', cursor: 'pointer' }}>
+          <span aria-hidden="true" style={{ color: marker.color }}>{marker.side === 'enemy' ? '◆' : '●'}</span>
+          {choiceName(marker, choices.options)}
+        </button>)}
       </div>}
       {message && <div role="status" style={{ ...fill, display: 'grid', placeContent: 'center', padding: 32,
         color: '#f5deb0', textAlign: 'center', background: '#1d332b' }}>{message}</div>}

@@ -35,8 +35,9 @@ export function Button({ primary, className = "", children, ...props }: ButtonHT
   return <button type="button" className={`action realm-button ${primary ? "primary" : ""} ${className}`} {...props}>{children}</button>;
 }
 
-export function Dialog({ title, children, onClose, wide, blocked }: {
-  title: string; children: ReactNode; onClose?: () => void; wide?: boolean; blocked?: boolean;
+export function Dialog({ title, children, onClose, wide, compact, blocked, footer }: {
+  title: string; children: ReactNode; onClose?: () => void; wide?: boolean; compact?: boolean; blocked?: boolean;
+  footer?: ReactNode;
 }) {
   const element = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -44,13 +45,16 @@ export function Dialog({ title, children, onClose, wide, blocked }: {
     dialog?.showModal();
     return () => { if (dialog?.open) dialog.close(); };
   }, []);
-  return <dialog ref={element} className={`realm-dialog ${wide ? "realm-dialog-wide" : ""}`} aria-label={title}
+  return <dialog ref={element} className={`realm-dialog ${wide ? "realm-dialog-wide" : ""} ${compact ? "realm-dialog-compact" : ""}`} aria-label={title}
     onCancel={(event) => { event.preventDefault(); if (!blocked) onClose?.(); }}
     onClick={(event) => { if (!blocked && event.target === event.currentTarget) onClose?.(); }}>
     <div className="dialog-card realm-dialog-card">
-      {!blocked && onClose && <button className="icon-button dialog-close" title="Закрыть" aria-label="Закрыть" onClick={onClose}><Icon name="close" /></button>}
-      <h2>{title}</h2>
-      {children}
+      <header className="realm-dialog-header">
+        <h2>{title}</h2>
+        {!blocked && onClose && <button className="icon-button" title="Закрыть" aria-label="Закрыть" onClick={onClose}><Icon name="close" /></button>}
+      </header>
+      <div className="realm-dialog-body">{children}</div>
+      {footer && <footer className="realm-dialog-footer">{footer}</footer>}
     </div>
   </dialog>;
 }

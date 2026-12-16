@@ -3,8 +3,8 @@ import { atlas, waterCost } from './atlas';
 import type { Point } from './atlas';
 import {
   applyNavalResult, autoResolveNavalBattle, calculateTrade, canBlockade, clearInvalidBlockades, createNavalBattle, deployNavalShip,
-  findWaterRoute, fleetRetreat, issueGroupNavalMove, issueNavalOrder, navalTerrain, planFleetApproach, planFleetMarch, prepareNavalEncounter,
-  resetNavalDeployment, stepNavalBattle, waterLineCost,
+  findWaterRoute, fleetRetreat, fleetRetreatOptions, issueGroupNavalMove, issueNavalOrder, navalTerrain, planFleetApproach, planFleetMarch, prepareNavalEncounter,
+  resetNavalDeployment, stepNavalBattle, waterLineCost, NAVAL_SHIPS,
 } from './naval';
 import type { Fleet, NavalBattleSpec, NavalBattleState, NavalPort, NavalShipSpec, ShipKind } from './naval';
 
@@ -50,21 +50,34 @@ describe('naval battles', () => {
     expect(deployNavalShip(state, 'a', [180, 120], openWater)).toBe(false);
   });
 
-  it('accepts distinct reachable bearings for naval group moves in ID order', () => {
+  it('reserves the closest reachable group bearing by sailing cost', () => {
     const spec = battle([
-      ship('y', 'attacker', 'boat', [152, 120]), ship('x', 'attacker', 'boat', [152, 150]),
+      ship('x', 'attacker', 'boat', [152, 120]), ship('y', 'attacker', 'boat', [152, 150]),
       ship('z', 'defender', 'barge', [320, 180]),
     ]);
     const group = createNavalBattle(spec);
     expect(issueGroupNavalMove(group, ['y', 'x', 'x'], [220, 160], openWater)).toBe(2);
     expect(group.pending.map(({ shipId, destination }) => [shipId, destination])).toEqual([
-      ['x', [220, 160]], ['y', [226, 160]],
+      ['y', [220, 160]], ['x', [226, 160]],
     ]);
     const direct = createNavalBattle(spec);
     const single = createNavalBattle(spec);
     expect(issueNavalOrder(direct, 'x', { type: 'move', to: [220, 160] }, openWater)).toBe(true);
     expect(issueGroupNavalMove(single, ['x'], [220, 160], openWater)).toBe(1);
     expect(single).toEqual(direct);
+  });
+
+  it('waits near the circle when the shoreline leaves no berth inside', () => {
+    const terrain = { costAt: ([x]: Point) => x <= 216 ? 1 : Infinity };
+    const state = createNavalBattle(battle([
+      ship('waiting', 'attacker', 'boat', [174, 180]), ship('other', 'defender', 'boat', [178, 100]),
+    ]));
+    expect(issueNavalOrder(state, 'waiting', { type: 'circle' }, terrain)).toBe(true);
+    for (let tick = 0; tick < 90; tick++) stepNavalBattle(state, terrain, []);
+    const waiting = state.ships.find(({ id }) => id === 'waiting')!;
+    expect(waiting.position).toEqual([213, 180]);
+    expect(waiting.order).toEqual({ type: 'circle' });
+    expect(state.weight.attacker).toBe(0);
   });
 
   it('resolves destruction before circle control on tick 400, with and without a three-point shield', () => {
@@ -195,5 +208,10 @@ describe('fleets on the authored atlas', () => {
     expect(outcome.fleets[0].ships.every((remaining) => remaining.condition === resolved.result!.ships[remaining.id])).toBe(true);
     const routed = fleetRetreat(fleet('free', 2, [420, 219]), [417, 219]);
     expect(routed).toEqual([444, 219]);
+    const exits = fleetRetreatOptions(fleet('free', 2, [420, 219]), [417, 219]);
+    expect(exits[0]).toEqual(routed);
+    expect(exits.length).toBeGreaterThan(1);
+    expect(exits.every((exit) => Math.abs(Math.hypot(exit[0] - 420, exit[1] - 219) - 24) < 1e-8)).toBe(true);
+    expect(NAVAL_SHIPS.swift).toMatchObject({ gold: 85, reserves: 8 });
   });
 });

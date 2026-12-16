@@ -1,10 +1,11 @@
-import { atlas, worldTerrainVersion, landCost, provinceAt } from './atlas';
+import { atlas, worldTerrainVersion, findLandRoute, landCost, nearestWorldPosition, provinceAt, waterCost } from './atlas';
 import type { Point } from './atlas';
-import { advanceDiplomacy, createDiplomacy, tradePayout, treatyPartner } from './diplomacy';
+import { advanceDiplomacy, canEnterLand, createDiplomacy, recordBlockade, tradePayout, treatyPartner } from './diplomacy';
+import type { Agreement, AgreementForecast } from './diplomacy';
 import { assignHero, createHeroRoster, releaseHero } from './heroes';
-import { calculateTrade, clearInvalidBlockades, NAVAL_SHIPS } from './naval';
-import type { Fleet, NavalPort } from './naval';
-import { atWar, cityCount, directLegal, distance, province, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
+import { calculateTrade, clearInvalidBlockades, fleetDockedAt, NAVAL_SHIPS, nearestFreeWater } from './naval';
+import type { Blockade, Fleet, NavalPort, TradeIncome } from './naval';
+import { atWar, authorizedRealmRoute, cityCount, directLegal, distance, province, realmArmyInContact, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
 import { realmCityYield, realmRecruitOptions } from './realm-model';
 import type { RealmArmy, RealmCity, RealmConfig, RealmFaction, RealmLedger, RealmLogEntry, RealmState, RealmUnit } from './realm-model';
 
@@ -64,6 +65,51 @@ export function removeRealmFleet(state: RealmState, fleet: Fleet, release = true
   if (release) releaseHero(state.heroes, fleet.id, realmFaction(state, fleet.faction)?.turns ?? 0);
 }
 
+function armyHomePlacement(state: RealmState, army: RealmArmy, available: (point: Point) => boolean): Point | undefined {
+  const homes = state.cities.filter(({ owner }) => owner === army.faction).map(({ id }) => province(id).gate)
+    .sort((a, b) => distance(a, army.position) - distance(b, army.position));
+  for (const home of homes) {
+    const position = nearestWorldPosition(home, (point) => distance(home, point) >= 1 && available(point), 12);
+    if (position) return position;
+  }
+}
+
+function occupiedLand(state: RealmState, army: RealmArmy, point: Point): boolean {
+  return state.armies.some((other) => !other.held && other.id !== army.id && distance(point, other.position) < 0.1);
+}
+
+export function relocateRealmPortFleet(state: RealmState, fleet: Fleet): void {
+  const active = state.fleets.filter(({ id, held }) => !held && id !== fleet.id);
+  const ports = realmPorts(state);
+  const blocked = active.filter(({ faction }) => atWar(state, fleet.faction, faction)).map(({ position }) => position);
+  const occupied = active.map(({ position }) => position);
+  const forbiddenDocks = ports.filter(({ owner }) => owner !== fleet.faction).map(({ dock }) => dock);
+  const restrictions = { blocked, occupied, forbiddenDocks };
+  const free = (point: Point) => Number.isFinite(waterCost(point)) && blocked.every((other) => distance(point, other) > 8)
+    && occupied.every((other) => distance(point, other) >= 0.1) && forbiddenDocks.every((other) => distance(point, other) >= 0.1);
+  let destination = free(fleet.position) ? fleet.position : nearestFreeWater(fleet.position, restrictions);
+  if (!destination) {
+    const homes = ports.filter(({ owner }) => owner === fleet.faction)
+      .sort((a, b) => distance(a.dock, fleet.position) - distance(b.dock, fleet.position) || a.id.localeCompare(b.id));
+    for (const home of homes) {
+      destination = free(home.dock) ? home.dock : nearestFreeWater(home.dock, restrictions);
+      if (destination) break;
+    }
+  }
+  const wasHeld = fleet.held;
+  fleet.movement = 0;
+  state.blockades = state.blockades.filter(({ fleetId }) => fleetId !== fleet.id);
+  if (state.freeBlockade?.fleetId === fleet.id) delete state.freeBlockade;
+  if (destination) {
+    fleet.position = destination;
+    delete fleet.held;
+    if (wasHeld) noteRealm(state, 'naval', 'Флот вернулся на карту.', fleet.faction, [fleet.faction]);
+  } else {
+    fleet.held = true;
+    if (!wasHeld) noteRealm(state, 'naval', 'Флот ждёт безопасной точки для возвращения.', fleet.faction, [fleet.faction]);
+  }
+}
+
 export function evictRealmGuests(state: RealmState, departing?: { from: number; to: number }): void {
   const ownerAt = (point: Point) => {
     const region = provinceAt(point)?.id;
@@ -71,16 +117,17 @@ export function evictRealmGuests(state: RealmState, departing?: { from: number; 
   };
   const ordered = [...state.armies].sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
   for (const army of ordered) {
+    if (army.held) continue;
     const originOwner = ownerAt(army.position);
     const leavingWarPartner = departing && ((army.faction === departing.from && originOwner === departing.to)
       || (army.faction === departing.to && originOwner === departing.from));
     if (!leavingWarPartner && realmCanEnter(state, army.faction, army.position)) continue;
-    const hostile = state.armies.filter((other) => other.id !== army.id && !other.cityId && other.faction !== originOwner
+    const hostile = state.armies.filter((other) => !other.held && other.id !== army.id && !other.cityId && other.faction !== originOwner
       && atWar(state, army.faction, other.faction));
     const allowed = (point: Point) => realmCanEnter(state, army.faction, point)
       && (!leavingWarPartner || ownerAt(point) !== originOwner)
       && hostile.every((other) => distance(other.position, point) > 8);
-    const available = (point: Point) => allowed(point) && !state.armies.some((other) => other.id !== army.id && distance(point, other.position) < 0.1);
+    const available = (point: Point) => allowed(point) && !occupiedLand(state, army, point);
     let destination: Point | undefined;
     for (let radius = 1; radius <= 96 && !destination; radius += 1) {
       for (let bearing = 0; bearing < 360; bearing += 15) {
@@ -95,20 +142,18 @@ export function evictRealmGuests(state: RealmState, departing?: { from: number; 
         if (usable) { destination = point; break; }
       }
     }
-    if (!destination) {
-      const homes = state.cities.filter(({ owner }) => owner === army.faction).map(({ id }) => province(id).gate)
-        .sort((a, b) => distance(a, army.position) - distance(b, army.position));
-      for (const home of homes) {
-        destination = [home, ...([[-2, 0], [2, 0], [0, -2], [0, 2]] as const).map(([x, z]) => [home[0] + x, home[1] + z] as const)].find(available);
-        if (destination) break;
-      }
-    }
-    if (!destination) continue;
+    destination ??= armyHomePlacement(state, army, available);
     leaveRealmCity(state, army);
     clearRealmSiege(state, army);
-    army.position = destination;
+    delete army.marchPath;
     army.movement = 0;
-    noteRealm(state, 'diplomacy', 'Армия выведена из закрытой провинции.', army.faction, [army.faction]);
+    if (destination) {
+      army.position = destination;
+      noteRealm(state, 'diplomacy', 'Армия выведена из закрытой провинции.', army.faction, [army.faction]);
+    } else {
+      army.held = true;
+      noteRealm(state, 'diplomacy', 'Армия ждёт безопасной точки для возвращения.', army.faction, [army.faction]);
+    }
   }
 }
 
@@ -121,7 +166,17 @@ export function realmPorts(state: RealmState): NavalPort[] {
 
 export function fleetAtPort(state: RealmState, cityId: string, faction: number) {
   const dock = province(cityId).dock;
-  return dock ? state.fleets.find((fleet) => fleet.faction === faction && distance(fleet.position, dock) <= 0.1) : undefined;
+  return dock ? state.fleets.find((fleet) => !fleet.held && fleet.faction === faction && fleetDockedAt(fleet, dock)) : undefined;
+}
+
+export function noteRealmBlockade(state: RealmState, { portId, fleetId }: Blockade, eventId: string): void {
+  const city = state.cities.find(({ id }) => id === portId);
+  const fleet = state.fleets.find(({ id }) => id === fleetId);
+  if (!city || !fleet) return;
+  city.marineBlocked = true;
+  if (city.owner !== null) recordBlockade(state.diplomacy, city.owner, fleet.faction, portId, eventId);
+  noteRealm(state, 'naval', `${province(portId).name} · блокада порта.`, fleet.faction,
+    city.owner === null ? [fleet.faction] : [fleet.faction, city.owner]);
 }
 
 function closeToVoyage(point: Point, path: Point[]) {
@@ -136,7 +191,7 @@ function closeToVoyage(point: Point, path: Point[]) {
 }
 
 function receiveRiverPost(state: RealmState, routes: Point[][]): void {
-  const found = state.fleets.filter((fleet) => fleet.faction !== 2 && routes.some((path) => closeToVoyage(fleet.position, path)));
+  const found = state.fleets.filter((fleet) => !fleet.held && fleet.faction !== 2 && routes.some((path) => closeToVoyage(fleet.position, path)));
   if (!found.length) return;
   const sightings = (state.seen[2] ?? []).filter(({ id }) => !found.some((fleet) => fleet.id === id));
   for (const fleet of found) {
@@ -147,25 +202,83 @@ function receiveRiverPost(state: RealmState, routes: Point[][]): void {
   noteRealm(state, 'naval', `Речная почта · отмечено флотилий ${found.length}.`, 2, [2]);
 }
 
-export function realmIncome(state: RealmState, faction: number, recordPayout = false): RealmLedger {
-  const ports = realmPorts(state);
-  const war = (a: number, b: number) => atWar(state, a, b);
-  const ownTrade = calculateTrade(faction, ports, state.fleets, war, state.blockades);
-  const partner = treatyPartner(state.diplomacy, faction, 'trade');
-  const partnerTrade = partner == null ? 0 : calculateTrade(partner, ports, state.fleets, war, state.blockades).portIncome;
+export function forecastRealmTrade(state: RealmState, faction: number, observer = faction): TradeIncome {
+  const visible = new Set((state.seen[observer] ?? []).filter(({ kind, visible }) => kind === 'fleet' && visible).map(({ id }) => id));
+  const fleets = state.fleets.filter(({ id, faction, held }) => !held && (faction === observer || visible.has(id)));
+  return calculateTrade(faction, realmPorts(state), fleets, (a, b) => atWar(state, a, b), state.blockades,
+    (a, b) => treatyPartner(state.diplomacy, a, 'trade') === b);
+}
+
+function incomeLedger(state: RealmState, faction: number, trade: TradeIncome): RealmLedger {
   const gold = state.cities.filter(({ owner }) => owner === faction).reduce((sum, city) => sum + realmCityYield[province(city.id).type][0], 0);
   const reserves = state.cities.filter(({ owner }) => owner === faction).reduce((sum, city) => sum + realmCityYield[province(city.id).type][1], 0);
   const landUpkeep = state.armies.filter((army) => army.faction === faction).flatMap(({ units }) => units)
     .reduce((sum, unit) => sum + realmRecruitOptions[unit.kind].upkeep, 0);
   const fleetUpkeep = state.fleets.filter((fleet) => fleet.faction === faction).flatMap(({ ships }) => ships)
     .reduce((sum, ship) => sum + NAVAL_SHIPS[ship.kind].upkeep, 0);
-  const { portIncome } = ownTrade;
-  if (recordPayout) {
-    tradePayout(state.diplomacy, faction, { [faction]: portIncome / 25, [partner ?? 0]: partnerTrade / 25 }, state.round);
-    if (faction === 2) receiveRiverPost(state, ownTrade.voyages.flatMap(({ route }) => route ? [route.points] : []));
+  const { portIncome, treatyIncome, voyages } = trade;
+  return { gold, reserves, portIncome, treatyIncome, landUpkeep, fleetUpkeep,
+    net: gold + portIncome + treatyIncome - landUpkeep - fleetUpkeep, voyages, round: state.round };
+}
+
+export function forecastRealmIncome(state: RealmState, faction: number): RealmLedger {
+  return incomeLedger(state, faction, forecastRealmTrade(state, faction));
+}
+
+function passageShortensRoute(state: RealmState, evaluator: number, other: number): boolean {
+  if (canEnterLand(state.diplomacy, evaluator, other)) return false;
+  const territories = new Map(state.cities.map(({ id, owner }) => [id, owner]));
+  const targets = state.cities.filter(({ owner }) => atWar(state, evaluator, owner)).map(({ id }) => province(id).gate);
+  const armies = state.armies.filter(({ faction, siegeCityId, held }) => faction === evaluator && !siegeCityId && !held);
+  for (const { position } of armies) {
+    const nearby = targets.filter((gate) => distance(position, gate) <= 165)
+      .sort((a, b) => distance(position, a) - distance(position, b)).slice(0, 3);
+    for (const target of nearby) {
+      const natural = findLandRoute(position, target);
+      if (!natural) continue;
+      let touchesOther = false;
+      const usable = natural.points.slice(1).every((point, index) => directLegal(natural.points[index], point, (sample) => {
+        const owner = territories.get(provinceAt(sample)?.id ?? '') ?? null;
+        if (owner === other) touchesOther = true;
+        return owner === other || canEnterLand(state.diplomacy, evaluator, owner);
+      }, 2));
+      if (!usable || !touchesOther) continue;
+      const current = authorizedRealmRoute(state, evaluator, position, target);
+      if (!current || natural.cost < current.cost - 0.01) return true;
+    }
   }
-  const treatyIncome = partnerTrade > 0 && portIncome > 0 ? 8 : 0;
-  return { gold, reserves, portIncome, treatyIncome, landUpkeep, fleetUpkeep, net: gold + portIncome + treatyIncome - landUpkeep - fleetUpkeep };
+  return false;
+}
+
+export function realmAgreementForecast(state: RealmState, evaluator: number, other: number, treaty?: Agreement): AgreementForecast {
+  const forecast: AgreementForecast = { otherCities: cityCount(state, other) };
+  if (!treaty || treaty === 'trade') {
+    forecast.openPorts = { [evaluator]: forecastRealmTrade(state, evaluator).portIncome / 25,
+      [other]: forecastRealmTrade(state, other, evaluator).portIncome / 25 };
+  }
+  if (!treaty || treaty === 'passage') forecast.shorterRoute = passageShortensRoute(state, evaluator, other);
+  if (!treaty || treaty === 'peace') {
+    forecast.recentLoss = state.diplomacy.memories.some(({ kind, from, to, round }) =>
+      kind === 'capture' && from === evaluator && to === other && round >= state.round - 1);
+  }
+  if (!treaty || treaty === 'truce') {
+    forecast.underSiege = state.cities.some((city) => city.owner === evaluator && state.armies.some(({ id, faction }) =>
+      id === city.siegeArmyId && faction === other));
+  }
+  return forecast;
+}
+
+export function realmIncome(state: RealmState, faction: number, recordPayout = false): RealmLedger {
+  const ports = realmPorts(state);
+  const war = (a: number, b: number) => atWar(state, a, b);
+  const partner = treatyPartner(state.diplomacy, faction, 'trade');
+  const trade = calculateTrade(faction, ports, state.fleets.filter(({ held }) => !held), war, state.blockades, (a, b) => b === partner);
+  if (recordPayout) {
+    const portCount = trade.portIncome / 25;
+    tradePayout(state.diplomacy, faction, { [faction]: portCount, [partner ?? 0]: trade.treatyIncome > 0 ? 1 : 0 }, state.round);
+    if (faction === 2) receiveRiverPost(state, trade.voyages.flatMap(({ route }) => route ? [route.points] : []));
+  }
+  return incomeLedger(state, faction, trade);
 }
 
 function repairCity(city: RealmCity) {
@@ -179,16 +292,29 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
   faction.gold -= ledger.landUpkeep + ledger.fleetUpkeep;
   faction.ledger = ledger;
   for (const army of state.armies.filter((army) => army.faction === faction.id)) {
+    if (army.held) {
+      const position = armyHomePlacement(state, army, (point) => realmCanEnter(state, army.faction, point)
+        && !occupiedLand(state, army, point) && !realmArmyInContact(state, { ...army, position: point, held: undefined }));
+      if (!position) {
+        army.movement = 0;
+        continue;
+      }
+      army.position = position;
+      delete army.held;
+      noteRealm(state, 'march', 'Армия вернулась на карту.', army.faction, [army.faction]);
+    }
     army.movement = 100;
     army.retreated = false;
     const city = state.cities.find(({ id }) => id === army.siegeCityId);
     if (!city) continue;
     const blockaded = state.blockades.some(({ portId, fleetId }) => portId === city.id
-      && state.fleets.some((fleet) => fleet.id === fleetId && fleet.faction === faction.id));
+      && state.fleets.some((fleet) => !fleet.held && fleet.id === fleetId && fleet.faction === faction.id));
     city.gate = Math.max(0, city.gate - (blockaded ? 35 : 25));
     noteRealm(state, 'siege', `${province(city.id).name} · ворота ${city.gate} / 100`, faction.id, [faction.id, city.owner ?? 0]);
   }
   for (const fleet of state.fleets.filter((fleet) => fleet.faction === faction.id)) {
+    if (fleet.held) relocateRealmPortFleet(state, fleet);
+    if (fleet.held) continue;
     fleet.movement = 120;
     fleet.retreated = false;
   }
@@ -268,6 +394,7 @@ export function advanceRealmTurn(state: RealmState): void {
       if (target && !atWar(state, army.faction, target.owner)) clearRealmSiege(state, army);
     }
     state.blockades = clearInvalidBlockades(state.blockades, realmPorts(state), state.fleets, (a, b) => atWar(state, a, b));
+    evictRealmGuests(state);
   }
   state.turn = state.queue[0];
   beginRealmTurn(state);

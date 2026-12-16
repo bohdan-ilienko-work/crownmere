@@ -21,10 +21,12 @@ export function Root() {
     synchronize();
     document.addEventListener("visibilitychange", synchronize);
     window.addEventListener("pointerdown", unlockAudio, { passive: true });
+    window.addEventListener("pointerup", unlockAudio, { passive: true });
     window.addEventListener("keydown", unlockAudio);
     return () => {
       document.removeEventListener("visibilitychange", synchronize);
       window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("pointerup", unlockAudio);
       window.removeEventListener("keydown", unlockAudio);
     };
   }, [settings, tune]);
@@ -39,7 +41,7 @@ export function Root() {
   return <div className={`realm-root ${settings.largeText ? "realm-large" : ""} ${settings.reducedMotion ? "realm-reduced" : ""}`}>
     {session.open && realm
       ? <RealmView key={`${realm.player}-${Number(realm.tutorial)}`} realm={realm} session={session} {...preferences} />
-      : <StartScreen save={existing ?? null} ready={session.ready} onContinue={session.continueGame} onStart={(config) => {
+      : <StartScreen save={existing ?? null} ready={session.ready} loadIssue={session.loadIssue} onContinue={session.continueGame} onStart={(config) => {
         clearBoardViews("realm/");
         session.startGame(config);
       }} {...preferences} />}

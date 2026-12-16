@@ -3,7 +3,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import {
   atlas, cityCourtyard, crossingOutline, crossings, lakeShoalWidth, landCost, landscape, tributaryWidth,
-  waterCost, willowThickets, type Point,
+  waterCost, willowThickets, worldCauseways, worldCoastlines, type Point,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 
@@ -11,7 +11,7 @@ const ground = '#838E64';
 const palette = {
   clay: '#C5A677',
   shoal: '#60958C',
-  water: '#275861',
+  water: '#235562',
   road: '#E6CF9B',
   thicket: '#455F45',
   rail: '#564936',
@@ -46,7 +46,7 @@ function intersects(a: BoardBounds, b: BoardBounds) {
 }
 
 const forestAreas = landscape.forests.map((forest) => ({ ...forest, bounds: extents(forest.ring) }));
-const lakeBounds = extents(atlas.water.lakeOuterRing);
+const landAreas = worldCoastlines.map((ring) => ({ ring, bounds: extents(ring) }));
 const decorWindow = { origin: [0, 0] as const, size: atlas.coordinates.dimensions };
 
 function forestAt(point: Point, forests: typeof forestAreas) {
@@ -66,12 +66,106 @@ export interface ProvinceColor {
   color: string;
 }
 
+type Triangle = readonly [Point, Point, Point];
+
+function sideOf(a: Point, b: Point, p: Point) {
+  return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+}
+
+function areaOf(ring: readonly Point[]) {
+  return ring.reduce((signed, [x, y], index) => {
+    const [nextX, nextY] = ring[(index + 1) % ring.length];
+    return signed + x * nextY - y * nextX;
+  }, 0);
+}
+
+function landTriangles(outline: readonly Point[]): Triangle[] {
+  const ring = areaOf(outline) > 0 ? [...outline] : [...outline].reverse();
+  const triangles: Triangle[] = [];
+  while (ring.length > 2) {
+    const index = ring.findIndex((middle, current) => {
+      const start = ring[(current + ring.length - 1) % ring.length];
+      const end = ring[(current + 1) % ring.length];
+      return sideOf(start, middle, end) > 1e-8 && !ring.some((point) => point !== start && point !== middle && point !== end &&
+        sideOf(start, middle, point) > 1e-8 && sideOf(middle, end, point) > 1e-8 && sideOf(end, start, point) > 1e-8);
+    });
+    if (index < 0) break;
+    triangles.push([ring[(index + ring.length - 1) % ring.length], ring[index], ring[(index + 1) % ring.length]]);
+    ring.splice(index, 1);
+  }
+  return triangles;
+}
+
+const landPieces = worldCoastlines.flatMap(landTriangles).map((triangle) => ({ triangle, bounds: extents(triangle) }));
+
+function limitPolygon(subject: readonly Point[], clip: readonly Point[]) {
+  const direction = Math.sign(areaOf(clip));
+  let polygon = [...subject];
+  for (let index = 0; index < clip.length && polygon.length; index += 1) {
+    const a = clip[index];
+    const b = clip[(index + 1) % clip.length];
+    const next: Point[] = [];
+    let from = polygon[polygon.length - 1];
+    let before = direction * sideOf(a, b, from);
+    for (const to of polygon) {
+      const after = direction * sideOf(a, b, to);
+      if ((before < 0) !== (after < 0)) {
+        const weight = before / (before - after);
+        next.push([from[0] + (to[0] - from[0]) * weight, from[1] + (to[1] - from[1]) * weight]);
+      }
+      if (after >= 0) next.push(to);
+      from = to;
+      before = after;
+    }
+    polygon = next;
+  }
+  return polygon;
+}
+
+function limitLine(a: Point, b: Point, triangle: Triangle) {
+  let min = 0;
+  let max = 1;
+  for (let index = 0; index < triangle.length; index += 1) {
+    const from = triangle[index];
+    const to = triangle[(index + 1) % triangle.length];
+    const start = sideOf(from, to, a);
+    const end = sideOf(from, to, b);
+    if (start < 0 && end < 0) return undefined;
+    if (start < 0) min = Math.max(min, start / (start - end));
+    if (end < 0) max = Math.min(max, start / (start - end));
+  }
+  const along = (at: number): Point => [a[0] + (b[0] - a[0]) * at, a[1] + (b[1] - a[1]) * at];
+  return max > min ? [along(min), along(max)] as const : undefined;
+}
+
+function provinceBorders(surface: Surface, bounds: BoardBounds) {
+  const visible = landPieces.filter((piece) => intersects(bounds, piece.bounds));
+  for (const province of atlas.provinces) {
+    const ring = province.unclippedLandCell;
+    for (let index = 0; index < ring.length; index += 1) {
+      const edge = [ring[index], ring[(index + 1) % ring.length]] as const;
+      const edgeBounds = extents(edge);
+      for (const piece of visible) {
+        if (!intersects(edgeBounds, piece.bounds)) continue;
+        const line = limitLine(...edge, piece.triangle);
+        if (line) surface.ribbon(line, 0.60, 0.028, '#697957');
+      }
+    }
+  }
+}
+
 export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: BoardBounds, ownership: readonly ProvinceColor[]) {
   const surface = new Surface(bounds);
   const colors = new Map(ownership.map(({ provinceId, color }) => [provinceId, color]));
   for (const province of atlas.provinces) {
     const shade = colors.get(province.id);
-    if (shade) surface.polygon(province.unclippedLandCell, 0.033, shade);
+    if (!shade) continue;
+    const provinceBounds = extents(province.unclippedLandCell);
+    for (const { triangle, bounds: pieceBounds } of landPieces) {
+      if (!intersects(provinceBounds, pieceBounds)) continue;
+      const cell = limitPolygon(triangle, province.unclippedLandCell);
+      if (cell.length >= 3) surface.polygon(cell, 0.033, shade);
+    }
   }
   const mesh = surface.mesh('Province ownership overlay', scene, material);
   mesh.freezeWorldMatrix();
@@ -79,55 +173,47 @@ export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: 
 }
 
 function groundTiles(surface: Surface, bounds: BoardBounds) {
+  const { minX, minY, maxX, maxY } = bounds;
+  surface.quad([minX, minY, 0], [maxX, minY, 0], [maxX, maxY, 0], [minX, maxY, 0], palette.water);
+  for (const { ring, bounds: area } of landAreas) {
+    if (!intersects({ minX: minX - 18, minY: minY - 18, maxX: maxX + 18, maxY: maxY + 18 }, area)) continue;
+    const edge = joinRing(ring);
+    surface.ribbon(edge, lakeShoalWidth * 4.1, 0.003, '#2B606E', true);
+    surface.ribbon(edge, lakeShoalWidth * 2.0, 0.005, tint(palette.shoal, 0.91), true);
+    surface.ribbon(edge, 2.4, 0.012, '#B1A276', true);
+    surface.polygon(ring, 0.017, '#85926C');
+  }
   const step = 12;
   const lattice = (x: number, y: number) => {
     const random = rng(x * 9277 + y * 6803 + 81);
-    return [x + step * (random() * 0.49 - 0.245), y + step * (random() * 0.49 - 0.245), 0] as const;
+    return [x + step * (random() * 0.49 - 0.245), y + step * (random() * 0.49 - 0.245), 0.020] as const;
   };
   for (let x = Math.floor(bounds.minX / step) * step - step; x < bounds.maxX + step; x += step) {
     for (let y = Math.floor(bounds.minY / step) * step - step; y < bounds.maxY + step; y += step) {
       const random = rng(x * 9277 + y * 6803 + 41);
       const humidity = 0.5 + 0.21 * Math.sin(x * 0.018 + y * 0.011) + 0.18 * Math.cos(y * 0.019 - x * 0.009);
-      const terrainColor = color(ground).scale(1 - humidity * 0.30).add(color('#ABAA79').scale(humidity * 0.30));
+      const continentalTone = x < WORLD_BOUNDS.maxX / 2 ? '#ABAA79' : '#92A484';
+      const terrainColor = color(ground).scale(1 - humidity * 0.34).add(color(continentalTone).scale(humidity * 0.34));
       const broad = 0.06 * (Math.cos(x * 0.037 + y * 0.029) + Math.sin(y * 0.043 - x * 0.012));
       const shade = 1.00 + broad + random() * 0.06;
-      const tiling = [x + step * (0.32 + random() * 0.35), y + step * (0.32 + random() * 0.35), 0] as const;
+      const tiling = [x + step * (0.32 + random() * 0.35), y + step * (0.32 + random() * 0.35), 0.020] as const;
+      const sample: Point = [tiling[0], tiling[1]];
+      const land = landAreas.find(({ ring, bounds: area }) => isWithin(sample, area) && contains(sample, ring));
+      if (!land) continue;
       const corners = [lattice(x, y), lattice(x + step, y), lattice(x + step, y + step), lattice(x, y + step)];
       for (let index = 0; index < corners.length; index += 1) {
-        surface.triangle(corners[index], corners[(index + 1) % corners.length], tiling, tint(terrainColor, shade + random() * 0.04));
+        const a = corners[index];
+        const b = corners[(index + 1) % corners.length];
+        if (contains([a[0], a[1]], land.ring) && contains([b[0], b[1]], land.ring)) {
+          surface.triangle(a, b, tiling, tint(terrainColor, shade + random() * 0.04));
+        }
       }
     }
   }
 }
 
-function inset(ring: readonly Point[], amount: number): Point[] {
-  return ring.map((point, index) => {
-    const before = ring[(index + ring.length - 1) % ring.length];
-    const after = ring[(index + 1) % ring.length];
-    const prevLength = distance(before, point);
-    const nextLength = distance(point, after);
-    const a = [(before[1] - point[1]) / prevLength, (point[0] - before[0]) / prevLength];
-    const b = [(point[1] - after[1]) / nextLength, (after[0] - point[0]) / nextLength];
-    const scale = amount / Math.max(0.35, 1 + a[0] * b[0] + a[1] * b[1]);
-    return [point[0] + scale * (a[0] + b[0]), point[1] + scale * (a[1] + b[1])];
-  });
-}
-
-function waterAndRoads(surface: Surface, campaign: boolean) {
-  const lake = atlas.water.lakeOuterRing;
-  surface.ribbon(joinRing(lake), 3.2, 0.05, palette.clay, true);
-  surface.polygon(lake, 0.09, palette.shoal);
-  surface.polygon(inset(lake, lakeShoalWidth), 0.12, palette.water);
-  surface.ribbon(joinRing(inset(lake, 1.4)), 0.28, 0.14, '#82A79A');
-  surface.ribbon(joinRing(atlas.water.beaconIslandRing), 2.2, 0.16, '#B4996A', true);
-  surface.polygon(atlas.water.beaconIslandRing, 0.17, '#899764');
-
-  // Province cells overlap water. Draw boundaries lower than the lake surface.
-  if (campaign) {
-    atlas.provinces.forEach((province) => {
-      surface.ribbon(joinRing(province.unclippedLandCell), 0.48, 0.029, '#778659');
-    });
-  }
+function waterAndRoads(surface: Surface, bounds: BoardBounds, campaign: boolean) {
+  if (campaign) provinceBorders(surface, bounds);
   for (const forest of forestAreas) {
     surface.polygon(forest.ring, 0.035, biomeColors[forest.palette].ground);
   }
@@ -139,6 +225,58 @@ function waterAndRoads(surface: Surface, campaign: boolean) {
   }
   for (const river of atlas.water.tributaries) stream(surface, river.centerline, tributaryWidth);
   for (const river of landscape.streams) stream(surface, river.centerline, river.width);
+}
+
+const causewayDeck = 1.64;
+
+function bridgeHeight(point: Point, from: Point, to: Point, width: number, height: number) {
+  const [x, y] = [to[0] - from[0], to[1] - from[1]];
+  const length = Math.hypot(x, y);
+  if (!length) return 0;
+  const [dx, dy] = [point[0] - from[0], point[1] - from[1]];
+  const progress = (x * dx + y * dy) / length;
+  return progress >= 0 && progress <= length && Math.abs(x * dy - y * dx) <= width * length * 0.5 ? height : 0;
+}
+
+export function boardSurfaceHeight(point: Point) {
+  for (const { width, centerline: [from, to] } of worldCauseways) {
+    const height = bridgeHeight(point, from, to, width, causewayDeck);
+    if (height) return height;
+  }
+  for (const { kind, width, centerline: [from, to] } of crossings) {
+    if (kind === 'bridge') {
+      const height = bridgeHeight(point, from, to, width, 0.35);
+      if (height) return height;
+    }
+  }
+  return 0;
+}
+
+function causewayScene(surface: Surface, bounds: BoardBounds) {
+  for (const { width, centerline: [from, to] } of worldCauseways) {
+    const lineBounds = extents([from, to]);
+    if (!intersects(bounds, { minX: lineBounds.minX - width, minY: lineBounds.minY - width,
+      maxX: lineBounds.maxX + width, maxY: lineBounds.maxY + width })) continue;
+    const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+    const length = distance(from, to);
+    const center = offset(from, length / 2, 0, angle);
+    surface.box(center, length, width, causewayDeck - 0.26, causewayDeck, '#A57950', angle);
+    for (let step = 0.43; step < length - 0.25; step += 0.92) {
+      const shade = Math.round(step / 0.92) % 3 === 0 ? '#C79460' : '#D5A872';
+      surface.box(offset(from, step, 0, angle), 0.86, width - 0.11, causewayDeck, causewayDeck + 0.008, shade, angle);
+    }
+    for (const direction of [-1, 1]) {
+      const edge = direction * (width / 2 + 0.1);
+      surface.box(offset(center, 0, edge, angle), length, 0.22, causewayDeck + 0.08, causewayDeck + 0.59, '#725741', angle);
+      for (let step = 0.8; step < length; step += 6.5) {
+        const post = offset(from, step, edge, angle);
+        const footing = offset(from, step, direction * width * 0.38, angle);
+        surface.tower(footing, 0.035, causewayDeck - 0.15, 0.63, 0.44, '#757767', 6);
+        surface.tower(post, causewayDeck - 0.05, causewayDeck + 0.79, 0.29, 0.24, '#76573E', 5);
+        surface.disc(post, 0.29, causewayDeck + 0.795, '#D4A875', 5);
+      }
+    }
+  }
 }
 
 function stream(surface: Surface, points: readonly Point[], width: number) {
@@ -359,32 +497,36 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
     const courtyard = cityCourtyard(city);
     const [frontLeft, frontRight, backRight, backLeft] = courtyard;
     const angle = Math.atan2(frontRight[1] - frontLeft[1], frontRight[0] - frontLeft[0]);
-    const halfGap = 1.8;
-    const leftPost = offset(city.gate, -halfGap, 0, angle);
-    const rightPost = offset(city.gate, halfGap, 0, angle);
+    const rear: Point = [(backLeft[0] + backRight[0]) / 2, (backLeft[1] + backRight[1]) / 2];
+    const clearY = (rear[0] - city.gate[0]) * -Math.sin(angle) + (rear[1] - city.gate[1]) * Math.cos(angle);
+    // Both land encounter specs use an eight-unit opening, with four tactical units per atlas step.
+    const halfGap = 8 / (2 * atlas.coordinates.tacticalUnitsPerStep);
+    const hingeSpan = halfGap + 0.21;
+    const leftHinge = offset(city.gate, -hingeSpan, 0, angle);
+    const rightHinge = offset(city.gate, hingeSpan, 0, angle);
     surface.polygon(courtyard, 0.065, palette.gravel);
-    wall(surface, frontLeft, leftPost);
-    wall(surface, rightPost, frontRight);
+    wall(surface, frontLeft, offset(city.gate, -halfGap, 0, angle));
+    wall(surface, offset(city.gate, halfGap, 0, angle), frontRight);
     wall(surface, frontRight, backRight);
     wall(surface, backRight, backLeft);
     wall(surface, backLeft, frontLeft);
-    for (const post of [leftPost, rightPost]) {
+    for (const side of [-1, 1]) {
+      const post = offset(city.gate, side * (halfGap + 0.29), 0, angle);
       surface.box(post, 0.55, 0.7, 0.1, 2.55, '#A27850', angle);
-      surface.tower(post, 2.55, 2.86, 0.39, 0.05, '#8C623F', 4);
+      surface.tower(post, 2.55, 2.86, 0.28, 0.05, '#8C623F', 4);
     }
     const closed = new Surface(bounds);
     const opened = new Surface(bounds);
-    gateLeaf(closed, leftPost, angle, halfGap, 1);
-    gateLeaf(closed, rightPost, angle, halfGap, -1);
-    gateLeaf(opened, leftPost, angle + Math.PI * 0.45, halfGap, 1);
-    gateLeaf(opened, rightPost, angle - Math.PI * 0.45, halfGap, -1);
+    const turn = Math.sign(clearY) * Math.PI / 2;
+    gateLeaf(closed, leftHinge, angle, hingeSpan, 1);
+    gateLeaf(closed, rightHinge, angle, hingeSpan, -1);
+    gateLeaf(opened, leftHinge, angle + turn, hingeSpan, 1);
+    gateLeaf(opened, rightHinge, angle - turn, hingeSpan, -1);
     const closedMesh = closed.mesh(`${city.id} closed gates`, scene, material);
     const openMesh = opened.mesh(`${city.id} open gates`, scene, material);
     openMesh.setEnabled(false);
     gates.push({ point: city.gate, closed: closedMesh, opened: openMesh });
 
-    const rear: Point = [(backLeft[0] + backRight[0]) / 2, (backLeft[1] + backRight[1]) / 2];
-    const clearY = (rear[0] - city.gate[0]) * -Math.sin(angle) + (rear[1] - city.gate[1]) * Math.cos(angle);
     settlementScene(surface, city.type, city.gate, angle, Math.sign(clearY));
     if (city.dock) dockScene(surface, city.gate, city.dock);
   }
@@ -433,7 +575,7 @@ function reeds(surface: Surface, point: Point, random: () => number) {
   }
 }
 
-function bankDetails(surface: Surface, bounds: BoardBounds, line: readonly Point[], halfWater: number, coast = false) {
+function bankDetails(surface: Surface, bounds: BoardBounds, line: readonly Point[], halfWater: number, shoreSide?: number) {
   for (let index = 1; index < line.length; index += 1) {
     const from = line[index - 1];
     const to = line[index];
@@ -441,13 +583,13 @@ function bankDetails(surface: Surface, bounds: BoardBounds, line: readonly Point
     const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
     const random = rng(Math.round(from[0] * 4951 + from[1] * 7927));
     for (let advance = 1.4; advance < length - 0.6; advance += 1.55 + random() * 2.4) {
-      const side = coast ? -1 : (random() < 0.5 ? -1 : 1);
+      const side = shoreSide ?? (random() < 0.5 ? -1 : 1);
       const shore = offset(from, advance, side * (halfWater + 0.35 + random() * 0.91), angle);
       if (!isWithin(shore, bounds, 2)) continue;
       const move = landCost(shore, { window: decorWindow });
       if (!(move === 1 || move === 1.5)) continue;
       const grove = 0.42 + Math.sin(shore[0] * 0.082 + shore[1] * 0.081) * 0.36;
-      if (random() < grove || (!coast && random() < 0.23)) reeds(surface, shore, random);
+      if (random() < grove || (shoreSide === undefined && random() < 0.23)) reeds(surface, shore, random);
       else if (random() < 0.39) {
         const radius = 0.18 + random() * 0.49;
         surface.tower(shore, 0.089, radius * 0.63 + 0.06, radius, radius * 0.35, '#ADA987', 6);
@@ -465,14 +607,15 @@ function foliageAndRipples(surface: Surface, bounds: BoardBounds) {
       const point: Point = [x + random() * step, y + random() * step];
       if (point[0] < bounds.minX || point[0] >= bounds.maxX || point[1] < bounds.minY || point[1] >= bounds.maxY) continue;
       const chance = random();
-      const water = isWithin(point, lakeBounds) ? waterCost(point) : Infinity;
+      const water = waterCost(point);
       if (Number.isFinite(water)) {
-        if (chance > 0.14) continue;
-        const width = 0.9 + random() * 3.4;
-        const shade = water === 1 ? '#3A6870' : '#82A79A';
-        surface.ribbon([offset(point, -width / 2, 0), offset(point, width / 2, 0)], 0.12 + random() * 0.18, 0.155, shade);
+        if (chance > 0.13) continue;
+        const width = 0.9 + random() * 4.8;
+        const shade = water === 1 ? '#386D78' : '#78A3A0';
+        surface.ribbon([offset(point, -width / 2, -width * 0.045), offset(point, width / 2, width * 0.045)],
+          0.12 + random() * 0.18, 0.015, shade);
         if (water === 2 && chance < 0.061) {
-          surface.disc(offset(point, 1.65, 0.45), 0.31 + random() * 0.72, 0.162, '#718E60', 5, 0.78);
+          surface.disc(offset(point, 0.65, 0.45), 0.31 + random() * 0.72, 0.016, '#718E60', 5, 0.78);
         }
         continue;
       }
@@ -521,14 +664,14 @@ function foliageMeshes(scene: Scene, material: StandardMaterial, bounds: BoardBo
   }
 }
 
-export function battleBackdrop(bounds: BoardBounds, aspect: number, tilt: number): BoardBounds {
+export function battleBackdrop(bounds: BoardBounds, aspect: number, verticalProjection: number): BoardBounds {
   const width = bounds.maxX - bounds.minX;
   const height = bounds.maxY - bounds.minY;
   // Reserve enough painted terrain for a live landscape/portrait resize at the same camera scale.
   const wide = Math.max(3, Math.min(5, aspect));
   const tall = Math.min(0.45, Math.max(0.25, aspect));
-  const marginX = Math.max(24, (height * wide * tilt * 1.08 - width) / 2 + width * 0.1);
-  const marginY = Math.max(24, (width * 1.08 / (tall * tilt) - height) / 2 + height * 0.1);
+  const marginX = Math.max(24, (height * wide * verticalProjection * 1.08 - width) / 2 + width * 0.1);
+  const marginY = Math.max(24, (width * 1.08 / (tall * verticalProjection) - height) / 2 + height * 0.1);
   return { minX: bounds.minX - marginX, minY: bounds.minY - marginY,
     maxX: bounds.maxX + marginX, maxY: bounds.maxY + marginY };
 }
@@ -550,12 +693,13 @@ function tacticalPerimeter(surface: Surface, { minX, minY, maxX, maxY }: BoardBo
 export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean, arena?: BoardBounds) {
   const surface = new Surface(bounds);
   groundTiles(surface, bounds);
-  waterAndRoads(surface, campaign);
+  waterAndRoads(surface, bounds, campaign);
   for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(surface, crag);
-  bankDetails(surface, bounds, joinRing(atlas.water.lakeOuterRing), 0.2, true);
+  for (const ring of worldCoastlines) bankDetails(surface, bounds, joinRing(ring), 0.2, Math.sign(areaOf(ring)));
   for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline, tributaryWidth / 2);
   for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
   drawCrossings(surface, bounds);
+  causewayScene(surface, bounds);
   if (isWithin(atlas.water.beacon, bounds, 55)) drawBeacon(surface);
   const gates = cityModels(surface, scene, material, bounds);
   if (arena) tacticalPerimeter(surface, arena);

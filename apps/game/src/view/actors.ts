@@ -5,6 +5,7 @@ import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Scene } from '@babylonjs/core/scene';
 import { LAND_UNITS, type LandUnitKind, type Point } from '@crownmere/simulation';
 import { Surface, distance, joinRing, offset, tint } from './geometry';
+import { boardSurfaceHeight } from './terrain';
 
 export interface BoardMarker {
   id: string;
@@ -17,6 +18,9 @@ export interface BoardMarker {
   side?: 'friendly' | 'enemy';
   selected?: boolean;
   strength?: number;
+  count?: number;
+  previousPoint?: Point;
+  movementPath?: readonly Point[];
   unitType?: string;
   heading?: number;
   moving?: boolean;
@@ -109,10 +113,16 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
       surface.tower([0, 0.31], 0.62, 1.21, 0.63, 0.48, color, 8);
     }
   } else if (kind === 'army' || kind === 'fleet') {
-    surface.disc(origin, 2.45, 0.13, dark, 12);
-    surface.prism(ring(2.06, kind === 'army' ? 12 : 4), 0.21, 0.7, color);
-    surface.disc(origin, 1.56, 0.73, tint(color, 0.8), 12);
-    if (selected) surface.ribbon(joinRing(ring(2.72, 16)), 0.25, 0.24, ivory);
+    const solo = kind === 'army' && marker.count === 1;
+    const radius = solo ? 1.7 : 2.06;
+    surface.disc(origin, radius + 0.39, 0.13, dark, 12);
+    surface.prism(ring(radius, kind === 'army' ? 12 : 4), 0.21, 0.7, color);
+    surface.disc(origin, radius - 0.5, 0.73, tint(color, 0.8), 12);
+    if (selected) surface.ribbon(joinRing(ring(radius + 0.66, 16)), 0.25, 0.24, ivory);
+    if (solo) {
+      surface.tower([-0.64, -0.27], 0.73, 1.46, 0.35, 0.25, tint(color, 0.82), 5);
+      surface.tower([-0.64, -0.32], 1.40, 1.87, 0.28, 0.22, '#E7CA99', 6);
+    }
     if (kind === 'army') standard(surface, color, 1.36, marker.faction);
     else {
       surface.prism([[-1.85, 0], [-1.04, -0.62], [1.04, -0.62], [1.85, 0], [1.04, 0.62], [-1.04, 0.62]], 0.65, 1.15, '#A7793D');
@@ -129,7 +139,7 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
   return surface.mesh(`${kind} ${marker.id}`, scene, material);
 }
 
-function model(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
+function model(marker: BoardMarker, scene: Scene, material: StandardMaterial, detailed: boolean) {
   const surface = new Surface();
   const species = marker.faction ?? (marker.side === 'enemy' ? 2 : 1);
   const skin = ['#C6B392', '#A9BE67', '#EFAB7A', '#B68560', '#E3E4CD', '#AD9BC8', '#AE805E'][species] ?? '#C6B392';
@@ -151,30 +161,32 @@ function model(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     }
     surface.ribbon([[0.38, 0.35], [0.37, -0.52]], 0.09, 1.12, '#DCCE9F');
   } else {
-  surface.box([-0.16, 0], 0.14, 0.28, 0.03, 0.43, '#574632');
-  surface.box([0.16, 0], 0.14, 0.28, 0.03, 0.43, '#574632');
-  surface.tower(origin, 0.35, 0.89, 0.34, 0.28, cloak, 5);
-  surface.tower([0, -0.07], 0.85, 1.27, 0.29, 0.25, skin, 6);
-  if (marker.unitType === 'H') surface.box(origin, 0.91, 0.43, 0.68, 0.9, tint(cloak, 0.76));
-  if (species === 4) {
-    surface.tower([0, -0.08], 1.09, 1.56, 0.13, 0.10, skin, 6);
-    surface.ribbon([[0, -0.09], [0, -0.44]], 0.10, 1.48, '#D3A14C');
-  } else if (species === 5) {
-    surface.ribbon([[0, -0.31], [0, 0.31]], 0.15, 1.35, cloak);
-  } else if (species === 6 || species === 3) {
-    for (const x of [-0.22, 0.22]) surface.tower([x, 0.10], 1.17, 1.38, 0.115, 0.09, skin, 7);
-  }
-  if (isArcher) {
-    surface.tower([0, -0.05], 1.14, 1.40, 0.31, 0.11, tint(cloak, 0.78), 6);
-    surface.ribbon([offset(origin, 0.3, -0.42), offset(origin, 0.47, 0), offset(origin, 0.30, 0.33)], 0.038, 0.94, '#DEC08A');
-  } else {
-    for (const x of [-0.19, 0.19]) surface.tower([x, -0.102], 1.19, 1.35, 0.085, 0.055, skin, 4);
-    const width = isSpear ? 0.047 : 0.086;
-    const height = isSpear ? 1.78 : 1.05;
-    surface.box([0.37, -0.12], width, 0.06, 0.42, height, isSpear ? '#795B40' : '#D9CA9D');
-    if (isSpear) surface.tower([0.37, -0.12], 1.70, 1.99, 0.106, 0.009, '#D4CEB7', 4);
-  }
-  surface.box([-0.30, -0.10], 0.18, isSpear ? 0.18 : 0.28, 0.53, 0.89, tint(cloak, 0.77));
+    if (detailed) {
+      surface.box([-0.16, 0], 0.14, 0.28, 0.03, 0.43, '#574632');
+      surface.box([0.16, 0], 0.14, 0.28, 0.03, 0.43, '#574632');
+    } else surface.box(origin, 0.42, 0.27, 0.03, 0.43, '#574632');
+    surface.tower(origin, 0.35, 0.89, 0.34, 0.28, cloak, detailed ? 6 : 4);
+    surface.tower([0, -0.07], 0.85, 1.27, 0.29, 0.25, skin, detailed ? 7 : 5);
+    if (marker.unitType === 'H') surface.box(origin, 0.91, 0.43, 0.68, 0.9, tint(cloak, 0.76));
+    if (species === 4) {
+      surface.tower([0, -0.08], 1.09, 1.56, 0.13, 0.10, skin, detailed ? 6 : 4);
+      surface.ribbon([[0, -0.09], [0, -0.44]], 0.10, 1.48, '#D3A14C');
+    } else if (species === 5) {
+      surface.ribbon([[0, -0.31], [0, 0.31]], 0.15, 1.35, cloak);
+    } else if (species === 6 || species === 3) {
+      for (const x of [-0.22, 0.22]) surface.tower([x, 0.10], 1.17, 1.38, 0.115, 0.09, skin, detailed ? 7 : 4);
+    }
+    if (isArcher) {
+      surface.tower([0, -0.05], 1.14, 1.40, 0.31, 0.11, tint(cloak, 0.78), detailed ? 6 : 4);
+      surface.ribbon([[0.3, -0.42], [0.47, 0], [0.30, 0.33]], 0.038, 0.94, '#DEC08A');
+    } else {
+      for (const x of [-0.19, 0.19]) surface.tower([x, -0.102], 1.19, 1.35, 0.085, 0.055, skin, 4);
+      const width = isSpear ? 0.047 : 0.086;
+      const height = isSpear ? 1.78 : 1.05;
+      surface.box([0.37, -0.12], width, 0.06, 0.42, height, isSpear ? '#795B40' : '#D9CA9D');
+      if (isSpear) surface.tower([0.37, -0.12], 1.70, 1.99, 0.106, 0.009, '#D4CEB7', 4);
+    }
+    if (detailed) surface.box([-0.30, -0.10], 0.18, isSpear ? 0.18 : 0.28, 0.53, 0.89, tint(cloak, 0.77));
   }
   const mesh = surface.mesh(`figurines ${marker.id}`, scene, material);
   mesh.alwaysSelectAsActiveMesh = true;
@@ -187,7 +199,13 @@ interface Actor {
   point: Point;
   badge: Mesh;
   model?: Mesh;
+  distantModel?: Mesh;
+  nearModel?: Mesh;
+  wake?: Mesh;
+  wakeStrength?: number;
   matrices?: Float32Array;
+  lastPose?: readonly (number | boolean)[];
+  travel?: { points: readonly Point[]; offset: readonly number[]; total: number; elapsed: number; duration: number };
   capacity: number;
   heading: number;
   phase: number;
@@ -195,7 +213,7 @@ interface Actor {
 }
 
 function glyphKey(marker: BoardMarker) {
-  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.kind === 'beacon' ? marker.strength : ''}`;
+  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.kind === 'beacon' ? marker.strength : ''}/${marker.count === 1}`;
 }
 
 export function markerPoint(marker: BoardMarker): Point {
@@ -212,11 +230,64 @@ function makeActor(marker: BoardMarker, scene: Scene, material: StandardMaterial
   if (marker.kind === 'unit') {
     const unit = LAND_UNITS[marker.unitType as LandUnitKind];
     actor.capacity = unit?.figures ?? 20;
-    actor.model = model(marker, scene, material);
+    actor.model = actor.distantModel = model(marker, scene, material, false);
     actor.matrices = new Float32Array(actor.capacity * 16);
     actor.model.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);
+  } else if (marker.kind === 'fleet' && marker.unitType) {
+    const surface = new Surface();
+    for (const sign of [-1, 1]) {
+      surface.ribbon([[sign * 0.26, 1.53], [sign * 0.77, 2.93], [sign * 1.35, 3.78]], 0.14, 0.19, '#A6C6AD');
+      surface.ribbon([[sign * 0.33, 2.05], [sign * 0.67, 2.67]], 0.075, 0.20, '#CBD7B3');
+    }
+    actor.wake = surface.mesh(`wake ${marker.id}`, scene, material);
+    actor.wake.setEnabled(false);
   }
   return actor;
+}
+
+function beginTravel(actor: Actor, marker: BoardMarker) {
+  if (distance(actor.marker.point, marker.point) < 0.02) return;
+  if (!marker.previousPoint) { actor.travel = undefined; return; }
+  const end = markerPoint(marker);
+  const path = marker.movementPath?.slice(1).map((point) => markerPoint({ ...marker, point })) ?? [];
+  if (path.length && distance(path[path.length - 1], end) > 0.05) {
+    // Contact can stop the group on an intermediate leg of the confirmed route.
+    const candidates = [actor.point, ...path];
+    let nearest = Infinity;
+    let endIndex = 0;
+    for (let index = 1; index < candidates.length; index += 1) {
+      const [a, b] = [candidates[index - 1], candidates[index]];
+      const length = distance(a, b);
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const progress = length ? Math.max(0, Math.min(1, ((end[0] - a[0]) * dx + (end[1] - a[1]) * dy) / (length * length))) : 0;
+      const dist = distance([a[0] + dx * progress, a[1] + dy * progress], end);
+      if (dist < nearest) { nearest = dist; endIndex = index - 1; }
+    }
+    if (nearest < 1) path.splice(endIndex);
+  }
+  const points = [actor.point, ...path, end].filter((point, index, list) => index === 0 || distance(point, list[index - 1]) > 0.02);
+  const offset = [0];
+  for (let index = 1; index < points.length; index += 1) offset.push(offset[index - 1] + distance(points[index - 1], points[index]));
+  const total = offset[offset.length - 1];
+  if (total) actor.travel = { points, offset, total, elapsed: 0, duration: Math.min(0.90, 0.30 + total * 0.0045) };
+}
+
+function travelPoint(actor: Actor, delta: number, paused: boolean, otherwise: Point): Point | undefined {
+  const travel = actor.travel;
+  if (!travel) return undefined;
+  travel.elapsed += delta;
+  if (paused || travel.elapsed >= travel.duration) {
+    actor.travel = undefined;
+    return otherwise;
+  }
+  const fraction = Math.min(1, travel.elapsed / travel.duration);
+  const traveled = (fraction * fraction * (3 - 2 * fraction)) * travel.total;
+  const found = travel.offset.findIndex((length) => length > traveled);
+  const index = found < 1 ? travel.points.length - 1 : found;
+  const [a, b] = [travel.points[index - 1], travel.points[index]];
+  const t = (traveled - travel.offset[index - 1]) / (travel.offset[index] - travel.offset[index - 1]);
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
 export class Actors {
@@ -225,6 +296,7 @@ export class Actors {
   private routeKey?: string;
   private tradeRoute?: Mesh;
   private tradeRouteKey?: string;
+  private deploymentGhost?: { preview: Mesh; blocked: Mesh };
   private readonly matrix = new Matrix();
   private readonly rotation = new Quaternion();
   private readonly position = new Vector3();
@@ -232,12 +304,16 @@ export class Actors {
 
   constructor(private readonly scene: Scene, private readonly material: StandardMaterial) {}
 
+  positionOf(marker: BoardMarker) { return this.items.get(marker.id)?.point ?? markerPoint(marker); }
+
   setMarkers(markers: readonly BoardMarker[]) {
     const liveIds = new Set(markers.map(({ id }) => id));
     for (const [id, actor] of this.items) {
       if (liveIds.has(id)) continue;
       actor.badge.dispose();
-      actor.model?.dispose();
+      actor.distantModel?.dispose();
+      actor.nearModel?.dispose();
+      actor.wake?.dispose();
       this.items.delete(id);
     }
     for (const marker of markers) {
@@ -245,7 +321,9 @@ export class Actors {
       if (!actor || actor.marker.unitType !== marker.unitType || actor.marker.kind !== marker.kind ||
           actor.marker.color !== marker.color || actor.marker.side !== marker.side || actor.marker.faction !== marker.faction) {
         actor?.badge.dispose();
-        actor?.model?.dispose();
+        actor?.distantModel?.dispose();
+        actor?.nearModel?.dispose();
+        actor?.wake?.dispose();
         this.items.set(marker.id, makeActor(marker, this.scene, this.material));
         continue;
       }
@@ -254,8 +332,30 @@ export class Actors {
         actor.badge = badge(marker, this.scene, this.material);
         actor.visualKey = glyphKey(marker);
       }
+      beginTravel(actor, marker);
       actor.marker = marker;
     }
+  }
+
+  setDeploymentGhost(point?: Point, allowed = true) {
+    if (!this.deploymentGhost && point) {
+      const preview = new Surface();
+      const blocked = new Surface();
+      preview.ribbon(joinRing(ring(2.9, 14)), 0.22, 0.46, ivory);
+      preview.ribbon(joinRing(ring(1.95, 4)), 0.08, 0.46, '#E2B56D');
+      blocked.ribbon(joinRing(ring(2.9, 14)), 0.22, 0.46, '#F2A18F');
+      for (let index = -3; index <= 3; index += 1) {
+        const x = index * 0.55;
+        blocked.ribbon([[x - 1.09, -1.02], [x + 1.09, 1.02]], 0.13, 0.46, '#D88D72');
+      }
+      this.deploymentGhost = { preview: preview.mesh('Tentative deployment', this.scene, this.material),
+        blocked: blocked.mesh('Deployment outside accessible terrain', this.scene, this.material) };
+    }
+    if (!this.deploymentGhost) return;
+    const { preview, blocked } = this.deploymentGhost;
+    preview.setEnabled(!!point && allowed);
+    blocked.setEnabled(!!point && !allowed);
+    if (point) (allowed ? preview : blocked).position.set(point[0], boardSurfaceHeight(point), -point[1]);
   }
 
   setRoute(points: readonly Point[] | undefined, campaign: boolean) {
@@ -274,14 +374,16 @@ export class Actors {
       for (let dot = 0; dot < skips; dot += 1) {
         const fraction = dot / skips;
         const point: Point = [from[0] + (to[0] - from[0]) * fraction, from[1] + (to[1] - from[1]) * fraction];
-        surface.disc(point, radius * 1.28, 0.48, '#665436', 6);
-        surface.disc(point, radius, 0.49, ivory, 6);
+        const elevation = boardSurfaceHeight(point);
+        surface.disc(point, radius * 1.28, elevation + 0.48, '#665436', 6);
+        surface.disc(point, radius, elevation + 0.49, ivory, 6);
       }
     }
     const target = points[points.length - 1];
+    const height = boardSurfaceHeight(target) + 0.51;
     const marker = ring(radius * 3.5, 4).map(([x, y]) => offset(target, x, y));
-    surface.ribbon(joinRing(marker), radius * 0.46, 0.51, ivory);
-    surface.disc(target, radius, 0.51, '#E2B161', 6);
+    surface.ribbon(joinRing(marker), radius * 0.46, height, ivory);
+    surface.disc(target, radius, height, '#E2B161', 6);
     this.route = surface.mesh('planned path', this.scene, this.material);
   }
 
@@ -316,27 +418,60 @@ export class Actors {
     this.tradeRoute = surface.mesh('shipping lane', this.scene, this.material);
   }
 
-  frame(delta: number, paused: boolean) {
+  private updateDetail(actor: Actor, pixels: number) {
+    if (!actor.model || !actor.matrices || actor.marker.unitType === 'R' || actor.marker.unitType === 'S') return;
+    const isNear = actor.model === actor.nearModel;
+    const near = isNear ? pixels >= 24 : pixels > 32;
+    if (isNear === near) return;
+    if (near && !actor.nearModel) {
+      actor.nearModel = model(actor.marker, this.scene, this.material, true);
+      actor.nearModel.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);
+    }
+    actor.model.setEnabled(false);
+    actor.model = near ? actor.nearModel : actor.distantModel;
+    actor.lastPose = undefined;
+  }
+
+  frame(delta: number, paused: boolean, inView: (point: Point) => boolean, pixels: number) {
     let needsAnimation = false;
     for (const actor of this.items.values()) {
-      const { marker, badge, model, matrices, capacity } = actor;
+      const { marker, badge, matrices, capacity, wake } = actor;
       const point = markerPoint(marker);
-      const moving = !!(model && marker.moving && !paused);
+      const moving = !!((actor.model || wake) && marker.moving && !paused);
       const blend = moving ? Math.min(1, delta * 28) : 1;
-      actor.point = [actor.point[0] + (point[0] - actor.point[0]) * blend, actor.point[1] + (point[1] - actor.point[1]) * blend];
-      badge.position.set(actor.point[0], 0, -actor.point[1]);
-      if (marker.kind === 'fleet' && marker.heading !== undefined) badge.rotation.y = marker.heading;
-      const alive = marker.kind !== 'unit' || (marker.strength ?? 100) > 0;
-      badge.setEnabled(alive);
-      if (!model || !matrices) continue;
-      model.setEnabled(alive);
-      if (!alive) continue;
-      needsAnimation ||= moving;
-      if (moving) actor.phase += delta * 12;
+      actor.point = travelPoint(actor, delta, paused, point) ??
+        [actor.point[0] + (point[0] - actor.point[0]) * blend, actor.point[1] + (point[1] - actor.point[1]) * blend];
       const heading = marker.heading ?? actor.heading;
       const turn = Math.atan2(Math.sin(heading - actor.heading), Math.cos(heading - actor.heading));
       actor.heading += turn * blend;
+      const elevation = marker.kind === 'fleet' ? 0 : boardSurfaceHeight(actor.point);
+      badge.position.set(actor.point[0], elevation, -actor.point[1]);
+      if (marker.kind === 'fleet' && marker.heading !== undefined) badge.rotation.y = actor.heading;
+      const alive = (marker.strength ?? 100) > 0 || (!actor.model && !wake);
+      const visible = alive && ((!actor.model && !wake) || inView(actor.point));
+      badge.setEnabled(visible);
+      needsAnimation ||= (moving && visible) || !!actor.travel;
+      if (wake) {
+        const strength = actor.wakeStrength ?? 0;
+        actor.wakeStrength = paused ? strength : moving ? Math.min(0.82, strength + delta * 5) : Math.max(0, strength - delta * 2.9);
+        wake.setEnabled(visible && actor.wakeStrength > 0);
+        if (wake.isEnabled()) {
+          wake.position.copyFrom(badge.position);
+          wake.rotation.y = actor.heading;
+          wake.visibility = actor.wakeStrength;
+          needsAnimation ||= !paused;
+        }
+      }
+      if (visible) this.updateDetail(actor, pixels);
+      const model = actor.model;
+      if (!model || !matrices) continue;
+      if (moving) actor.phase += delta * 12;
+      model.setEnabled(visible);
+      if (!visible) continue;
       const count = Math.min(capacity, Math.max(1, Math.ceil((marker.strength ?? 100) * capacity / 100)));
+      const pose = [actor.point[0], actor.point[1], actor.heading, actor.phase, count, !!marker.moving];
+      if (actor.lastPose?.every((value, index) => value === pose[index])) continue;
+      actor.lastPose = pose;
       const columns = Math.min(capacity, marker.unitType === 'P' ? 6 : 5);
       const rows = Math.ceil(capacity / columns);
       const spacing = marker.unitType === 'P' ? 0.87 : 0.94;
@@ -349,7 +484,7 @@ export class Actors {
         const wave = Math.sin(actor.phase + index * 2.39);
         const pitch = marker.moving ? wave * 0.09 : 0.02;
         const height = 0.18 + (marker.moving ? Math.abs(wave) * 0.14 : 0);
-        this.position.set(x + column * cos - row * sin, height, -y - column * sin - row * cos);
+        this.position.set(x + column * cos - row * sin, height + elevation, -y - column * sin - row * cos);
         Quaternion.RotationYawPitchRollToRef(actor.heading, pitch, 0, this.rotation);
         Matrix.ComposeToRef(this.scale, this.rotation, this.position, this.matrix);
         this.matrix.copyToArray(matrices, index * 16);

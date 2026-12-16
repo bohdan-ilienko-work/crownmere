@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import {
-  AGREEMENTS, agreementAvailability, availableSkills, calculateTrade, cityCount, diplomaticStatus,
-  evaluateAgreement, getDiplomaticPair, HERO_TRAITS, heroAvailability, heroRank, relationship, realmPorts, warAvailability,
+  AGREEMENTS, agreementAvailability, availableSkills, cityCount, diplomaticStatus,
+  evaluateAgreement, getDiplomaticPair, HERO_TRAITS, heroAvailability, heroBattleEffects, heroRank, heroSight, LAND_UNITS,
+  NAVAL_SHIPS, relationship, realmAgreementForecast, warAvailability,
 } from "@crownmere/simulation";
 import type { Agreement, Hero, HeroBranch, RealmState } from "@crownmere/simulation";
 import { Button, Crest, Dialog, factionName } from "./ui";
@@ -50,64 +51,84 @@ export function Council({ realm, send, close, target }: {
   const pair = getDiplomaticPair(realm.diplomacy, player, picked);
   const canAct = realm.turn === player && realm.phase === "orders";
   const canOffer = canAct && !realm.firstOrder;
-  const openPorts = useMemo(() => {
-    const ports = realmPorts(realm);
-    const hostile = (a: number, b: number) => diplomaticStatus(realm.diplomacy, a, b) === "war";
-    return Object.fromEntries(realm.factions.map(({ id }) => [
-      id, calculateTrade(id, ports, realm.fleets, hostile, realm.blockades).voyages.filter(({ income }) => income > 0).length,
-    ]));
-  }, [realm]);
-  const forecast = draft ? evaluateAgreement(realm.diplomacy, picked, player, draft, {
-    openPorts, otherCities: cityCount(realm, player), underSiege: realm.cities.some((city) => city.owner === picked && city.siegeArmyId !== null),
-  }) : null;
+  const forecast = useMemo(() => draft ? evaluateAgreement(realm.diplomacy, picked, player, draft,
+    realmAgreementForecast(realm, picked, player, draft)) : null, [draft, picked, player, realm]);
   const memories = realm.diplomacy.memories.filter(({ from, to }) => from === picked && to === player);
   const warOption = warAvailability(realm.diplomacy, player, picked);
 
-  return <Dialog title="Совет у Маяка" onClose={close} wide>
-    {!others.length ? <p>Другие державы выбыли. Удерживайте десять городов до пятого огня.</p> : <div className="council-grid">
-      <nav className="council-nations" aria-label="Державы">
-        {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id} onClick={() => { setPicked(other.id); setDraft(null); setWar(false); }}>
-          <Crest id={other.id} /><span><b>{factionName(other.id)}</b><small>{statusNames[diplomaticStatus(realm.diplomacy, player, other.id)]} · {cityCount(realm, other.id)} г. · {other.streak}/5</small></span>
+  const targetStatus = diplomaticStatus(realm.diplomacy, player, picked);
+  const targetRealm = others.find(({ id }) => id === picked);
+  const offers = AGREEMENTS.filter((agreement) => targetStatus === "war"
+    ? agreement === "peace" || agreement === "truce" : agreement !== "peace" && agreement !== "truce");
+  const warClosed = !canAct || (!warOption.ok && warOption.reason !== "confirm-breach");
+  const terms: Partial<Record<Agreement, string>> = {
+    trade: "По +8 золота каждой державе при открытом рейсе у обеих сторон. Выплата начнётся со следующей ведомости.",
+    nonaggression: "Враждебный приказ потребует отдельного объявления войны и разрыва договора.",
+    passage: "Обе державы могут вести армии через земли друг друга.",
+    alliance: "При новом нападении можно призвать союзника на защиту.",
+    peace: "Взаимные осады и блокады прекращаются сразу.",
+    truce: "Взаимные осады и блокады прекращаются. Перемирие защищает стороны три раунда.",
+  };
+
+  return <Dialog title={war ? "Объявление войны" : draft ? agreementNames[draft] : "Совет у Маяка"} onClose={close} compact
+    footer={war ? <>
+      <Button onClick={() => setWar(false)}>Назад</Button>
+      <Button primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) setWar(false); }}>Подтвердить войну</Button>
+    </> : draft ? <>
+      <Button onClick={() => setDraft(null)}>Назад</Button>
+      <Button primary disabled={!canOffer} onClick={() => { if (send({ type: "offer", target: picked, treaty: draft })) setDraft(null); }}>Предложить</Button>
+    </> : undefined}>
+    {!targetRealm ? <p>Другие державы выбыли. Удерживайте десять городов до пятого огня.</p> : <>
+      {!draft && !war && others.length > 1 && <nav className="council-tabs" aria-label="Державы">
+        {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id}
+          onClick={() => { setPicked(other.id); setDraft(null); setWar(false); }}>
+          <Crest id={other.id} /><span>{factionName(other.id)}</span>
         </Button>)}
-      </nav>
-      <section className="council-pane">
-        <h3>{factionName(picked)}</h3>
-        <dl className="realm-data">
-          <div><dt>К нам</dt><dd>{relationship(realm.diplomacy, picked, player)}</dd></div>
-          <div><dt>Наше отношение</dt><dd>{relationship(realm.diplomacy, player, picked)}</dd></div>
-          {pair?.truceThrough !== undefined && <div><dt>Перемирие до раунда</dt><dd>{pair.truceThrough}</dd></div>}
+      </nav>}
+      <div className="council-identity">
+        <Crest id={picked} size="large" />
+        <div><h3>{factionName(picked)}</h3><span>{statusNames[targetStatus]} · {cityCount(realm, picked)} г. · {targetRealm.streak}/5 огней</span></div>
+        {pair?.truceThrough !== undefined && <span className="council-truce">До раунда {pair.truceThrough}</span>}
+      </div>
+      {war ? <div className="council-confirm">
+        <p>Гостевые армии покинут чужие владения. Защищающаяся держава получит право призвать союзника.</p>
+        {pair?.treaties.length ? <ul>
+          {pair.treaties.map(({ kind }) => <li key={kind}>Договор «{agreementNames[kind]}» будет расторгнут.</li>)}
+        </ul> : <p>После подтверждения атака и блокада потребуют отдельных приказов.</p>}
+      </div> : draft && forecast ? <div className="council-draft">
+        <p>{terms[draft]}</p>
+        <div className="council-score" role="status" aria-label={`Оценка ответа ${forecast.score}, порог 10`}>
+          <b>{forecast.score}</b><span>{forecast.accepted ? "Вероятно согласятся" : "Вероятно откажут"}<small>Порог согласия · 10</small></span>
+        </div>
+        <dl className="council-stats">
+          <div><dt>Отношение</dt><dd>{forecast.attitude}</dd></div><div><dt>Интерес</dt><dd>{forecast.interest}</dd></div>
+          <div><dt>Поправка лидера</dt><dd>{forecast.leaderPenalty}</dd></div>
         </dl>
-        {memories.length > 0 && <details><summary>Память об обещаниях</summary>
+        {!canOffer && <p>Отправить предложение можно до первого приказа в свой ход.</p>}
+      </div> : <>
+        <dl className="council-stats">
+          <div><dt>Отношение к нам</dt><dd>{relationship(realm.diplomacy, picked, player)}</dd></div>
+          <div><dt>Наше отношение</dt><dd>{relationship(realm.diplomacy, player, picked)}</dd></div>
+        </dl>
+        {memories.length > 0 && <details className="council-memory"><summary>Память об обещаниях</summary>
           <ul className="journal-list">{memories.map((entry) => <li key={entry.id}>{memoryNames[entry.kind]} {entry.amount > 0 ? "+" : ""}{entry.amount} · до {entry.through}</li>)}</ul>
         </details>}
         {pair?.treaties.map((treaty) => <div className="treaty-row" key={treaty.kind}>
           <div>{agreementNames[treaty.kind]}<small>{treaty.terminatesAfter ? `Окончание после раунда ${treaty.terminatesAfter}` : `Ратифицирован в раунде ${treaty.signedRound}`}</small></div>
-          <Button disabled={!canAct || treaty.terminatesAfter !== undefined} onClick={() => send({ type: "terminate-treaty", target: picked, treaty: treaty.kind })}>Уведомить</Button>
+          <Button disabled={!canAct || treaty.terminatesAfter !== undefined}
+            onClick={() => send({ type: "terminate-treaty", target: picked, treaty: treaty.kind })}>Уведомить</Button>
         </div>)}
-        {!war && <div className="treaty-picks">
-          {AGREEMENTS.filter((agreement) => pair?.status === "war" ? agreement === "peace" || agreement === "truce" : agreement !== "peace" && agreement !== "truce").map((agreement) => {
+        <div className="treaty-picks" aria-label="Договоры">
+          {offers.map((agreement) => {
             const available = agreementAvailability(realm.diplomacy, player, picked, agreement);
-            return <Button key={agreement} title={available.reason && decisionText[available.reason]} aria-pressed={draft === agreement}
-              disabled={!available.ok} onClick={() => setDraft(agreement)}>{agreementNames[agreement]}</Button>;
+            return <Button key={agreement} title={available.reason && decisionText[available.reason]} disabled={!available.ok}
+              onClick={() => setDraft(agreement)}>{agreementNames[agreement]}</Button>;
           })}
-        </div>}
-        {draft && forecast && !war && <section className="council-preview">
-          <b>{agreementNames[draft]}</b>
-          <p>Расчёт ответа {forecast.score} из 10. Отношение {forecast.attitude}, интерес {forecast.interest}, поправка лидера {forecast.leaderPenalty}.</p>
-          {draft === "trade" && <p>+8 золота каждой державе при открытом рейсе у обеих сторон. Первое возможное начисление — следующая ведомость каждой стороны.</p>}
-          {!canOffer && <p>Предложение можно отправить до первого приказа в свой ход.</p>}
-          <Button primary disabled={!canOffer} onClick={() => { if (send({ type: "offer", target: picked, treaty: draft })) setDraft(null); }}>Предложить</Button>
-        </section>}
-        {war ? <section className="council-preview">
-          <b>Объявить войну державе «{factionName(picked)}»?</b>
-          <p>{pair?.treaties.length ? `Прекратятся договоры: ${pair.treaties.map(({ kind }) => agreementNames[kind]).join(", ")}.`
-            : "Полевые группы получат право начать враждебные действия. Возможен призыв оборонительного союза."}</p>
-          <div className="setup-row"><Button onClick={() => setWar(false)}>Отменить</Button>
-            <Button primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) setWar(false); }}>Подтвердить войну</Button></div>
-        </section> : <Button disabled={!canAct || (!warOption.ok && warOption.reason !== "confirm-breach")} title={warOption.reason && decisionText[warOption.reason]}
-          onClick={() => { setWar(true); setDraft(null); }}>Объявить войну</Button>}
-      </section>
-    </div>}
+        </div>
+        <Button className="council-war" disabled={warClosed} title={warOption.reason && decisionText[warOption.reason]}
+          onClick={() => setWar(true)}>Объявить войну</Button>
+      </>}
+    </>}
   </Dialog>;
 }
 
@@ -145,6 +166,16 @@ export function Commander({ hero, realm, send, close }: {
   const ownTurn = realm.factions.find(({ id }) => id === hero.factionId)?.turns ?? 0;
   const availability = heroAvailability(hero, ownTurn);
   const branchName = (branch: HeroBranch) => branch === "logistics" ? "Логистика" : hero.profession === "admiral" ? "Море" : "Командование";
+  const army = realm.armies.find(({ id }) => id === hero.groupId);
+  const fleet = realm.fleets.find(({ id }) => id === hero.groupId);
+  const fieldUnit = army?.units[0];
+  const ship = fleet?.ships[0];
+  const name = fieldUnit ? LAND_UNITS[fieldUnit.kind].name : ship ? NAVAL_SHIPS[ship.kind].name : null;
+  const previewHero = planned ? { ...hero, skills: { ...hero.skills, [planned]: hero.skills[planned] + 1 } } : null;
+  const sample = { strength: fieldUnit?.strength ?? ship?.condition ?? 100, morale: fieldUnit && LAND_UNITS[fieldUnit.kind].morale, defendingHome: true };
+  const currentEffects = heroBattleEffects(hero, sample);
+  const nextEffects = heroBattleEffects(previewHero, sample);
+  const baseSight = hero.profession === "admiral" ? 60 : hero.factionId === 4 ? 54 : 48;
 
   return <Dialog title={hero.name} onClose={close}>
     <div className="hero-header"><Crest id={hero.factionId} size="large" /><div>
@@ -166,6 +197,11 @@ export function Commander({ hero, realm, send, close }: {
         {step < hero.skills[branch] ? "✓ " : ""}{["I", "II", "III"][step]}</Button>)}</div>
     </div>)}
     {planned && <div className="council-preview"><p>{skillEffects[planned === "logistics" ? "logistics" : hero.profession][hero.skills[planned]]}</p>
+      {previewHero && <dl className="realm-data">
+        {name && currentEffects.morale !== nextEffects.morale && <div><dt>{name} · мораль</dt><dd>{currentEffects.morale} → {nextEffects.morale}</dd></div>}
+        {name && currentEffects.shield !== nextEffects.shield && <div><dt>{name} · щит в обороне</dt><dd>{currentEffects.shield} → {nextEffects.shield}</dd></div>}
+        {heroSight(hero, baseSight) !== heroSight(previewHero, baseSight) && <div><dt>Радиус обзора</dt><dd>{heroSight(hero, baseSight)} → {heroSight(previewHero, baseSight)}</dd></div>}
+      </dl>}
       <Button primary disabled={!canLearn} onClick={() => { if (send({ type: "learn-skill", heroId: hero.id, branch: planned })) setPlanned(null); }}>Выучить ступень</Button></div>}
   </Dialog>;
 }

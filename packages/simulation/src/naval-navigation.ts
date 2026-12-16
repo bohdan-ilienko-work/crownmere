@@ -12,7 +12,7 @@ const EPSILON = 1e-8;
 export const NAVAL_SHIPS = {
   boat: { name: 'Лодка', gold: 65, reserves: 6, upkeep: 4, speed: 14, weight: 1, pressure: 5 },
   barge: { name: 'Баржа', gold: 100, reserves: 10, upkeep: 7, speed: 10, weight: 2, pressure: 4 },
-  swift: { name: 'Стриж', gold: 85, reserves: 6, upkeep: 6, speed: 22, weight: 1, pressure: 3 },
+  swift: { name: 'Стриж', gold: 85, reserves: 8, upkeep: 6, speed: 22, weight: 1, pressure: 3 },
 } as const;
 
 export type ShipKind = keyof typeof NAVAL_SHIPS;
@@ -26,6 +26,7 @@ export interface Ship {
 export interface Fleet {
   id: string;
   faction: number;
+  held?: true;
   position: Point;
   movement: number;
   retreated: boolean;
@@ -123,7 +124,7 @@ function clipFleetRoute(fleet: Fleet, route: LandRoute, options: WaterRouteOptio
 }
 
 export function planFleetMarch(fleet: Fleet, target: Point, options: WaterRouteOptions = {}): FleetMarch | null {
-  if (!fleet.ships.length || fleet.movement <= 0 || distance(fleet.position, target) < EPSILON) return null;
+  if (fleet.held || !fleet.ships.length || fleet.movement <= 0 || distance(fleet.position, target) < EPSILON) return null;
   const route = findWaterRoute(fleet.position, target, { ...options, allowExit: true });
   return route ? clipFleetRoute(fleet, route, options) : null;
 }
@@ -134,7 +135,7 @@ function rotate([x, z]: Point, degrees: number): Point {
 }
 
 export function planFleetApproach(fleet: Fleet, target: Point, options: WaterRouteOptions = {}): FleetMarch | null {
-  if (!fleet.ships.some(({ condition }) => condition > 0) || !Number.isFinite(waterCost(target))) return null;
+  if (fleet.held || !fleet.ships.some(({ condition }) => condition > 0) || !Number.isFinite(waterCost(target))) return null;
   if (distance(fleet.position, target) <= FLEET_CONTACT_RANGE + EPSILON && Number.isFinite(waterLineCost(fleet.position, target))) {
     return { route: { points: [fleet.position], cost: 0, segmentCosts: [] }, stop: fleet.position, movement: fleet.movement };
   }
@@ -154,7 +155,8 @@ export function planFleetApproach(fleet: Fleet, target: Point, options: WaterRou
   return best ? clipFleetRoute(fleet, best, options) : null;
 }
 
-export function fleetRetreat(fleet: Fleet, opponentPosition: Point, options: WaterRouteOptions = {}): Point | null {
+function* legalFleetRetreats(fleet: Fleet, opponentPosition: Point, options: WaterRouteOptions): Generator<Point, void> {
+  if (fleet.held) return;
   const axis = distance(opponentPosition, fleet.position) > EPSILON
     ? direction(opponentPosition, fleet.position)
     : direction([0, 0], options.approach ?? [1, 0]);
@@ -164,10 +166,17 @@ export function fleetRetreat(fleet: Fleet, opponentPosition: Point, options: Wat
       const finish = add(fleet.position, scale(rotate(axis, degrees), NAVAL_RETREAT_DISTANCE));
       if (unavailableStop(finish, restrictions)) continue;
       if (restrictions.blocked.some((point) => distance(point, finish) < FLEET_CONTACT_RANGE - EPSILON)) continue;
-      if (Number.isFinite(waterLineCost(fleet.position, finish, restrictions))) return finish;
+      if (Number.isFinite(waterLineCost(fleet.position, finish, restrictions))) yield finish;
     }
   }
-  return null;
+}
+
+export function fleetRetreat(fleet: Fleet, opponentPosition: Point, options: WaterRouteOptions = {}): Point | null {
+  return legalFleetRetreats(fleet, opponentPosition, options).next().value ?? null;
+}
+
+export function fleetRetreatOptions(fleet: Fleet, opponentPosition: Point, options: WaterRouteOptions = {}): Point[] {
+  return [...legalFleetRetreats(fleet, opponentPosition, options)];
 }
 
 export function nearestFreeWater(position: Point, options: WaterRouteOptions = {}): Point | null {
@@ -182,11 +191,11 @@ export function nearestFreeWater(position: Point, options: WaterRouteOptions = {
 }
 
 export function fleetDockedAt(fleet: Fleet, dock: Point): boolean {
-  return distance(fleet.position, dock) < EPSILON;
+  return !fleet.held && distance(fleet.position, dock) < EPSILON;
 }
 
 export function navalContact(attacker: Fleet, defender: Fleet, atWar: NavalRelationship): boolean {
-  return attacker.faction !== defender.faction && atWar(attacker.faction, defender.faction)
+  return !attacker.held && !defender.held && attacker.faction !== defender.faction && atWar(attacker.faction, defender.faction)
     && attacker.ships.some(({ condition }) => condition > 0) && defender.ships.some(({ condition }) => condition > 0)
     && distance(attacker.position, defender.position) <= FLEET_CONTACT_RANGE + EPSILON
     && Number.isFinite(waterLineCost(attacker.position, defender.position));
@@ -196,7 +205,7 @@ export function clearInvalidBlockades(blockades: readonly Blockade[], ports: rea
   return blockades.filter(({ portId, fleetId }) => {
     const fleet = fleets.find(({ id }) => id === fleetId);
     const port = ports.find(({ id }) => id === portId);
-    return fleet && port && fleet.ships.some(({ condition }) => condition > 0)
+    return fleet && port && !fleet.held && fleet.ships.some(({ condition }) => condition > 0)
       && (port.owner === null || (port.owner !== fleet.faction && atWar(fleet.faction, port.owner)))
       && distance(fleet.position, port.dock) <= FLEET_CONTACT_RANGE + EPSILON
       && Number.isFinite(waterLineCost(fleet.position, port.dock));
@@ -208,7 +217,7 @@ export function canBlockade(
   fleets: readonly Fleet[], blockades: readonly Blockade[] = [], freeAfterBattle = false,
 ): string | null {
   if (owner === fleet.faction || (owner !== null && !atWar(fleet.faction, owner))) return 'Блокада доступна только против нейтралов или противника.';
-  if (!fleet.ships.some(({ condition }) => condition > 0)) return 'Для блокады нужен флот.';
+  if (fleet.held || !fleet.ships.some(({ condition }) => condition > 0)) return 'Для блокады нужен действующий флот.';
   if (!freeAfterBattle && fleet.movement < FLEET_CONTACT_COST) return 'Для блокады нужно 10 ОП.';
   if (distance(fleet.position, port.dock) > FLEET_CONTACT_RANGE + EPSILON || !Number.isFinite(waterLineCost(fleet.position, port.dock))) {
     return 'Подойдите по воде на расстояние до 8 шагов от причала.';
@@ -268,7 +277,7 @@ export function calculateTrade(
 ): TradeIncome {
   const activeBlockades = clearInvalidBlockades(blockades, ports, fleets, atWar);
   function voyagesFor(owner: number): TradeVoyage[] {
-    const blocked = fleets.filter((fleet) => fleet.ships.some(({ condition }) => condition > 0) && atWar(owner, fleet.faction))
+    const blocked = fleets.filter((fleet) => !fleet.held && fleet.ships.some(({ condition }) => condition > 0) && atWar(owner, fleet.faction))
       .map(({ position }) => position).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     return ports.filter((port) => port.owner === owner).map((port) => {
       if (activeBlockades.some(({ portId }) => portId === port.id)) {

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
   BATTLE_TICK_MS, LAND_UNITS, NAVAL_SHIPS, tacticalToWorld, worldToTactical,
@@ -10,6 +10,7 @@ import { Icon, unitIcon } from "../icons";
 import { Board } from "../view/Board";
 import type { BoardMarker, BoardSelection } from "../view/Board";
 import { Button, Crest, Dialog, factionColor, factionName } from "./ui";
+import { cue } from "./audio";
 
 export type Combat =
   | { kind: "land"; state: BattleState; stage: "deployment" | "active"; auto: boolean }
@@ -78,23 +79,43 @@ export interface CombatControls {
   message: (value: string, ok?: boolean) => void;
 }
 
-export function CombatView({ combat, location, controls, notice, reducedMotion, highQuality }: {
+const selectionPrefix = "crownmere.combat-selection";
+
+function readSelection(key: string) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(selectionPrefix) ?? "{}");
+    const selection = stored?.key === key ? stored.picked : null;
+    return Array.isArray(selection) && selection.every((id) => typeof id === "string")
+      ? { picked: selection as string[], grouping: stored.grouping === true }
+      : { picked: null, grouping: false };
+  } catch {
+    return { picked: null, grouping: false };
+  }
+}
+
+export function CombatView({ combat, location, controls, notice, reducedMotion, highQuality, player, campaignId, tutorialHint }: {
   combat: Combat;
   location: CombatLocation;
   controls: CombatControls;
   notice: string;
   reducedMotion: boolean;
   highQuality: boolean;
+  player: number;
+  campaignId?: string;
+  tutorialHint?: { text: string; dismiss(): void; disable(): void };
 }) {
-  const [picked, setPicked] = useState<string[] | null>(null);
-  const [grouping, setGrouping] = useState(false);
+  const selectionKey = `${campaignId ?? "local"}/${combat.state.id}`;
+  const [remembered] = useState(() => readSelection(selectionKey));
+  const [picked, setPicked] = useState<string[] | null>(remembered.picked);
+  const [grouping, setGrouping] = useState(remembered.grouping);
   const [tool, setTool] = useState<OrderTool | null>(null);
   const [confirm, setConfirm] = useState(false);
   const cardGesture = useRef<{ pointer: number; x: number; y: number; ids: Set<string>; moved: boolean } | null>(null);
   const suppressCardClick = useRef(false);
   const units = unitList(combat);
   const friendly = units.filter((unit) => unit.side === location.playerSide);
-  const selection = picked ?? friendly.filter((unit) => unit.strength > 0 && unit.morale !== 0).slice(0, 1).map(({ id }) => id);
+  const living = friendly.filter((unit) => unit.strength > 0 && unit.morale !== 0);
+  const selection = picked?.filter((id) => living.some((unit) => unit.id === id)) ?? living.slice(0, 1).map(({ id }) => id);
   const selected = friendly.find((unit) => selection.includes(unit.id));
   const field = location.field;
   const deploying = combat.stage === "deployment";
@@ -103,8 +124,15 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const stage = combat.auto ? "Авторасчёт" : deploying ? "Расстановка" : controls.playing ? "Бой" : "Пауза";
   const gateStrength = combat.kind === "land" && location.gate ? combat.state.gateStrength : null;
 
+  useEffect(() => {
+    if (!picked) return;
+    try { localStorage.setItem(selectionPrefix, JSON.stringify({ key: selectionKey, picked, grouping })); }
+    catch { /* Selection can still be used during this session. */ }
+  }, [selectionKey, picked, grouping]);
+
   function choose(id: string) {
     setPicked(grouping ? selection.includes(id) ? selection.filter((value) => value !== id) : [...selection, id] : [id]);
+    cue("selected", player, id);
     controls.message("");
   }
 
@@ -141,7 +169,10 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       : controls.landOrder(selection, value as BattleOrder);
     controls.message(accepted ? selection.length > 1 ? `Приказ принят · ${accepted}/${selection.length}.` : "Приказ принят."
       : "Приказ недоступен. Проверьте цель и путь.", accepted > 0);
-    if (accepted) setTool(null);
+    if (accepted) {
+      setTool(null);
+      tutorialHint?.dismiss();
+    }
   }
 
   function mapSelect({ point, markerId }: BoardSelection) {
@@ -186,11 +217,12 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const modeName = water ? "Морской бой" : gateStrength !== null ? "Штурм" : "Полевой бой";
   const courtTicks = combat.kind === "land" ? combat.state.courtyardTicks : 0;
 
-  return <section className="realm-combat" aria-label="Поле сражения">
+  return <section className={`realm-combat${reducedMotion && !combat.state.result ? " realm-combat-dissolve" : ""}`} aria-label="Поле сражения">
     <div className="realm-combat-board">
       <Board mode="battle" viewKey={`realm/battle/${combat.state.id}`} bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
         markers={markers} route={planned} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
         renderProfile={highQuality ? "high" : "basic"} adaptiveQuality
+        pickMode={tool === "move" || tool === "deploy" ? "point" : "markers"}
         dragDeployment={deploying && tool === "deploy"}
         onDeploy={deploying && tool === "deploy" && !combat.auto ? ({ markerId, point }) => {
           if (!markerId || !friendly.some(({ id }) => id === markerId)) return;
@@ -199,6 +231,10 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
           controls.message(placed ? "Расстановка подтверждена." : "Не хватает места или нет прохода к этой точке.", placed);
         } : undefined} />
     </div>
+    {tutorialHint && <aside className="realm-hint realm-battle-hint">
+      <b>Первый колокол</b><p>{tutorialHint.text}</p>
+      <Button onClick={tutorialHint.dismiss}>Понятно</Button><Button onClick={tutorialHint.disable}>Без подсказок</Button>
+    </aside>}
     <div className="combat-top">
       <div className="combat-objective">
         <b>{location.label}</b><span>{modeName} · {stage}</span>

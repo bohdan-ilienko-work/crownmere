@@ -1,18 +1,19 @@
 import type { Point } from './atlas';
 import { autoResolveBattle } from './battle';
 import type { BattleState } from './battle';
-import { advanceDiplomacy, recordBlockade, recordCapture } from './diplomacy';
+import { advanceDiplomacy, recordCapture } from './diplomacy';
 import { awardBattleExperience, heroBattleEffects, heroForGroup } from './heroes';
-import { applyNavalResult, autoResolveNavalBattle, canBlockade, fleetRetreat, nearestFreeWater, prepareNavalEncounter } from './naval';
+import { applyNavalResult, autoResolveNavalBattle, canBlockade, fleetRetreat, fleetRetreatOptions, prepareNavalEncounter } from './naval';
 import type { Fleet, NavalBattleResult, Ship } from './naval';
 import { atWar, cityCount, distance, landRetreatOptions, prepareRealmLandBattle, province, realmBattleTerrain, realmFaction } from './realm-land';
-import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGarrison, noteRealm, realmPorts, removeRealmArmy, removeRealmFleet } from './realm-turn';
+import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGarrison, noteRealm, noteRealmBlockade,
+  realmPorts, relocateRealmPortFleet, removeRealmArmy, removeRealmFleet } from './realm-turn';
 import type { RealmArmy, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
 
 export function captureRealmCity(state: RealmState, city: RealmCity, attacker: RealmArmy, eventId: string): void {
   const previous = city.owner;
   const occupant = state.armies.find(({ id }) => id === city.armyId);
-  if (occupant) retreatAfterBattle(state, occupant, attacker.position, attacker.id);
+  if (occupant) retreatAfterBattle(state, occupant, attacker.position, attacker.id, true, attacker.lastApproach);
   city.owner = attacker.faction;
   city.garrison = makeGarrison(city.id, 50);
   city.armyId = null;
@@ -53,18 +54,11 @@ export function captureRealmCity(state: RealmState, city: RealmCity, attacker: R
     return;
   }
   const fleet = fleetAtPort(state, city.id, previous);
-  if (fleet) {
-    const occupied = state.fleets.filter(({ id }) => id !== fleet.id).map(({ position }) => position);
-    const position = nearestFreeWater(fleet.position, { occupied: [...occupied, fleet.position] });
-    if (position) {
-      fleet.position = position;
-      fleet.movement = 0;
-    } else removeRealmFleet(state, fleet);
-  }
+  if (fleet) relocateRealmPortFleet(state, fleet);
 }
 
-function retreatAfterBattle(state: RealmState, army: RealmArmy, opponent: Point, ignoredId: string | null, release = true): boolean {
-  const [fallback] = landRetreatOptions(state, army, opponent, ignoredId ?? undefined);
+function retreatAfterBattle(state: RealmState, army: RealmArmy, opponent: Point, ignoredId: string | null, release = true, approach?: Point): boolean {
+  const [fallback] = landRetreatOptions(state, army, opponent, ignoredId ?? undefined, approach);
   leaveRealmCity(state, army);
   clearRealmSiege(state, army);
   if (!fallback) {
@@ -105,11 +99,12 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   }
   if (attacker && (!attacker.units.length || (!won && pending.mode !== 'sortie'))) {
     if (!attacker.units.length) removeRealmArmy(state, attacker, false);
-    else retreatAfterBattle(state, attacker, pending.defenderPosition, defender?.id ?? null, false);
+    else retreatAfterBattle(state, attacker, pending.defenderPosition, defender?.id ?? null, false,
+      [-pending.battle.approach[0], -pending.battle.approach[1]]);
   }
   if (defender && (!defender.units.length || won)) {
     if (!defender.units.length) removeRealmArmy(state, defender, false);
-    else retreatAfterBattle(state, defender, pending.attackerPosition, attacker?.id ?? null, false);
+    else retreatAfterBattle(state, defender, pending.attackerPosition, attacker?.id ?? null, false, pending.battle.approach);
   }
   const attackerSurvives = Boolean(attacker && state.armies.some(({ id }) => id === attacker.id));
   const defenderSurvives = Boolean(defender && state.armies.some(({ id }) => id === defender.id));
@@ -203,6 +198,11 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
     sides: { attacker: makeSide(pending.attackerFaction, pending.attackerId), defender: makeSide(pending.defenderFaction, pending.defenderId) },
   });
   state.fleets = updated.fleets;
+  for (const blockade of updated.blockades) {
+    if (!state.blockades.some(({ portId, fleetId }) => portId === blockade.portId && fleetId === blockade.fleetId)) {
+      noteRealmBlockade(state, blockade, result.id);
+    }
+  }
   state.blockades = updated.blockades;
   state.pending = null;
   state.phase = 'orders';
@@ -215,8 +215,11 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
 }
 
 export function enterRealmNavalBattle(state: RealmState, attacker: Fleet, defender: Fleet, portId?: string): string | undefined {
+  if (attacker.held || defender.held) return 'Нет законного контакта на воде.';
+  const ownedDock = Boolean(portId && state.cities.some(({ id, owner }) => id === portId && owner === defender.faction)
+    && fleetAtPort(state, portId, defender.faction)?.id === defender.id);
   const shipShield = (fleet: Fleet) => (ship: Ship) => heroBattleEffects(heroForGroup(state.heroes, fleet.id), {
-    strength: ship.condition, defendingHome: Boolean(portId && fleet.id === defender.id && fleetAtPort(state, portId, fleet.faction)),
+    strength: ship.condition, defendingHome: ownedDock && fleet.id === defender.id,
   }).shield;
   const encounter = prepareNavalEncounter(`naval-${state.serial}`, attacker, defender, (a, b) => atWar(state, a, b), {
     portId, attackerShield: shipShield(attacker), defenderShield: shipShield(defender),
@@ -225,11 +228,13 @@ export function enterRealmNavalBattle(state: RealmState, attacker: Fleet, defend
   state.serial++;
   attacker.movement -= 10;
   const humans = attacker.faction === state.player || defender.faction === state.player;
-  const retreat = defender.retreated ? null : fleetRetreat(defender, attacker.position, {
-    blocked: state.fleets.filter(({ id, faction }) => id !== defender.id && id !== attacker.id && atWar(state, defender.faction, faction)).map(({ position }) => position),
-    occupied: state.fleets.filter(({ id }) => id !== defender.id).map(({ position }) => position),
+  const retreatRestrictions = {
+    blocked: state.fleets.filter(({ id, faction, held }) => !held && id !== defender.id && id !== attacker.id && atWar(state, defender.faction, faction)).map(({ position }) => position),
+    occupied: state.fleets.filter(({ id, held }) => !held && id !== defender.id).map(({ position }) => position),
     forbiddenDocks: realmPorts(state).filter(({ owner }) => owner !== defender.faction).map(({ dock }) => dock),
-  });
+  };
+  const canRetreat = !defender.retreated && defender.faction === state.player ? fleetRetreatOptions(defender, attacker.position, retreatRestrictions) : [];
+  const retreat = !defender.retreated && defender.faction !== state.player ? fleetRetreat(defender, attacker.position, retreatRestrictions) : null;
   const ships = (fleet: Fleet) => fleet.ships.reduce((sum, ship) => sum + ship.condition, 0);
   if (retreat && defender.faction !== state.player && ships(defender) < 0.75 * ships(attacker)) {
     defender.position = retreat;
@@ -240,13 +245,13 @@ export function enterRealmNavalBattle(state: RealmState, attacker: Fleet, defend
   }
   const pending: RealmNavalEncounter = {
     ...encounter, id: encounter.spec.id, kind: 'naval', phase: humans ? 'choice' : 'auto', attackerFaction: attacker.faction, defenderFaction: defender.faction,
-    canRetreat: defender.faction === state.player && retreat ? [retreat] : [],
+    canRetreat,
   };
   state.pending = pending;
   state.phase = 'interruption';
   if (!humans) {
     const { result } = autoResolveNavalBattle(encounter.spec);
-    if (result) return finishRealmNavalResult(state, result);
+    if (result) return finishRealmNavalResult(state, result, Boolean(portId && result.winner === 'attacker'));
   }
 }
 
@@ -259,11 +264,9 @@ function freePortAfterRetreat(state: RealmState, attackerId: string, portId?: st
     return;
   }
   fleet.movement = 0;
-  state.blockades.push({ fleetId: fleet.id, portId: port.id });
-  const city = state.cities.find(({ id }) => id === port.id);
-  if (city) city.marineBlocked = true;
-  if (port.owner !== null) recordBlockade(state.diplomacy, port.owner, fleet.faction, port.id, `retreat-${state.serial}`);
-  noteRealm(state, 'naval', `${province(port.id).name} · блокада порта.`, fleet.faction);
+  const blockade = { fleetId: fleet.id, portId: port.id };
+  state.blockades.push(blockade);
+  noteRealmBlockade(state, blockade, `retreat-${state.serial}`);
 }
 
 export function answerRealmBattle(state: RealmState, choice: 'manual' | 'auto' | 'retreat', target?: Point): string | undefined {

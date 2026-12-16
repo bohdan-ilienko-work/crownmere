@@ -60,6 +60,15 @@ describe('land combat', () => {
     expect(findBattleRoute(state, [20, 24], [120, 24], terrain)).toBeNull()
   })
 
+  it('allows a four-unit crossing but rejects a narrower cut through rock', () => {
+    const state = createBattle(field([]))
+    function pass(width: number): BattleTerrain {
+      return { costAt: ([x, z]) => x >= 60 && x <= 80 && Math.abs(z - 70) > width / 2 ? Infinity : 1 }
+    }
+    expect(findBattleRoute(state, [49, 70], [91, 70], pass(4))?.at(-1)).toEqual([91, 70])
+    expect(findBattleRoute(state, [49, 70], [91, 70], pass(3))).toBeNull()
+  })
+
   it('opens the gate after 26 seconds on four regular attacks and transfers the orders to the courtyard', () => {
     const attackerPositions = [[102, 70], [104, 65], [104, 75], [109, 77]] as const
     const attackers: BattleUnitSpec[] = attackerPositions.map((position, index) => ({
@@ -150,7 +159,53 @@ describe('land combat', () => {
     expect(deployBattleUnit(state, 'frogs', [130, 58])).toBe(false)
   })
 
-  it('reserves separate group destinations in stable ID order and preserves single moves', () => {
+  it('waits at a crowded crossing and resumes without replacing the order', () => {
+    const state = createBattle(field([
+      { id: 'mover', side: 'attacker', kind: 'L', strength: 100, position: [30, 70] },
+      { id: 'front', side: 'attacker', kind: 'L', strength: 100, position: [50, 70] },
+      { id: 'opponent', side: 'defender', kind: 'P', strength: 100, position: [190, 70] },
+    ]))
+    const corridor = { costAt: ([, z]: readonly [number, number]) => z >= 66 && z <= 74 ? 1 : Infinity }
+    expect(issueBattleOrder(state, 'mover', { type: 'move', to: [100, 70] }, corridor)).toBe(true)
+    advance(state, 75, corridor)
+    expect(state.units[0].blockedTicks).toBeGreaterThanOrEqual(20)
+    expect(state.units[0].order).toEqual({ type: 'move', to: [100, 70] })
+    expect(issueBattleOrder(state, 'front', { type: 'move', to: [115, 70] }, corridor)).toBe(true)
+    advance(state, 200, corridor)
+    expect(state.units[0]).toMatchObject({ position: [100, 70], blockedTicks: 0, order: { type: 'hold' } })
+  })
+
+  it('pauses an archer pursuit for compulsory melee, then resumes the original mark', () => {
+    const state = createBattle(field([
+      { id: 'bow', side: 'attacker', kind: 'B', strength: 100, position: [48, 70] },
+      { id: 'screen', side: 'defender', kind: 'L', strength: 100, position: [48, 78] },
+      { id: 'marked', side: 'defender', kind: 'P', strength: 100, position: [140, 70] },
+    ]))
+    expect(issueBattleOrder(state, 'bow', { type: 'attack', targetId: 'marked' })).toBe(true)
+    advance(state, 40)
+    expect(state.units[0]).toMatchObject({ position: [48, 70], facing: [0, 1], order: { type: 'attack', targetId: 'marked' } })
+    expect(state.units[1].strength).toBe(99)
+    expect(state.units[2].strength).toBe(100)
+    state.units[1].position = [100, 90]
+    advance(state, 5)
+    expect(state.units[0].position[0]).toBeGreaterThan(48)
+  })
+
+  it('holds a field defense and brings an exposed assault defender into its courtyard', () => {
+    const troops: BattleUnitSpec[] = [
+      { id: 'attacker', side: 'attacker', kind: 'L', strength: 100, position: [32, 70] },
+      { id: 'defender', side: 'defender', kind: 'P', strength: 100, position: [116, 70] },
+    ]
+    const open = createBattle(field(troops))
+    for (let tick = 0; tick < 40; tick++) stepBattle(open, undefined, ['defender'])
+    expect(open.units[1]).toMatchObject({ position: [116, 70], order: { type: 'hold' } })
+    const assault = createBattle(gateBattle(troops, 0))
+    for (let tick = 0; tick < 40; tick++) stepBattle(assault, undefined, ['defender'])
+    expect(assault.units[1].position[0]).toBeGreaterThanOrEqual(126)
+    expect(assault.units[1].order).toEqual({ type: 'hold' })
+  })
+
+  it('reserves group destinations by path cost, breaks ties by ID, and preserves single moves', () => {
     const spec = field([
       { id: 'b', side: 'attacker', kind: 'L', strength: 100, position: [30, 60] },
       { id: 'a', side: 'attacker', kind: 'P', strength: 100, position: [30, 80] },
@@ -159,8 +214,11 @@ describe('land combat', () => {
     const group = createBattle(spec)
     expect(issueGroupBattleMove(group, ['b', 'a', 'b'], [120, 65])).toBe(2)
     expect(group.pending.map(({ unitId, destination }) => [unitId, destination])).toEqual([
-      ['a', [120, 65]], ['b', [128, 65]],
+      ['b', [120, 65]], ['a', [128, 65]],
     ])
+    const tied = createBattle(spec)
+    expect(issueGroupBattleMove(tied, ['a', 'b'], [120, 70])).toBe(2)
+    expect(tied.pending[0]).toMatchObject({ unitId: 'a', destination: [120, 70] })
     const direct = createBattle(spec)
     const single = createBattle(spec)
     expect(issueBattleOrder(direct, 'a', { type: 'move', to: [120, 65] })).toBe(true)
