@@ -143,7 +143,7 @@
 .combat-tools .realm-button { min-width: 44px; width: auto; padding-inline: 7px; }
 .battle-clock-digits { padding: 4px 7px; color: var(--gold); font-variant-numeric: tabular-nums; font-size: clamp(12px, 2vw, 20px); font-weight: 700; }
 .combat-touch { position: absolute; z-index: 2; bottom: max(4px, env(safe-area-inset-bottom)); left: max(7px, env(safe-area-inset-left)); right: max(7px, env(safe-area-inset-right)); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
-.combat-touch > * { pointer-events: auto; }
+.combat-touch > .orders, .combat-touch > .unit-cards { pointer-events: auto; }
 .combat-orders, .combat-cards { max-width: 100%; }
 .combat-cards .unit-card { min-width: 63px; }
 .combat-cards .unit-card span { min-width: 0; }
