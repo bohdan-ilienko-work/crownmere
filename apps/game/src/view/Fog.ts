@@ -25,7 +25,7 @@ export function paintFog(
   context.setTransform(pixelsX / width, 0, 0, pixelsY / height, 0, 0);
   context.globalCompositeOperation = "source-over";
   context.clearRect(0, 0, width, height);
-  context.fillStyle = "rgba(12, 27, 38, .48)";
+  context.fillStyle = "rgba(12, 27, 38, .36)";
   context.fillRect(0, 0, width, height);
   context.globalCompositeOperation = "destination-out";
   for (const { point, range } of areas) {

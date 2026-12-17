@@ -1,5 +1,5 @@
 import {
-  atlas, battleWindow, cityCourtyard, findLandRoute, landCost, limitRoute,
+  atlas, battleWindow, cityCourtyard, crossings, findLandRoute, landCost, limitRoute,
   tacticalToWorld, terrainBlocksSight, willowBridge, worldToTactical,
 } from "./atlas";
 import type { Point } from "./atlas";
@@ -16,6 +16,7 @@ const HAMLET = "P02";
 export const WILLOW_TOWN = "P03";
 const CONTACT_COST = 10;
 const MAX_MOVEMENT = 100;
+const willowApproachFormation = [[60, -8], [60, 8], [78, 0], [92, 0]] as const;
 export const recruitOptions = {
   L: { gold: 55, reserves: 12, name: "Лёгкие мечники" },
   P: { gold: 65, reserves: 12, name: "Копейщики" },
@@ -31,6 +32,7 @@ const upkeep: Record<UnitKind, number> = { L: 4, P: 5, H: 8, B: 6, R: 9, S: 10 }
 export const homeCity = atlas.provinces.find(({ id }) => id === HOME)!;
 export const willowTown = atlas.provinces.find(({ id }) => id === WILLOW_TOWN)!;
 export const bridgePoint: Point = willowBridge;
+const willowSpan = crossings.find(({ center }) => center === bridgePoint)!.centerline;
 
 export interface Encounter {
   type: "bridge" | "assault";
@@ -172,14 +174,12 @@ function prepareEncounter(campaign: Campaign, type: Encounter["type"], route: Ro
   const isAssault = type === "assault";
   const place = isAssault ? willowTown.gate : bridgePoint;
   const field = battleWindow(place);
-  const road = atlas.roads.find(({ id }) => id === "R02")!;
-  const foot = road.centerline[0];
-  const far = road.centerline.at(-1)!;
+  const [foot, far] = willowSpan;
   const court = cityCourtyard(willowTown);
   const courtAxis = direction(place, [(court[2][0] + court[3][0]) / 2, (court[2][1] + court[3][1]) / 2]);
   const from = lastOutside(route.points, place, 8) ?? campaign.position;
-  const roadAxis = direction(foot, far);
-  const approach = isAssault ? courtAxis : distance(from, foot) <= distance(from, far) ? roadAxis : add([0, 0], roadAxis, -1);
+  const bridgeAxis = direction(foot, far);
+  const approach = isAssault ? courtAxis : distance(from, foot) <= distance(from, far) ? bridgeAxis : add([0, 0], bridgeAxis, -1);
   const across: Point = [-approach[1], approach[0]];
   const meet = worldToTactical(place, field);
   const fallback = lastOutside(route.points, place, 24) ??
@@ -204,9 +204,11 @@ function prepareEncounter(campaign: Campaign, type: Encounter["type"], route: Ro
     const column = index % 4;
     const file = Math.floor(index / 4);
     const directionSign = attack ? -1 : 1;
-    const depth = isAssault && !attack ? 31 : (isAssault ? 37 : 64) + file * 17;
+    const bridgeApproach = !isAssault && attack ? willowApproachFormation[column] : undefined;
+    const depth = bridgeApproach ? bridgeApproach[0] + file * 48
+      : isAssault && !attack ? 31 : (isAssault ? 37 : 64) + file * 17;
     const base = add(meet, approach, depth * directionSign);
-    const offset = (column - 1.5) * 15;
+    const offset = bridgeApproach?.[1] ?? (column - 1.5) * 15;
     let position: Point = add(base, across, isAssault && !attack ? 0 : offset);
     for (let ring = 1; ring <= 8 && !Number.isFinite(terrain.costAt(position)); ring++) {
       const along = add(base, approach, ring * 6 * directionSign);

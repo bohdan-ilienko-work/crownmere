@@ -1,5 +1,11 @@
 import type { Point, Province } from './atlas';
 
+export const northernShoreSettlements = [
+  { id: 'P48', name: 'Северный мол', sector: 2, landmassId: 'east', type: 'marketTown', gate: [838, 192], dock: [831, 152] },
+  { id: 'P49', name: 'Каменный карниз', sector: 2, landmassId: 'east', type: 'settlement', gate: [956, 254], dock: null },
+  { id: 'P50', name: 'Ольховый берег', sector: 6, landmassId: 'west', type: 'hamlet', gate: [119, 42], dock: [119, 13] },
+] satisfies readonly Omit<Province, 'unclippedLandCell'>[];
+
 export const archipelagoSettlements = [
   { id: 'P28', name: 'Вересковый порт', sector: 6, landmassId: 'west', type: 'marketTown', gate: [60, 103], dock: [15, 97] },
   { id: 'P29', name: 'Серебряный бор', sector: 6, landmassId: 'west', type: 'settlement', gate: [121, 104], dock: null },
@@ -21,6 +27,7 @@ export const archipelagoSettlements = [
   { id: 'P45', name: 'Светлый рейд', sector: 3, landmassId: 'east', type: 'marketTown', gate: [1019, 690], dock: [1019, 731] },
   { id: 'P46', name: 'Багряный берег', sector: 4, landmassId: 'east', type: 'marketTown', gate: [733, 654], dock: [702, 655] },
   { id: 'P47', name: 'Тихие кедры', sector: 4, landmassId: 'east', type: 'settlement', gate: [881, 650], dock: null },
+  ...northernShoreSettlements,
 ] satisfies readonly Omit<Province, 'unclippedLandCell'>[];
 
 export const archipelagoRoads: readonly (readonly [string, string, readonly Point[]])[] = [
@@ -56,4 +63,8 @@ export const archipelagoRoads: readonly (readonly [string, string, readonly Poin
   ['P16', 'P47', [[827, 632], [852, 648]]],
   ['P14', 'P47', [[852, 625], [872, 634]]],
   ['P47', 'P45', [[916, 656], [945, 673], [985, 687]]],
+  ['P48', 'P49', [[844, 195], [851, 198], [866, 217], [886, 226], [913, 234], [940, 244], [950, 251]]],
+  ['P49', 'P37', [[940, 263], [922, 265], [907, 275]]],
+  ['P49', 'P41', [[971, 273], [981, 290], [991, 315], [1011, 333]]],
+  ['P28', 'P50', [[51, 91], [43, 74], [46, 61], [59, 53], [84, 51], [102, 52], [111, 46]]],
 ];

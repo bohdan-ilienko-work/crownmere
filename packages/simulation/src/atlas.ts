@@ -1,6 +1,6 @@
 import source from './Crownmere-Atlas.json';
 import { archipelagoLandscape } from './archipelago-landscape';
-import { archipelagoRoads, archipelagoSettlements } from './archipelago-settlements';
+import { archipelagoRoads, archipelagoSettlements, northernShoreSettlements } from './archipelago-settlements';
 import {
   buildContinentWorld, easternFactions, previousEasternCoast, provinceLandCell, relocateEasternPoint, shippingExits,
   worldDimensions, worldIslands, type WorldLandmass,
@@ -245,14 +245,44 @@ export interface Crossing {
   costPerStep: number;
 }
 
-function localDirection(line: readonly Point[], center: Point): Point {
+function crossingVertex(line: readonly Point[], center: Point): number {
   const index = line.findIndex((point) => point[0] === center[0] && point[1] === center[1]);
   if (index < 0) throw new Error('Crossing center is missing from its centerline');
+  return index;
+}
+
+function localDirection(line: readonly Point[], center: Point): Point {
+  const index = crossingVertex(line, center);
   return unitVector(line[Math.max(0, index - 1)], line[Math.min(line.length - 1, index + 1)]);
 }
 
-function makeCrossing(kind: Crossing['kind'], center: Point, width: number, direction: Point, costPerStep: number): Crossing {
-  const overhang = tributaryWidth + 1;
+function bridgeDirection(river: Tributary, road: Road): Point {
+  const center = river.bridge.center;
+  const index = crossingVertex(river.centerline, center);
+  const incoming = unitVector(river.centerline[index - 1], center);
+  const outgoing = unitVector(center, river.centerline[index + 1]);
+  const bankToBank = normal(unitVector([0, 0], [incoming[0] + outgoing[0], incoming[1] + outgoing[1]]));
+  const roadDirection = localDirection(road.centerline, center);
+  return bankToBank[0] * roadDirection[0] + bankToBank[1] * roadDirection[1] >= 0
+    ? bankToBank : offset([0, 0], bankToBank, -1);
+}
+
+function bridgeHalfSpan(river: Tributary, direction: Point): number {
+  const wet = strip(river.centerline, tributaryWidth);
+  const across = normal(direction);
+  const { center, width } = river.bridge;
+  for (let span = tributaryWidth + 1; span <= 14; span += 0.5) {
+    const dryFootings = [-span, span].every((end) => {
+      const footing = offset(center, direction, end - Math.sign(end) * 0.75);
+      return [-width / 2, 0, width / 2].every((side) => !wet(offset(footing, across, side)));
+    });
+    if (dryFootings) return span;
+  }
+  throw new Error(`No dry bridge footing for ${river.id}`);
+}
+
+function makeCrossing(kind: Crossing['kind'], center: Point, width: number, direction: Point, costPerStep: number,
+  overhang = tributaryWidth + 1): Crossing {
   return { kind, center, width, costPerStep, centerline: [offset(center, direction, -overhang), offset(center, direction, overhang)] };
 }
 
@@ -260,11 +290,40 @@ export const crossings: readonly Crossing[] = atlas.water.tributaries.flatMap((t
   const { bridge, ford } = tributary;
   const road = atlas.roads.find(({ id }) => id === bridge.onRoad);
   if (!road) throw new Error(`Unknown bridge road ${bridge.onRoad}`);
+  const direction = bridgeDirection(tributary, road);
   return [
-    makeCrossing('bridge', bridge.center, bridge.width, localDirection(road.centerline, bridge.center), road.costPerStep),
+    makeCrossing('bridge', bridge.center, bridge.width, direction, road.costPerStep, bridgeHalfSpan(tributary, direction)),
     makeCrossing('ford', ford.center, ford.width, normal(localDirection(tributary.centerline, ford.center)), ford.costPerStep),
   ];
 });
+
+function bridgeApproach(center: Point, footing: Point, continuation: Point): Point[] {
+  const axis = unitVector(center, footing);
+  const lead = offset(footing, axis, 2.5);
+  const join = offset(center, unitVector(center, continuation), Math.min(21, distance(center, continuation) / 2));
+  const control = distance(join, lead) / 3;
+  const enter = offset(join, unitVector(join, center), control);
+  const exit = offset(lead, axis, control);
+  const bend = [0.25, 0.5, 0.75].map((t) => {
+    const alongStart = interpolate(join, enter, t);
+    const betweenControls = interpolate(enter, exit, t);
+    const alongEnd = interpolate(exit, lead, t);
+    return interpolate(interpolate(alongStart, betweenControls, t), interpolate(betweenControls, alongEnd, t), t);
+  });
+  return [join, ...bend, lead];
+}
+
+function alignBridgeRoad(road: Road, crossing: Crossing): Road {
+  const { center, centerline: [near, far] } = crossing;
+  const index = crossingVertex(road.centerline, center);
+  return { ...road, centerline: [
+    ...road.centerline.slice(0, index),
+    ...bridgeApproach(center, near, road.centerline[index - 1]),
+    near, center, far,
+    ...bridgeApproach(center, far, road.centerline[index + 1]).reverse(),
+    ...road.centerline.slice(index + 1),
+  ] };
+}
 
 export function crossingOutline(crossing: Pick<Crossing, 'centerline' | 'width'>): Point[] {
   const [a, b] = crossing.centerline;
@@ -405,20 +464,24 @@ export function worldContinentAt(point: Point): WorldLandmass | undefined {
   return worldLandmasses[landIndex(point)];
 }
 
+// The northern towns follow the established coast and foothills, so rerolling
+// the terrain survey would move unrelated ridges and woods on existing saves.
+const northernSites = new Set(northernShoreSettlements.map(({ id }) => id));
+const landscapeSurvey = atlas.provinces.filter(({ id }) => !northernSites.has(id));
 export const landscape = generateLandscape({
   width: atlas.coordinates.dimensions[0],
   height: atlas.coordinates.dimensions[1],
   lake: authored.water.lakeOuterRing,
-  roads: roadAnchors.map(({ centerline }) => centerline),
+  roads: roadAnchors.filter(({ from, to }) => !northernSites.has(from) && !northernSites.has(to)).map(({ centerline }) => centerline),
   waterways: atlas.water.tributaries.map(({ centerline }) => centerline),
-  settlements: atlas.provinces.map(({ gate }) => gate),
-  shores: atlas.provinces.flatMap(({ dock }) => dock ? [dock] : []),
+  settlements: landscapeSurvey.map(({ gate }) => gate),
+  shores: landscapeSurvey.flatMap(({ dock }) => dock ? [dock] : []),
   land: (point) => worldContinentAt(point) !== undefined,
   preserve: atlas.water.tributaries.flatMap(({ bridge, ford }) => [bridge.center, ford.center]),
   guide: archipelagoLandscape,
 });
 export const previousWorldTerrainVersion = `${atlas.version}-open-sea-3`;
-export const worldTerrainVersion = `${atlas.version}-archipelago-5`;
+export const worldTerrainVersion = `${atlas.version}-archipelago-6`;
 const rockRegions = indexRegions(landscape.crags.map(({ ring }) => ({
   points: ring, contains: polygon(ring), value: true,
 })));
@@ -438,8 +501,12 @@ const streamStrips = landscape.streams.map(({ centerline, width }) => ({
   points: centerline, margin: width / 2, contains: strip(centerline, width), value: Infinity,
 }));
 const roadObstacles = indexRegions([...riverStrips, ...streamStrips]);
-const fixedRoads = new Set(['R01', 'R03', 'R04', ...tributaries.map(({ bridge }) => bridge.onRoad)]);
+const fixedRoads = new Set(['R01', 'R03', 'R04']);
+const roadBridges = new Map(tributaries.map(({ bridge }) =>
+  [bridge.onRoad, crossings.find(({ center }) => center === bridge.center)!]));
 mappedRoads = roadAnchors.map((road) => {
+  const bridge = roadBridges.get(road.id);
+  if (bridge) return alignBridgeRoad(road, bridge);
   if (fixedRoads.has(road.id)) return road;
   const landmass = landIndex(road.centerline[0]);
   const costAt = (point: Point) => landIndex(point) !== landmass || roadObstacles(point).some((area) => area.contains(point))

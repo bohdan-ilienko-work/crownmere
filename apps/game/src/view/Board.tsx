@@ -49,7 +49,7 @@ export interface BoardProps {
   battleApproach?: BattleApproach;
   showZoomControls?: boolean;
   zoomSide?: 'left' | 'right';
-  pickMode?: 'markers' | 'point';
+  pickMode?: 'markers' | 'point' | 'none';
   onSelect: (selection: BoardSelection) => void;
   onDeploy?: (selection: BoardSelection) => void;
   dragDeployment?: boolean;
@@ -203,7 +203,7 @@ class BoardView {
     private readonly labels: Map<string, HTMLSpanElement>,
     private readonly select: (selection: BoardSelection) => void,
     private readonly deploy: (selection?: BoardSelection) => boolean,
-    private readonly pointPicking: () => boolean,
+    private readonly pickMode: () => BoardProps['pickMode'],
     private readonly showChoices: (choices: BoardChoices | null) => void,
     reportError: (message: string | null) => void,
     profile: RenderProfile,
@@ -558,8 +558,9 @@ class BoardView {
     const halfWidth = this.worldWidth / 2;
     const halfHeight = halfWidth / this.aspect();
     const clampCenter = (value: number, min: number, max: number, halfSpan: number) => {
+      // Allow the world edge to clear the controls during a campaign pan.
       const allowance = this.mode === 'battle' ? Math.min(halfSpan * 0.72, (max - min) * 0.42) :
-        Math.min(halfSpan, (max - min) * 0.5);
+        Math.min(halfSpan * 0.28, (max - min) * 0.5);
       return Math.max(min + allowance, Math.min(max - allowance, value));
     };
     this.center = [clampCenter(this.center[0], this.bounds.minX, this.bounds.maxX, halfWidth),
@@ -653,8 +654,10 @@ class BoardView {
   }
 
   private tap(pixel: Point) {
+    const mode = this.pickMode();
+    if (mode === 'none') return;
     const point = this.worldAt(pixel);
-    const [closest, ...remaining] = this.pointPicking() ? [] : this.markerHits(pixel);
+    const [closest, ...remaining] = mode === 'point' ? [] : this.markerHits(pixel);
     if (closest) {
       const overlap = closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
         distance(hit.point, closest.point) <= 23);
@@ -870,7 +873,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
           if (!dragDeploymentRef.current) return false;
           if (selection) onDeployRef.current?.(selection);
           return Boolean(onDeployRef.current);
-        }, () => pickModeRef.current === 'point', setChoices, setMessage, 'basic');
+        }, () => pickModeRef.current, setChoices, setMessage, 'basic');
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
       setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');

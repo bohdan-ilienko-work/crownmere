@@ -6,12 +6,12 @@ import {
   waterCost, willowThickets, worldCoastlines, worldLandmasses, type Point,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
+import { drawDirtRoad } from './roads';
 
 const palette = {
   clay: '#C5A677',
   shoal: '#60958C',
   water: '#204B61',
-  road: '#E6CF9B',
   thicket: '#455F45',
   rail: '#564936',
   gravel: '#C9B384',
@@ -180,7 +180,7 @@ export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: 
   return mesh;
 }
 
-function groundTiles(surface: Surface, bounds: BoardBounds) {
+function oceanTiles(surface: Surface, bounds: BoardBounds) {
   const { minX, minY, maxX, maxY } = bounds;
   surface.quad([minX, minY, 0], [maxX, minY, 0], [maxX, maxY, 0], [minX, maxY, 0], palette.water);
   const swell = 65;
@@ -200,6 +200,10 @@ function groundTiles(surface: Surface, bounds: BoardBounds) {
       surface.triangle(b, c, d, tint(palette.water, light + random() * 0.018));
     }
   }
+}
+
+function groundTiles(surface: Surface, bounds: BoardBounds) {
+  const { minX, minY, maxX, maxY } = bounds;
   for (const { id, ring, bounds: area } of landAreas) {
     if (!intersects({ minX: minX - 18, minY: minY - 18, maxX: maxX + 18, maxY: maxY + 18 }, area)) continue;
     const edge = joinRing(ring);
@@ -243,28 +247,29 @@ function waterAndRoads(surface: Surface, bounds: BoardBounds, campaign: boolean)
     surface.polygon(forest.ring, 0.035, biomeColors[forest.palette].ground);
   }
   for (const patch of willowThickets) surface.polygon(patch, 0.04, palette.thicket);
-  for (const road of atlas.roads) {
-    surface.ribbon(road.centerline, road.width + 0.75, 0.047, '#AB9E6C', true);
-    surface.ribbon(road.centerline, road.width, 0.054, palette.road, true);
-    surface.ribbon(road.centerline, 0.27, 0.061, '#D4B682', true);
+  const visibleForests = forestAreas.filter((forest) => intersects(forest.bounds, bounds));
+  for (const road of atlas.roads) if (intersects(extents(road.centerline), bounds)) {
+    drawDirtRoad(surface, road, (point) => Boolean(forestAt(point, visibleForests)));
   }
   for (const river of atlas.water.tributaries) stream(surface, river.centerline, tributaryWidth);
   for (const river of landscape.streams) stream(surface, river.centerline, river.width);
 }
 
-function bridgeHeight(point: Point, from: Point, to: Point, width: number, height: number) {
+const bridgeDeckHeight = 0.35;
+
+function bridgeHeight(point: Point, from: Point, to: Point, width: number) {
   const [x, y] = [to[0] - from[0], to[1] - from[1]];
   const length = Math.hypot(x, y);
   if (!length) return 0;
   const [dx, dy] = [point[0] - from[0], point[1] - from[1]];
   const progress = (x * dx + y * dy) / length;
-  return progress >= 0 && progress <= length && Math.abs(x * dy - y * dx) <= width * length * 0.5 ? height : 0;
+  return progress >= 0 && progress <= length && Math.abs(x * dy - y * dx) <= width * length * 0.5 ? bridgeDeckHeight : 0;
 }
 
 export function boardSurfaceHeight(point: Point) {
   for (const { kind, width, centerline: [from, to] } of crossings) {
     if (kind === 'bridge') {
-      const height = bridgeHeight(point, from, to, width, 0.35);
+      const height = bridgeHeight(point, from, to, width);
       if (height) return height;
     }
   }
@@ -356,12 +361,16 @@ function drawCrossings(surface: Surface, bounds: BoardBounds) {
       }
       continue;
     }
-    surface.prism(outline, 0.095, 0.30, '#AD7947');
+    for (const bank of [start, end]) {
+      surface.box(bank, 0.80, crossing.width + 0.44, 0.085, 0.23, '#78735B', angle);
+      surface.box(bank, 0.62, crossing.width + 0.29, 0.23, 0.29, '#A19A7E', angle);
+    }
+    surface.prism(outline, 0.14, 0.30, '#AD7947');
     const boards = Math.ceil(length / 0.5);
+    const shades = ['#BE8E58', '#CB9B63', '#B28552', '#CEA16A'];
     for (let index = 0; index < boards; index += 1) {
       const point = offset(crossing.center, length * ((index + 0.5) / boards - 0.5), 0, angle);
-      const shades = ['#C89155', '#D6A465', '#B5804D', '#E0AE70'];
-      surface.box(point, length / boards - 0.035, crossing.width, 0.3, 0.35, shades[index % shades.length], angle);
+      surface.box(point, length / boards - 0.035, crossing.width, 0.30, bridgeDeckHeight, shades[index % shades.length], angle);
     }
     for (const direction of [-1, 1]) {
       surface.box(offset(crossing.center, 0, direction * (crossing.width / 2 + 0.075), angle), length, 0.15, 0.4, 0.94, '#805F3D', angle);
@@ -785,6 +794,17 @@ function tacticalPerimeter(surface: Surface, { minX, minY, maxX, maxY }: BoardBo
 
 export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean, arena?: BoardBounds) {
   const surface = new Surface(bounds);
+  if (campaign) {
+    // The camera can pan past the shoreline even with the whole atlas in view.
+    const width = bounds.maxX - bounds.minX;
+    const oceanBounds = { minX: bounds.minX - width, maxX: bounds.maxX + width,
+      minY: bounds.minY - width * 2, maxY: bounds.maxY + width * 2 };
+    const ocean = new Surface(oceanBounds);
+    oceanTiles(ocean, oceanBounds);
+    ocean.mesh('Open sea beyond the atlas', scene, material).freezeWorldMatrix();
+  } else {
+    oceanTiles(surface, bounds);
+  }
   groundTiles(surface, bounds);
   waterAndRoads(surface, bounds, campaign);
   for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(surface, crag);

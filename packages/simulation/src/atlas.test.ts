@@ -10,16 +10,32 @@ import { findWaterRoute } from './naval-navigation';
 
 describe('campaign atlas', () => {
   it('populates both mainlands and retains the three settlements on offshore islands', () => {
-    expect(atlas.provinces).toHaveLength(47);
-    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(17);
+    expect(atlas.provinces).toHaveLength(50);
+    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(19);
     expect(atlas.factions).toHaveLength(6);
-    expect(atlas.roads).toHaveLength(61);
+    expect(atlas.roads).toHaveLength(65);
     expect(worldIslands).toHaveLength(3);
     expect(['west', 'east', 'cedar', 'amber'].map((landmass) =>
-      atlas.provinces.filter(({ landmassId }) => landmassId === landmass).length)).toEqual([20, 24, 2, 1]);
+      atlas.provinces.filter(({ landmassId }) => landmassId === landmass).length)).toEqual([21, 26, 2, 1]);
     expect(atlas.provinces.every((city) => provinceAt(city.gate)?.id === city.id)).toBe(true);
     expect(provinceAt([360, 270])).toBeUndefined();
     expect(provinceAt([179.5, 375.5])?.id).toBe('P17'); // Exactly between P17 and P18.
+  });
+
+  it('connects the northern coast settlements to the sea and to the inland road network', () => {
+    const city = (id: string) => atlas.provinces.find((province) => province.id === id)!;
+    const north = city('P48');
+    const ledge = city('P49');
+    const alder = city('P50');
+    for (const settlement of [north, ledge, alder]) {
+      expect(cityCourtyard(settlement).every((point) => Number.isFinite(landCost(point)))).toBe(true);
+    }
+    expect(findWaterRoute([831, 100], north.dock!)).not.toBeNull();
+    expect(findWaterRoute([119, 0], alder.dock!)).not.toBeNull();
+    expect(findLandRoute(north.gate, ledge.gate)?.points.at(-1)).toEqual(ledge.gate);
+    expect(findLandRoute(ledge.gate, city('P37').gate)?.points.at(-1)).toEqual(city('P37').gate);
+    expect(findLandRoute(ledge.gate, city('P41').gate)?.points.at(-1)).toEqual(city('P41').gate);
+    expect(findLandRoute(alder.gate, city('P28').gate)?.points.at(-1)).toEqual(city('P28').gate);
   });
 
   it('winds roads through the terrain while keeping every centerline traversable', () => {
@@ -50,16 +66,60 @@ describe('campaign atlas', () => {
     expect(Math.hypot(right[0] - left[0], right[1] - left[1])).toBeCloseTo(16);
   });
 
-  it('routes along the authored road and preserves fractional movement at a stop', () => {
+  it('joins opposing dry banks with perpendicular bridges and uses the same deck for road and battle travel', () => {
+    const heading = (a: Point, b: Point): Point => {
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      return [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    };
+    for (const tributary of atlas.water.tributaries) {
+      const { bridge, centerline: channel } = tributary;
+      const crossing = crossings.find(({ center }) => center === bridge.center)!;
+      const index = channel.findIndex((point) => point[0] === bridge.center[0] && point[1] === bridge.center[1]);
+      const incoming = heading(channel[index - 1], bridge.center);
+      const outgoing = heading(bridge.center, channel[index + 1]);
+      const [near, far] = crossing.centerline;
+      const axis = heading(near, far);
+      expect(axis[0] * (incoming[0] + outgoing[0]) + axis[1] * (incoming[1] + outgoing[1])).toBeCloseTo(0, 10);
+
+      const road = atlas.roads.find(({ id }) => id === bridge.onRoad)!;
+      const bridgeStart = road.centerline.indexOf(near);
+      expect(road.centerline.slice(bridgeStart, bridgeStart + 3)).toEqual([near, bridge.center, far]);
+      expect(heading(road.centerline[bridgeStart - 1], near)[0]).toBeCloseTo(axis[0]);
+      expect(heading(far, road.centerline[bridgeStart + 3])[1]).toBeCloseTo(axis[1]);
+      expect(worldContinentAt(near)).toBe(worldContinentAt(far));
+
+      const distanceFromChannel = (point: Point) => Math.min(...channel.slice(1).map((b, i) => {
+        const a = channel[i];
+        const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+        const t = Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / (dx * dx + dz * dz)));
+        return Math.hypot(point[0] - a[0] - t * dx, point[1] - a[1] - t * dz);
+      }));
+      for (const corner of crossingOutline(crossing)) expect(distanceFromChannel(corner)).toBeGreaterThan(2);
+
+      const window = battleWindow(bridge.center);
+      for (let step = 0; step <= 20; step += 1) {
+        const t = step / 20;
+        const point: Point = [near[0] + (far[0] - near[0]) * t, near[1] + (far[1] - near[1]) * t];
+        expect(landCost(point)).toBeCloseTo(road.costPerStep);
+        expect(landCost(point, { window })).toBeCloseTo(road.costPerStep);
+        expect(waterCost(point)).toBe(Infinity);
+      }
+    }
+  });
+
+  it('routes into the real bridge approach and preserves fractional movement at a stop', () => {
     const point = atlas.provinces[0].gate;
     const route = findLandRoute(point, willowBridge)!;
-    const roadLength = Math.hypot(41, 37);
-    expect(route.points).toEqual([point, willowBridge]);
-    expect(route.cost).toBeCloseTo(roadLength * 0.7);
+    expect(route.points[0]).toEqual(point);
+    expect(route.points.at(-1)).toEqual(willowBridge);
+    expect(route.points.length).toBeGreaterThan(2);
+    expect(route.cost).toBeGreaterThan(Math.hypot(41, 37) * 0.7);
     const march = limitRoute(route, route.cost / 4);
-    expect(march.cost).toBeCloseTo(roadLength * 0.7 / 4);
-    expect(march.points[1][0]).toBeCloseTo(point[0] + 41 / 4);
-    expect(march.points[1][1]).toBeCloseTo(point[1] - 37 / 4);
+    expect(march.cost).toBeCloseTo(route.cost / 4);
+    const [nextX, nextZ] = route.points[1];
+    const portion = march.cost / route.segmentCosts[0];
+    expect(march.points[1][0]).toBeCloseTo(point[0] + (nextX - point[0]) * portion);
+    expect(march.points[1][1]).toBeCloseTo(point[1] + (nextZ - point[1]) * portion);
     expect(limitRoute(route, 0).points).toEqual([point]);
   });
 

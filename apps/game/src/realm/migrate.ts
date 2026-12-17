@@ -9,9 +9,10 @@ const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 export function migrateCampaignRealm(snapshot: RealmState, previousMap: string, previousRules: number): RealmState | null {
   const landChanged = previousMap !== worldTerrainVersion;
-  const shiftedCoasts = landChanged && previousMap !== `${atlas.version}-archipelago-4`;
+  const hasArchipelagoCoasts = previousMap === `${atlas.version}-archipelago-4` || previousMap === `${atlas.version}-archipelago-5`;
+  const shiftedCoasts = landChanged && !hasArchipelagoCoasts;
   const sameAtlas = previousMap === worldTerrainVersion || previousMap === `${atlas.version}-open-sea-3`
-    || previousMap === `${atlas.version}-archipelago-4`
+    || hasArchipelagoCoasts
     || previousMap === "crownmere-atlas-v1" || previousMap === String(atlas.version)
     || previousMap.startsWith(`${atlas.version}-relief-`) || previousMap.startsWith(`${atlas.version}-continents-`);
   if (!sameAtlas || previousRules > 3 || snapshot.pending) return null;

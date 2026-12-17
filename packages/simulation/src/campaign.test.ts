@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { crossings } from './atlas'
 import { autoResolveBattle, stepBattle } from './battle'
 import type { BattleState } from './battle'
 import {
@@ -73,6 +74,10 @@ describe('Willow Bridge campaign', () => {
     expect(committed.movement).toBeCloseTo(100 - committed.route.cost - 10)
     const encounter = march(passed, bridgePoint)
     expect(encounter.encounter?.spec.meeting).toEqual([240, 180])
+    const [near, far] = crossings.find(({ center }) => center === bridgePoint)!.centerline
+    const span = Math.hypot(far[0] - near[0], far[1] - near[1])
+    expect(encounter.encounter?.spec.approach[0]).toBeCloseTo((far[0] - near[0]) / span)
+    expect(encounter.encounter?.spec.approach[1]).toBeCloseTo((far[1] - near[1]) / span)
     expect(endTurn(encounter)).toBe(encounter)
   })
 

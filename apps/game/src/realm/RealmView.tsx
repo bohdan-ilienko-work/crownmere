@@ -113,6 +113,7 @@ export function RealmView({ realm, session, settings, toggle }: {
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [citySearch, setCitySearch] = useState("");
   const [overview, setOverview] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [showOwnership, setShowOwnership] = useState(false);
   const [viewCenter, setCenter] = useState<Point>(home.gate);
   const [cameraKey, setCameraKey] = useState(0);
@@ -438,7 +439,7 @@ export function RealmView({ realm, session, settings, toggle }: {
     },
   } : undefined;
 
-  return <main className="realm-shell" inert={approachingBattle}>
+  return <main className={`realm-shell${inspecting ? " realm-inspecting" : ""}`} inert={approachingBattle}>
     <header className="realm-hud">
       <div className="realm-hud-faction"><Crest id={realm.player} /><span><b>{factionName(realm.player)}</b><small>Раунд {realm.round}</small></span></div>
       <button className="realm-stat realm-gold" onClick={() => { setIncomeView("forecast"); setOverlay({ kind: "ledger" }); }} aria-label={`Казна ${player.gold}`}><Icon name="coin" /><b>{player.gold}</b></button>
@@ -447,17 +448,23 @@ export function RealmView({ realm, session, settings, toggle }: {
       <button type="button" className="realm-stat palace-meter" aria-label="Цель кампании" onClick={() => setOverlay({ kind: "victory" })}>
         <Icon name="guard" /><span>Дворец</span><b>{player.streak}/{realmVictoryRounds}</b>
       </button>
-      <button className="icon-button" aria-label="Меню" onClick={() => setOverlay({ kind: "menu" })}><Icon name="menu" /></button>
+      <div className="realm-hud-actions">
+        <button className="icon-button" aria-label="Осмотреть карту" title="Осмотреть карту"
+          onClick={() => setInspecting(true)}><Icon name="inspect" /></button>
+        <button className="icon-button" aria-label="Меню" onClick={() => setOverlay({ kind: "menu" })}><Icon name="menu" /></button>
+      </div>
     </header>
+    {inspecting && <Button className="realm-show-controls" aria-label="Показать управление"
+      onClick={() => setInspecting(false)}><Icon name="inspect" /> Управление</Button>}
 
     <div className="realm-theater">
       <section className="realm-campaign-map" aria-label="Карта кампании">
         <Board mode="campaign" viewKey={`realm/map/${worldTerrainVersion}/${realm.player}`} center={viewCenter} cameraKey={cameraKey} overview={overview} showZoomControls
-          pickMode={unitOrder ? "point" : "markers"}
+          pickMode={inspecting ? "none" : unitOrder ? "point" : "markers"}
           battleApproach={approach}
           paused={settings.reducedMotion} renderProfile={settings.highQuality ? "high" : "basic"} adaptiveQuality markers={markers}
-          route={agentPlan?.route?.points ?? previewPlan?.route.points} onSelect={pickMap}
-          tradeRoute={displayTrade?.path} tradeRouteOpen={(displayTrade?.income ?? 0) > 0}
+          route={inspecting ? undefined : agentPlan?.route?.points ?? previewPlan?.route.points} onSelect={pickMap}
+          tradeRoute={inspecting ? undefined : displayTrade?.path} tradeRouteOpen={(displayTrade?.income ?? 0) > 0}
           fog={fog}
           ownership={showOwnership ? Object.entries(cityIntel).flatMap(([id, report]) =>
             report.status !== "live" || report.owner === null ? [] : [{ provinceId: id, color: factionColor(report.owner) }]) : undefined} />

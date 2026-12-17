@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-type IconName = "brand" | "flag" | "coin" | "reserves" | "city" | "bridge" | "map" | "arrow" | "sword" | "spear" | "bow" | "boot" | "book" | "menu" | "check" | "crosshair" | "guard" | "back" | "play" | "pause" | "gate" | "close";
+type IconName = "brand" | "flag" | "coin" | "reserves" | "city" | "bridge" | "map" | "arrow" | "sword" | "spear" | "bow" | "boot" | "book" | "menu" | "check" | "crosshair" | "guard" | "back" | "play" | "pause" | "gate" | "close" | "inspect";
 
 export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -11,6 +11,7 @@ export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGEle
     city: <><path d="M3 21h18M5 21V8h4V5h6v3h4v13M9 8v3h6V8m-5 13v-5h4v5" /></>,
     bridge: <><path d="M2 16h20M4 16c1-5 4-7 8-7s7 2 8 7M4 11V8m16 3V8M8 11V7m8 4V7m-4 2V6" /></>,
     map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15" /></>,
+    inspect: <><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" /><circle cx="12" cy="12" r="2" /></>,
     arrow: <><path d="M4 12h15m-6-6 6 6-6 6" /></>,
     sword: <><path d="m6 18 2-2m-5 5 3-3m0-4 4 4m-2-3L17 4l4-1-1 5-10 9" /></>,
     spear: <><path d="M4 20 17 7m-4 3 1-5 6-2-2 6-5 1Z" /></>,

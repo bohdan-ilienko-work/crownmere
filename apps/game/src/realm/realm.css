@@ -91,7 +91,13 @@
 }
 .realm-stat span { color: var(--muted); }
 .realm-gold { color: var(--gold); }
-.realm-hud .icon-button { min-width: 44px; margin-left: auto; }
+.realm-hud-actions { display: flex; gap: 4px; margin-left: auto; }
+.realm-hud-actions .icon-button { min-width: 44px; }
+.realm-show-controls.action {
+  position: absolute; z-index: 4; top: var(--top-safe); right: var(--right-safe); width: auto; background-color: #16332ff2;
+}
+.realm-inspecting :is(.realm-hud, .realm-map-tools, .realm-map-bottom, .realm-context,
+  .realm-show-context, .realm-route-preview, .realm-hint, .realm-footer) { display: none; }
 .palace-meter { color: var(--gold); }
 
 .realm-theater { position: absolute; inset: 0; overflow: hidden; }
