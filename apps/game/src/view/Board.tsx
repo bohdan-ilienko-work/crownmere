@@ -12,7 +12,7 @@ import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
 import { battleBackdrop, boardSurfaceHeight, drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
-import { paintFog, type FogArea } from './Fog';
+import { WorldFog, type FogArea } from './Fog';
 
 export type { BoardBounds, BoardMarker };
 
@@ -49,7 +49,7 @@ export interface BoardProps {
   battleApproach?: BattleApproach;
   showZoomControls?: boolean;
   zoomSide?: 'left' | 'right';
-  pickMode?: 'markers' | 'point' | 'none';
+  pickMode?: 'markers' | 'point' | 'target' | 'none';
   onSelect: (selection: BoardSelection) => void;
   onDeploy?: (selection: BoardSelection) => void;
   dragDeployment?: boolean;
@@ -62,6 +62,7 @@ const seaBackground = new Color4(35 / 255, 85 / 255, 98 / 255, 1);
 const dragThreshold = 8;
 const doubleTapDelay = 330;
 const doubleTapRadius = 32;
+const doubleTapScale = 0.65;
 const cityTypes = new Map(atlas.provinces.map(({ id, type }) => [id, type]));
 const factionSigns = ['○', '◒', '⌄', '⊤', '◩', '◎', '≈'];
 
@@ -89,6 +90,7 @@ interface PointerDrag {
   last: Point;
   moved: boolean;
   formation?: string;
+  firstTap?: Point;
   quickZoom?: 'waiting' | 'active';
 }
 
@@ -181,9 +183,7 @@ class BoardView {
   private viewKey?: string;
   private cameraConfigured = false;
   private approach?: ApproachAnimation;
-  private fogContext?: CanvasRenderingContext2D | null;
-  private fogAreas: readonly FogArea[] = [];
-  private fogDirty = false;
+  private worldFog?: WorldFog;
   private markers: readonly BoardMarker[] = [];
   private drag?: PointerDrag;
   private pointers = new Map<number, Point>();
@@ -336,10 +336,9 @@ class BoardView {
     this.invalidate();
   }
 
-  setFog(areas: readonly FogArea[] | undefined, canvas: HTMLCanvasElement | null) {
-    this.fogAreas = areas ?? [];
-    this.fogContext = canvas?.getContext('2d');
-    this.fogDirty = Boolean(this.fogContext);
+  setFog(areas: readonly FogArea[] | undefined) {
+    if (areas) this.worldFog ??= new WorldFog(this.scene, this.bounds, cos / sin);
+    this.worldFog?.update(areas);
     this.invalidate();
   }
 
@@ -448,11 +447,6 @@ class BoardView {
     // Some WebGL drivers compile a newly introduced material asynchronously.
     const ready = this.scene.isReady();
     this.dirty ||= !ready;
-    if (this.fogDirty && this.fogContext) {
-      paintFog(this.fogContext, this.width, this.height, this.fogAreas, (point) => this.pixelAt(point),
-        pixelsPerStep, pixelsPerStep * sin);
-      this.fogDirty = false;
-    }
     this.projectLabels();
     if (!ready || (!this.adaptive && !this.onMetrics)) return;
     this.meter.firstFrame(afterRender);
@@ -585,7 +579,6 @@ class BoardView {
     this.camera.orthoRight = halfWidth;
     this.camera.orthoTop = halfHeight;
     this.camera.orthoBottom = -halfHeight;
-    this.fogDirty = Boolean(this.fogContext);
     this.invalidate();
   }
 
@@ -726,6 +719,12 @@ class BoardView {
     }, doubleTapDelay) };
   }
 
+  private canDoubleTapZoom(first: Point, second: Point) {
+    const mode = this.pickMode();
+    return mode !== 'point' && mode !== 'target' && !this.deploy()
+      && !this.markerHits(first).length && !this.markerHits(second).length;
+  }
+
   private down = (event: PointerEvent) => {
     if (event.button !== 0 || this.approach) return;
     this.showChoices(null);
@@ -746,7 +745,8 @@ class BoardView {
     const pending = this.takeTouchTap();
     if (pending && event.pointerType === 'touch' && performance.now() - pending.time <= doubleTapDelay
       && distance(point, pending.point) <= doubleTapRadius) {
-      this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false, quickZoom: 'waiting' };
+      this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false,
+        firstTap: pending.point, quickZoom: 'waiting' };
       return;
     }
     if (pending) this.tap(pending.point);
@@ -799,6 +799,7 @@ class BoardView {
       const moved = this.drag.moved || distance(this.drag.start, point) > dragThreshold;
       if (!moved) {
         if (event.pointerType === 'touch' && !this.drag.quickZoom) this.queueTouchTap(point);
+        else if (this.drag.firstTap && this.canDoubleTapZoom(this.drag.firstTap, point)) this.zoom(doubleTapScale, point);
         else this.tap(point);
       } else if (this.drag.formation) {
         const world = this.worldAt(point);
@@ -910,7 +911,6 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
   pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const fogCanvas = useRef<HTMLCanvasElement>(null);
   const approachOutline = useRef<HTMLDivElement>(null);
   const view = useRef<BoardView>(null);
   const labelNodes = useRef(new Map<string, HTMLSpanElement>());
@@ -984,7 +984,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
   }, [mode, minX, minY, maxX, maxY, ownership]);
 
   useLayoutEffect(() => {
-    view.current?.setFog(fog, fogCanvas.current);
+    view.current?.setFog(fog);
   }, [mode, minX, minY, maxX, maxY, fog]);
 
   useLayoutEffect(() => {
@@ -996,7 +996,6 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
       <canvas ref={canvas} tabIndex={0} style={{ ...fill, display: 'block', touchAction: 'none', cursor: 'crosshair' }}
         aria-label={mode === 'campaign' ? 'Карта плёса. Стрелки перемещают камеру, плюс и минус меняют масштаб.' :
           'Поле боя. Стрелки перемещают камеру, плюс и минус меняют масштаб.'} />
-      {fog && <canvas ref={fogCanvas} aria-hidden="true" style={{ ...fill, pointerEvents: 'none' }} />}
       {approaching && <div ref={approachOutline} aria-hidden="true" data-battle-approach-frame=""
         style={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, pointerEvents: 'none',
           border: '2px dashed #F0DBA8', boxShadow: '0 0 0 1px #423b2a7f, inset 0 0 52px #f0dbab29' }} />}

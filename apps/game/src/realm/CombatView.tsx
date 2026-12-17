@@ -230,7 +230,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       <Board mode="battle" viewKey={`realm/battle/${combat.state.id}`} bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
         markers={markers} route={planned} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
         renderProfile={highQuality ? "high" : "basic"} adaptiveQuality
-        pickMode={tool === "move" || tool === "deploy" ? "point" : "markers"}
+        pickMode={tool === "move" || tool === "deploy" ? "point" : tool === "attack" ? "target" : "markers"}
         dragDeployment={deploying && tool === "deploy"}
         onDeploy={deploying && tool === "deploy" && !combat.auto ? ({ markerId, point }) => {
           if (!markerId || !friendly.some(({ id }) => id === markerId)) return;
