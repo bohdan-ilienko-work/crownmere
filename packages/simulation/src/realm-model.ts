@@ -23,7 +23,7 @@ export interface RealmUnit {
 }
 
 export type RealmAgentKind = 'ninja' | 'monk' | 'lawyer';
-export type RealmAgentMission = 'scout' | 'network' | 'influence' | 'protect' | 'arrest' | 'bribe-city' | 'bribe-army';
+export type RealmAgentMission = 'scout' | 'network' | 'influence' | 'protect' | 'arrest' | 'bribe-city' | 'bribe-army' | 'sabotage-army';
 
 export interface RealmAgent {
   id: string;
@@ -32,6 +32,7 @@ export interface RealmAgent {
   position: Point;
   movement: number;
   experience: number;
+  armyId?: string;
   missionTurn?: number;
   detainedBy?: number;
   releaseTurn?: number;
@@ -51,6 +52,8 @@ export type RealmAgentAction =
   | { type: 'recruit-agent'; cityId: string; kind: RealmAgentKind }
   | { type: 'agent-march'; agentId: string; target: Point }
   | { type: 'agent-mission'; agentId: string; mission: RealmAgentMission; targetId: string }
+  | { type: 'attach-agent'; agentId: string; armyId: string }
+  | { type: 'detach-agent'; agentId: string }
   | { type: 'agent-voyage'; agentId: string; fromPortId: string; toPortId: string };
 
 export interface RealmArmy {
@@ -69,6 +72,7 @@ export interface RealmArmy {
   units: RealmUnit[];
   loyalty?: number;
   agentInfluenceRound?: number;
+  agentSabotageTurn?: number;
 }
 
 export function realmArmyOnLand(army: RealmArmy): boolean {

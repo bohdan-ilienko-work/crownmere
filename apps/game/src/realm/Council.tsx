@@ -5,7 +5,7 @@ import {
   NAVAL_SHIPS, relationship, realmAgreementForecast, warAvailability,
 } from "@crownmere/simulation";
 import type { Agreement, Hero, HeroBranch, RealmState } from "@crownmere/simulation";
-import { Button, Crest, Dialog, factionName } from "./ui";
+import { Button, Crest, Dialog, factionName, GulkaPortrait } from "./ui";
 import type { RealmSession } from "./useRealm";
 
 const agreementNames: Record<Agreement, string> = {
@@ -177,32 +177,41 @@ export function Commander({ hero, realm, send, close }: {
   const currentEffects = heroBattleEffects(hero, sample);
   const nextEffects = heroBattleEffects(previewHero, sample);
   const baseSight = hero.profession === "admiral" ? 60 : hero.factionId === 4 ? 54 : 48;
+  const isGulka = hero.factionId === 1 && hero.name === "Гулка";
 
-  return <Dialog title={hero.name} onClose={close}>
-    <div className="hero-header"><Crest id={hero.factionId} size="large" /><div>
-      <b>{hero.profession === "general" ? "Полководец" : "Адмирал"} · Ранг {heroRank(hero)}</b>
-      <small>{availability === "assigned" ? "В строю" : availability === "ready" ? "В резерве" : `Возвращение в ход ${hero.woundedUntil ?? hero.availableTurn}`}</small>
-    </div></div>
-    <dl className="realm-data">
-      <div><dt>Опыт</dt><dd>{hero.experience} / 12</dd></div>
-      <div><dt>{HERO_TRAITS[hero.trait]}</dt><dd>{hero.traitCompleted ? "Выполнено" : "Открыто"}</dd></div>
-      <div><dt>Свободные ступени</dt><dd>{availableSkills(hero)}</dd></div>
-    </dl>
-    {(["profession", "logistics"] as const).map((branch) => <div className="skill-row" key={branch}>
-      <strong>{branchName(branch)}</strong>
-      <div className="skill-track">{[0, 1, 2].map((step) => <Button key={step}
-        disabled={!canLearn || step !== hero.skills[branch]}
-        aria-pressed={planned === branch && step === hero.skills[branch]}
-        title={skillEffects[branch === "logistics" ? "logistics" : hero.profession][step]}
-        onClick={() => setPlanned(branch)}>
-        {step < hero.skills[branch] ? "✓ " : ""}{["I", "II", "III"][step]}</Button>)}</div>
-    </div>)}
-    {planned && <div className="council-preview"><p>{skillEffects[planned === "logistics" ? "logistics" : hero.profession][hero.skills[planned]]}</p>
-      {previewHero && <dl className="realm-data">
-        {name && currentEffects.morale !== nextEffects.morale && <div><dt>{name} · мораль</dt><dd>{currentEffects.morale} → {nextEffects.morale}</dd></div>}
-        {name && currentEffects.shield !== nextEffects.shield && <div><dt>{name} · щит в обороне</dt><dd>{currentEffects.shield} → {nextEffects.shield}</dd></div>}
-        {heroSight(hero, baseSight) !== heroSight(previewHero, baseSight) && <div><dt>Радиус обзора</dt><dd>{heroSight(hero, baseSight)} → {heroSight(previewHero, baseSight)}</dd></div>}
-      </dl>}
-      <Button primary disabled={!canLearn} onClick={() => { if (send({ type: "learn-skill", heroId: hero.id, branch: planned })) setPlanned(null); }}>Выучить ступень</Button></div>}
+  return <Dialog title={hero.name} onClose={close} compact>
+    <div className="commander-sheet">
+      <aside className="commander-identity">
+        {isGulka ? <GulkaPortrait className="commander-portrait" /> : <Crest id={hero.factionId} size="large" />}
+        <div>
+          <strong>{hero.profession === "general" ? "Полководец" : "Адмирал"} · Ранг {heroRank(hero)}</strong>
+          <small>{availability === "assigned" ? "В строю" : availability === "ready" ? "В резерве" : `Возвращение в ход ${hero.woundedUntil ?? hero.availableTurn}`}</small>
+        </div>
+        <dl className="realm-data">
+          <div><dt>Опыт</dt><dd>{hero.experience} / 12</dd></div>
+          <div><dt>{HERO_TRAITS[hero.trait]}</dt><dd>{hero.traitCompleted ? "Выполнено" : "Открыто"}</dd></div>
+        </dl>
+        <progress value={hero.experience} max={12} aria-label="Опыт командира" />
+      </aside>
+      <section className="commander-development">
+        <header><h3>Развитие</h3><span>Свободные ступени <b>{availableSkills(hero)}</b></span></header>
+        {(["profession", "logistics"] as const).map((branch) => <div className="skill-row" key={branch}>
+          <strong>{branchName(branch)}</strong>
+          <div className="skill-track">{[0, 1, 2].map((step) => <Button key={step}
+            disabled={!canLearn || step !== hero.skills[branch]}
+            aria-pressed={planned === branch && step === hero.skills[branch]}
+            title={skillEffects[branch === "logistics" ? "logistics" : hero.profession][step]}
+            onClick={() => setPlanned(branch)}>
+            {step < hero.skills[branch] ? "✓ " : ""}{["I", "II", "III"][step]}</Button>)}</div>
+        </div>)}
+        {planned && <div className="council-preview"><p>{skillEffects[planned === "logistics" ? "logistics" : hero.profession][hero.skills[planned]]}</p>
+          {previewHero && <dl className="realm-data">
+            {name && currentEffects.morale !== nextEffects.morale && <div><dt>{name} · мораль</dt><dd>{currentEffects.morale} → {nextEffects.morale}</dd></div>}
+            {name && currentEffects.shield !== nextEffects.shield && <div><dt>{name} · щит в обороне</dt><dd>{currentEffects.shield} → {nextEffects.shield}</dd></div>}
+            {heroSight(hero, baseSight) !== heroSight(previewHero, baseSight) && <div><dt>Радиус обзора</dt><dd>{heroSight(hero, baseSight)} → {heroSight(previewHero, baseSight)}</dd></div>}
+          </dl>}
+          <Button primary disabled={!canLearn} onClick={() => { if (send({ type: "learn-skill", heroId: hero.id, branch: planned })) setPlanned(null); }}>Выучить ступень</Button></div>}
+      </section>
+    </div>
   </Dialog>;
 }

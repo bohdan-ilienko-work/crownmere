@@ -28,8 +28,8 @@ function playCrossing(heading: number, count: number, staged: boolean, toBank = 
   const terrain = realmBattleTerrain(encounter);
   const tactical = (point: Point) => worldToTactical(point, encounter.field);
   const world = (point: Point) => tacticalToWorld(point, encounter.field);
-  const attackers = encounter.battle.units.filter(({ side }) => side === 'attacker');
-  const opponent = encounter.battle.units.find(({ side }) => side === 'defender')!;
+  const attackers = encounter.battle.units.filter(({ side, commander }) => side === 'attacker' && !commander);
+  const opponent = encounter.battle.units.find(({ side, commander }) => side === 'defender' && !commander)!;
   const flank = tactical(location(45, 38));
   expect(terrain.costAt(flank)).toBeLessThan(Infinity);
   const battle = createBattle({ ...encounter.battle, units: [...attackers, { ...opponent, position: flank }] });

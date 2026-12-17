@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
-  atlas, BATTLE_TICK_MS, createBattleReplay, landCost, NAVAL_CIRCLE_RADIUS, stepBattleReplay, tacticalToWorld, terrainBlocksSight, worldForestAt,
+  atlas, battleUnitFigureLimit, BATTLE_TICK_MS, createBattleReplay, landCost, NAVAL_CIRCLE_RADIUS, stepBattleReplay, tacticalToWorld,
+  terrainBlocksSight, worldForestAt,
 } from "@crownmere/simulation";
 import type { BattleSide, Point, ReplayCombat } from "@crownmere/simulation";
 import { Icon } from "../icons";
@@ -41,10 +42,11 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     });
     return markers;
   }
-  const markers: BoardMarker[] = combat.state.units.filter(({ strength, morale }) => strength > 0 && morale > 0).map((unit) => ({
+  const markers: BoardMarker[] = combat.state.units.filter(({ strength, morale, routed }) => strength > 0 && (morale > 0 || routed)).map((unit) => ({
     id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
     faction: factionOf(unit.side), color: factionColor(factionOf(unit.side)), side: alignment(unit.side),
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
+    figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed,
   }));
   if (location.gate) markers.push({
     id: "replay-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: combat.state.gateStrength,

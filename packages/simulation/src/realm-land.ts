@@ -1,10 +1,11 @@
 import { atlas, battleWindow, cityCourtyard, findLandRoute, findTerrainRoute, landCost, limitRoute, provinceAt, tacticalToWorld, terrainBlocksSight, worldForestAt, worldToTactical } from './atlas';
 import type { LandRoute, Point, Province } from './atlas';
-import { LAND_UNITS } from './battle';
+import { BATTLE_COMMANDER_GUARD, LAND_UNITS } from './battle';
 import type { BattleSpec, BattleTerrain, BattleUnitSpec } from './battle';
 import { footprintFits } from './battle-placement';
 import { canEnterLand, diplomaticStatus } from './diplomacy';
 import { heroBattleEffects, heroForGroup } from './heroes';
+import { realmArmySupport } from './realm-agents';
 import { cityFortification } from './realm-development';
 import { realmCitiesIntel } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
@@ -271,11 +272,14 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
   const sign = attacker ? -1 : 1;
   const deployed: BattleUnitSpec[] = [];
   const gate = battle.gate;
+  const inside = Boolean(gate && !attacker);
+  const hero = own && heroForGroup(state.heroes, own.id);
+  const morale = battle.moraleRules && own ? realmArmySupport(state, own.id).morale : 0;
+  const defendingHome = !attacker && encounter.mode === 'assault' && city?.owner === encounter.defenderFaction;
   const shieldId = city?.owner === 3 && !attacker ? city.garrison.find(({ strength }) => strength > 0)?.id : undefined;
   for (const [index, unit] of units.entries()) {
     const column = index % 4;
     const file = Math.floor(index / 4);
-    const inside = Boolean(gate && !attacker);
     const depth = gate ? (attacker ? 42 + file * 12 : 14 + file * 11) : 64 + file * 17;
     const center = add(battle.meeting!, approach, sign * depth);
     const offset = (column - 1.5) * (inside ? 8 : 13);
@@ -295,13 +299,28 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
     if (!point) return null;
     const faction = attacker ? encounter.attackerFaction : encounter.defenderFaction;
     const fortShield = !attacker && city?.garrison.some(({ id }) => id === unit.id) ? cityFortification(city).garrisonShield : 0;
-    const effects = heroBattleEffects(own ? heroForGroup(state.heroes, own.id) : undefined, {
-      strength: unit.strength, morale: LAND_UNITS[unit.kind].morale,
-      defendingHome: !attacker && encounter.mode === 'assault' && city?.owner === faction,
+    const effects = heroBattleEffects(hero, {
+      strength: unit.strength, morale: LAND_UNITS[unit.kind].morale + (own?.units.includes(unit) ? morale : 0),
+      defendingHome,
       factionShield: fortShield + (unit.id === shieldId ? 8 : 0),
     });
     deployed.push({ ...unit, side, position: point, facing: add([0, 0], approach, -sign), ...effects,
       rally: faction === 1 && (unit.kind === 'L' || unit.kind === 'P') });
+  }
+  if (battle.moraleRules && hero?.profession === 'general' && own?.units.length) {
+    const secondLine = Math.ceil(own.units.length / 4) - 1;
+    const depth = inside ? (gate!.depth ?? 36) - 6 : gate ? 62 + secondLine * 12 : 84 + secondLine * 17;
+    const base = add(battle.meeting!, approach, sign * depth);
+    const legal = (point: Point) => Number.isFinite(terrain.costAt(point));
+    const positions = [0, -10, 10, -16, 16].filter((offset) => !inside || Math.abs(offset) <= (gate!.wallWidth ?? 44) / 2 - 3);
+    const position = positions.map((offset) => add(base, across, offset)).find((point) => footprintFits(point, 2, legal)
+      && deployed.every((unit) => distance(unit.position, point) >= 8)) ?? fallbackDeploymentPoint(encounter, deployed, attacker, terrain);
+    if (!position) return null;
+    const strength = 100;
+    deployed.push({ id: `commander-${hero.id}`, kind: 'R', side, position, strength, commander: { id: hero.id, name: hero.name },
+      facing: add([0, 0], approach, -sign), ...heroBattleEffects(hero, {
+        strength, morale: BATTLE_COMMANDER_GUARD.morale + morale, defendingHome,
+      }) });
   }
   return deployed;
 }
@@ -325,6 +344,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     const battle: BattleSpec = {
       id, kind: mode === 'assault' ? 'assault' : 'field', size: [field.size[0] * 4, field.size[1] * 4],
       approach: courtAxis, meeting, units: [],
+      ...(state.tutorial ? {} : { moraleRules: 'witness' }),
     };
     if (mode === 'assault' && city) {
       battle.gate = { position: meeting, courtyard: add(meeting, courtAxis, 28), strength: city.gate, openingWidth: 8, wallWidth: 44, depth: 36,

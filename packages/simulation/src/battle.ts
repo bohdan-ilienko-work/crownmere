@@ -9,6 +9,10 @@ const COURTYARD_RADIUS = 16
 const MELEE_RANGE = 10
 const WOODLAND_SPOT_RANGE = 24
 const WOODLAND_REVEAL_TICKS = 5 * TICKS_PER_SECOND
+const FRONT_LOSS_SIGHT = 32
+const COMMANDER_LOSS_SIGHT = 48
+const LOCAL_FORCE_RANGE = 24
+const ROUT_MORALE = 18
 const EPSILON = 1e-8
 
 export const LAND_UNITS = {
@@ -19,6 +23,8 @@ export const LAND_UNITS = {
   R: { name: 'Всадники', figures: 12, speed: 18, attack: 12, defense: 2, morale: 70 },
   S: { name: 'Осадная повозка', figures: 1, speed: 7, attack: 0, defense: 2, morale: 60 },
 } as const
+
+export const BATTLE_COMMANDER_GUARD = { figures: 5, attack: 10, defense: 4, morale: 88 } as const
 
 export type BattlePoint = readonly [number, number]
 export type BattleSide = 'attacker' | 'defender'
@@ -40,6 +46,7 @@ export interface BattleUnitSpec {
   morale?: number
   shield?: number
   rally?: boolean
+  commander?: { id: string; name: string }
 }
 
 export interface BattleSpec {
@@ -49,6 +56,7 @@ export interface BattleSpec {
   units: BattleUnitSpec[]
   approach: BattlePoint
   meeting?: BattlePoint
+  moraleRules?: 'witness'
   gate?: {
     position: BattlePoint
     courtyard: BattlePoint
@@ -76,6 +84,7 @@ export interface BattleUnit extends BattleUnitSpec {
   destination: BattlePoint | null
   blockedTicks?: number
   groupMove?: true
+  routed?: true
   ambushReady?: true
   revealedUntil?: number
 }
@@ -100,7 +109,9 @@ interface QueuedOrder {
 
 export type BattleEvent =
   | { type: 'order'; tick: number; unitId: string; order: BattleOrder; destination?: BattlePoint | null; path?: BattlePoint[]; internal?: boolean; groupMove?: true }
-  | { type: 'clash'; tick: number; unitId: string; strength: number; morale: number }
+  | { type: 'clash'; tick: number; unitId: string; strength: number; morale: number; pressure?: number }
+  | { type: 'rout'; tick: number; unitId: string }
+  | { type: 'morale-shock'; tick: number; unitId: string; sources: string[]; loss: number; morale: number }
   | { type: 'gate-open'; tick: number }
   | { type: 'result'; tick: number; winner: BattleSide; reason: BattleEndReason }
 
@@ -122,9 +133,15 @@ function opposite(side: BattleSide): BattleSide {
   return side === 'attacker' ? 'defender' : 'attacker'
 }
 
-function isPresent(unit: BattleUnit): boolean {
-  return unit.strength > 0 && unit.morale > 0
+export function battleUnitCanAct(unit: Pick<BattleUnit, 'strength' | 'morale' | 'routed'>): boolean {
+  return unit.strength > 0 && unit.morale > 0 && !unit.routed
 }
+
+export function battleUnitFigureLimit(unit: Pick<BattleUnitSpec, 'kind' | 'commander'>): number {
+  return unit.commander ? BATTLE_COMMANDER_GUARD.figures : LAND_UNITS[unit.kind].figures
+}
+
+const isPresent = battleUnitCanAct
 
 function isCombatant(unit: BattleUnit): boolean {
   return unit.kind !== 'S' && isPresent(unit)
@@ -275,7 +292,7 @@ function prepareOrder(state: BattleState, unit: BattleUnit, order: BattleOrder, 
       break
     }
     case 'gate': {
-      if (!state.spec.gate || !state.gateStrength || unit.side !== 'attacker') return null
+      if (!state.spec.gate || !state.gateStrength || unit.side !== 'attacker' || unit.commander) return null
       if (distance(unit.position, state.spec.gate.position) <= gateRange(unit) + EPSILON
         && dot(subtract(unit.position, state.spec.gate.position), direction(state.spec.gate.position, state.spec.gate.courtyard)) < 0) break
       const slot = gateSlot(state, unit, terrain)
@@ -378,6 +395,7 @@ function guardCourtyard(state: BattleState, unit: BattleUnit, terrain?: BattleTe
 }
 
 function draftAIOrder(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): QueuedOrder | null {
+  if (unit.commander) return unit.order.type === 'hold' ? null : prepareOrder(state, unit, HOLD, terrain)
   if (unit.side === 'defender') return guardCourtyard(state, unit, terrain)
   if (state.gateStrength > 0) {
     return unit.order.type === 'gate' || state.tick % TICKS_PER_SECOND !== 1 ? null : prepareOrder(state, unit, { type: 'gate' }, terrain)
@@ -583,6 +601,10 @@ function breachOrder(state: BattleState, unit: BattleUnit, terrain?: BattleTerra
 }
 
 function progressUnit(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): void {
+  if (unit.routed && unit.strength > 0) {
+    if (unit.path.length) travel(state, unit, terrain)
+    return
+  }
   if (!isPresent(unit)) return
   const order = unit.order
   if (order.type === 'hold') return
@@ -648,6 +670,73 @@ function classBonus(kind: LandUnitKind, enemy: LandUnitKind): number {
   return 0
 }
 
+function loseMorale(unit: BattleUnit, loss: number): void {
+  const previous = unit.morale
+  unit.morale -= loss
+  if (unit.strength > 0 && unit.rally && !unit.rallied && (unit.kind === 'L' || unit.kind === 'P') && previous > 50 && unit.morale <= 50) {
+    unit.morale += 4
+    unit.rallied = true
+  }
+  unit.morale = Math.max(0, Math.min(100, unit.morale))
+}
+
+function routIfShaken(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): boolean {
+  if (!state.spec.moraleRules || !unit.strength || unit.routed || unit.morale > (unit.commander ? 12 : ROUT_MORALE)) return false
+  hold(unit)
+  unit.routed = true
+  const away = scale(direction([0, 0], state.spec.approach), unit.side === 'attacker' ? -1 : 1)
+  for (const length of [48, 32, 20, 10]) {
+    const destination = add(unit.position, scale(away, length))
+    const path = findBattleRoute(state, unit.position, destination, terrain)
+    if (!path) continue
+    unit.order = { type: 'back' }
+    unit.destination = destination
+    unit.path = path
+    break
+  }
+  state.logs.push({ type: 'rout', tick: state.tick, unitId: unit.id })
+  return true
+}
+
+function witnessDefeat(state: BattleState, defeated: readonly BattleUnit[], terrain?: BattleTerrain): void {
+  if (!defeated.length) return
+  const axis = direction([0, 0], state.spec.approach)
+  for (const witness of [...state.units].sort(compareBattleIds)) {
+    if (!isCombatant(witness)) continue
+    const forward = witness.side === 'attacker' ? axis : scale(axis, -1)
+    const sources = defeated.filter((unit) => {
+      if (unit.side !== witness.side) return false
+      const gap = distance(witness.position, unit.position)
+      return gap <= (unit.commander ? COMMANDER_LOSS_SIGHT : FRONT_LOSS_SIGHT)
+        && (unit.commander || dot(subtract(unit.position, witness.position), forward) >= 2)
+        && hasLineOfSight(state, witness.position, unit.position, terrain)
+    })
+    if (!sources.length) continue
+    const loss = Math.min(20, sources.reduce((sum, unit) => sum + (unit.commander ? 15 : 6), 0))
+    loseMorale(witness, loss)
+    state.logs.push({ type: 'morale-shock', tick: state.tick, unitId: witness.id, sources: sources.map(({ id }) => id), loss, morale: witness.morale })
+    // A witness who breaks here does not produce a second shock from the same clash.
+    routIfShaken(state, witness, terrain)
+  }
+}
+
+function localMoralePressure(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): number {
+  let allies = 0
+  let opponents = 0
+  let enemyCount = 0
+  for (const neighbor of state.units) {
+    if (!isCombatant(neighbor) || distance(unit.position, neighbor.position) > LOCAL_FORCE_RANGE
+      || (unit !== neighbor && !hasLineOfSight(state, unit.position, neighbor.position, terrain))) continue
+    const strength = neighbor.strength * (neighbor.commander ? 0.5 : 1)
+    if (neighbor.side === unit.side) allies += strength
+    else {
+      opponents += strength
+      enemyCount++
+    }
+  }
+  return enemyCount >= 2 && opponents > allies * 1.35 ? Math.min(5, 2 + Math.floor((opponents - allies) / 50)) : 0
+}
+
 function clash(state: BattleState, terrain?: BattleTerrain): void {
   const impacts = new Map<BattleUnit, { damage: number; rear: boolean; sources: number; ambush: boolean }>()
   const firedFromCover = new Set<BattleUnit>()
@@ -665,12 +754,13 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     if (!target) continue
     const rear = dot(target.facing, subtract(unit.position, target.position)) < -EPSILON
     const meleeArcher = unit.kind === 'B' && distance(unit.position, target.position) <= MELEE_RANGE
-    const base = meleeArcher ? 3 : LAND_UNITS[unit.kind].attack
+    const base = meleeArcher ? 3 : unit.commander ? BATTLE_COMMANDER_GUARD.attack : LAND_UNITS[unit.kind].attack
     const wooded = !!terrain?.forestAt?.(unit.position)
     const cavalry = unit.kind === 'R' && (wooded || terrain?.forestAt?.(target.position))
     const ambush = unit.ambushReady === true && wooded
     const power = (base + classBonus(unit.kind, target.kind) + (rear ? 2 : 0) + (ambush ? 4 : 0)) * (cavalry ? 0.68 : 1)
-    const damage = Math.max(1, Math.floor(power * (100 + unit.strength) / 200) - LAND_UNITS[target.kind].defense)
+    const defense = target.commander ? BATTLE_COMMANDER_GUARD.defense : LAND_UNITS[target.kind].defense
+    const damage = Math.max(1, Math.floor(power * (100 + unit.strength) / 200) - defense)
     const total = impacts.get(target) ?? { damage: 0, rear: false, sources: 0, ambush: false }
     total.damage += damage
     total.rear ||= rear
@@ -683,22 +773,28 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     delete unit.ambushReady
     unit.revealedUntil = state.tick + WOODLAND_REVEAL_TICKS
   }
+  const pressure = new Map<BattleUnit, number>()
+  if (state.spec.moraleRules) {
+    for (const [unit, impact] of impacts) {
+      if (impact.damage > unit.shield && isCombatant(unit)) pressure.set(unit, localMoralePressure(state, unit, terrain))
+    }
+  }
+  const defeated: BattleUnit[] = []
   for (const [unit, impact] of impacts) {
     const damage = Math.min(unit.strength, Math.max(0, impact.damage - unit.shield))
     unit.shield = Math.max(0, unit.shield - impact.damage)
     if (!damage) continue
     unit.strength -= damage
-    const previousMorale = unit.morale
-    const loss = Math.ceil(0.75 * damage) + (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0) + (impact.ambush ? 4 : 0)
-    unit.morale -= loss
-    if (unit.strength > 0 && unit.rally && !unit.rallied && (unit.kind === 'L' || unit.kind === 'P') && previousMorale > 50 && unit.morale <= 50) {
-      unit.morale += 4
-      unit.rallied = true
-    }
-    unit.morale = Math.max(0, Math.min(100, unit.morale))
-    if (!isPresent(unit)) hold(unit)
-    state.logs.push({ type: 'clash', tick: state.tick, unitId: unit.id, strength: unit.strength, morale: unit.morale })
+    const outnumbered = pressure.get(unit) ?? 0
+    const loss = Math.ceil(0.75 * damage) + (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0) + (impact.ambush ? 4 : 0) + outnumbered
+    loseMorale(unit, loss)
+    state.logs.push({ type: 'clash', tick: state.tick, unitId: unit.id, strength: unit.strength, morale: unit.morale,
+      ...(outnumbered ? { pressure: outnumbered } : {}) })
+    const routed = routIfShaken(state, unit, terrain)
+    if (!routed && !isPresent(unit)) hold(unit)
+    if (state.spec.moraleRules && unit.kind !== 'S' && (routed || unit.strength === 0)) defeated.push(unit)
   }
+  witnessDefeat(state, defeated.sort(compareBattleIds), terrain)
   if (state.gateStrength > 0 && gateDamage > 0) {
     const resistance = Math.max(0, Math.min(0.75, state.spec.gate?.damageResistance ?? 0))
     const damage = Math.max(1, Math.round(gateDamage * (1 - resistance)))
@@ -720,8 +816,8 @@ function finish(state: BattleState, winner: BattleSide, reason: BattleEndReason)
 }
 
 function checkOutcome(state: BattleState): void {
-  const attackers = state.units.filter((unit) => unit.side === 'attacker' && isCombatant(unit))
-  const defenders = state.units.filter((unit) => unit.side === 'defender' && isCombatant(unit))
+  const attackers = state.units.filter((unit) => unit.side === 'attacker' && !unit.commander && isCombatant(unit))
+  const defenders = state.units.filter((unit) => unit.side === 'defender' && !unit.commander && isCombatant(unit))
   if (!attackers.length) return finish(state, 'defender', 'attacker-routed')
   if (!defenders.length) return finish(state, 'attacker', 'defender-routed')
   if (state.spec.gate && !state.gateStrength) {

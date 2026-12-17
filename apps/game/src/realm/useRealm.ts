@@ -106,7 +106,9 @@ export function useRealm() {
     const next = { ...currentSnapshot, realm: result.state, combat, opening };
     publish(next);
     if (combat?.auto && combat !== currentSnapshot.combat) setPlaying(true);
-    message("");
+    const missionReport = action.type === "agent-mission" && action.mission === "sabotage-army"
+      ? result.state.log.at(-1)?.text : undefined;
+    message(missionReport ?? "");
     return true;
   }
 

@@ -178,6 +178,9 @@
 .combat-cards .unit-card > span { flex: 1 1 0; min-width: 0; }
 .combat-cards .unit-card b { max-width: 100px; overflow: hidden; text-overflow: ellipsis; }
 .combat-message { display: block; font-size: var(--realm-label); padding: 4px 8px; border-radius: 6px; background: #142e2bee; color: var(--gold); text-align: center; }
+.combat-morale-message { color: #ffcdac; }
+.combat-cards .unit-commander svg { color: var(--gold); }
+.combat-cards .unit-rout { color: #ffc0a2; border-color: #AB806E; }
 .outcome-columns { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
 .outcome-columns h3 { display: flex; gap: 6px; align-items: center; }
 
@@ -322,4 +325,5 @@
 .agent-pane label { display: grid; gap: 4px; min-width: 0; color: var(--hint); }
 .agent-pane select { min-width: 0; width: 100%; min-height: 44px; padding: 5px 7px; color: var(--ink); background: #19332f; border: 1px solid var(--line); border-radius: 6px; }
 .agent-sign { min-width: 22px; color: #dec9ff; font-size: 15px; }
+.agent-support { margin-block-start: 10px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
 .realm-city-search { width: 100%; min-height: 44px; margin-bottom: 8px; padding: 6px 9px; font-size: 16px; color: var(--ink); background: #19332f; border: 1px solid var(--line); border-radius: 6px; }

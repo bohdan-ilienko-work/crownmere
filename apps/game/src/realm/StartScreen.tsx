@@ -3,7 +3,7 @@ import { atlas, imperialCapitalId } from "@crownmere/simulation";
 import type { RealmConfig } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { Board } from "../view/Board";
-import { Button, Crest, Dialog, factionColor, factionName, factionTheme, Preferences, provinceName } from "./ui";
+import { Button, Crest, Dialog, factionColor, factionName, factionTheme, GulkaPortrait, Preferences, provinceName } from "./ui";
 import type { Settings } from "./settings";
 
 export interface ContinueInfo {
@@ -73,7 +73,7 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
       <div className="start-card">
         <div className="brand start-brand">
           <div className="brand-icon"><Icon name="brand" /></div>
-          <div><strong>Коронный плёс</strong><small>ВОЙНА ЗА СТОЛИЦУ</small></div>
+          <strong>Коронный плёс</strong>
         </div>
         {screen !== "setup" ? <div className="start-actions">
           <h1>Война<br />за столицу</h1>
@@ -93,9 +93,12 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
               setOpponents(null);
             }}><Crest id={faction.id} /><span>{faction.name}</span></Button>)}
           </div>
-          <div className="faction-summary">
-            <div><b>{provinceName(chosen.capital)}</b><span>{details.general} · {details.admiral}</span></div>
-            <p><strong>{details.ability}.</strong> {details.trait}</p>
+          <div className="faction-summary faction-dossier">
+            {player === 1 ? <GulkaPortrait className="faction-dossier-portrait" /> : <Crest id={player} size="large" />}
+            <section>
+              <div><b>{provinceName(chosen.capital)}</b><span>{details.general} · {details.admiral}</span></div>
+              <p><strong>{details.ability}.</strong> {details.trait}</p>
+            </section>
           </div>
           <div className="setup-row">
             <label>Сложность<select value={difficulty} onChange={(event) => setDifficulty(event.target.value as typeof difficulty)}>

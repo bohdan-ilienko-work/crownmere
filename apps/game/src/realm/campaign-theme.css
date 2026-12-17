@@ -1,0 +1,231 @@
+.realm-root {
+  --campaign-panel: #201e1a;
+  --campaign-ink: #f1e5cc;
+  --campaign-muted: #b9a98e;
+  --campaign-gold: #d5ad68;
+  --campaign-line: #776044;
+  --campaign-paper: #eddfc2;
+  --ink: var(--campaign-ink);
+  --hint: #d1c1a6;
+  --muted: var(--campaign-muted);
+  --line: #75634c;
+  --gold: var(--campaign-gold);
+  --leaf: #c5d58c;
+  color: var(--ink);
+  background: #171815;
+}
+
+.gulka-portrait {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  background: #23351c;
+}
+
+.realm-root :where(.start-screen, .realm-dialog, .realm-route-preview, .realm-hint) .action {
+  border-color: #79664c;
+  border-radius: 2px;
+  color: var(--ink);
+  background: #302b22;
+  box-shadow: inset 0 1px #fff3da13;
+}
+.realm-root :where(.start-screen, .realm-dialog, .realm-route-preview, .realm-hint) .action:hover:enabled {
+  border-color: #ac8b5a;
+  background: #443728;
+}
+.realm-root :where(.start-screen, .realm-dialog, .realm-route-preview, .realm-hint) .action.primary {
+  border-color: #d9b677;
+  color: #281e13;
+  background: #d9b677;
+  box-shadow: inset 0 1px #f7ddac;
+}
+.realm-root :where(.start-screen, .realm-dialog, .realm-route-preview, .realm-hint) .action.primary:hover:enabled {
+  border-color: #edce93;
+  background: #e7c68b;
+}
+.realm-root :where(.start-screen, .realm-dialog, .realm-route-preview, .realm-hint) .action[aria-pressed=true]:not(.primary) {
+  border-color: var(--campaign-gold);
+  color: #f0cc85;
+  background: #403320;
+  box-shadow: inset 0 -2px var(--campaign-gold);
+}
+.realm-root :where(.start-screen, .realm-dialog) select,
+.realm-root .realm-city-search {
+  color: var(--ink);
+  background: #29241c;
+  border: 1px solid #79664c;
+  border-radius: 2px;
+}
+.realm-root .realm-city-search::placeholder { color: #baa98b; }
+
+.realm-root .start-shade {
+  background: linear-gradient(90deg, #191914 3%, #1c1a14f0 31%, #201c17aa 51%, #1b171100 98%);
+}
+.start-screen .start-brand {
+  gap: 11px;
+  color: #f0d7a8;
+}
+.start-screen .start-brand .brand-icon {
+  color: var(--campaign-gold);
+  background: #282217;
+  border: 1px solid #9b7a4c;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 2px #33291c;
+}
+.start-screen .start-actions h1, .start-screen .setup-heading h1 {
+  color: #f5e6ca;
+  text-shadow: 0 2px 12px #160e09a8;
+}
+.start-screen .start-actions h1 { letter-spacing: -.052em; }
+.start-screen .start-actions .action-stack {
+  gap: 6px;
+  padding-top: 9px;
+  border-top: 1px solid #a68a5869;
+}
+.start-screen .faction-dossier {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 4px;
+  padding: 6px 8px;
+  border-block: 1px solid #8e76565c;
+  background: #1d1b15a8;
+}
+.start-screen .faction-dossier-portrait {
+  flex: 0 0 auto;
+  width: 48px;
+  border: 1px solid #b69a64;
+}
+.start-screen .faction-dossier section { min-width: 0; }
+.start-screen .faction-dossier section > div { display: flex; flex-wrap: wrap; gap: 2px 9px; }
+
+.realm-root .realm-dialog {
+  max-width: min(calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)), 445px);
+}
+.realm-root .realm-dialog-wide {
+  max-width: min(calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)), 720px);
+}
+.realm-root .realm-dialog-compact {
+  max-width: min(calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)), 550px);
+}
+.realm-root .realm-dialog::backdrop {
+  background: #1a1711ad;
+  backdrop-filter: blur(1px);
+}
+.realm-root .realm-dialog-card {
+  color: var(--ink);
+  background: #211e19;
+  border: 1px solid #9b805a;
+  border-radius: 3px;
+  box-shadow: 0 14px 52px #0e0b07b0, inset 0 0 0 2px #160f0b;
+}
+.realm-root .realm-dialog-header {
+  padding-block: 7px;
+  margin-bottom: 10px;
+  color: #f1dfbd;
+  background: linear-gradient(90deg, #111311, #28231b);
+  border-bottom: 1px solid #8e7451;
+}
+.realm-root .realm-dialog-header h2 {
+  font-size: clamp(20px, 3.25vw, 29px);
+  letter-spacing: -.025em;
+}
+.realm-root .realm-dialog-header .icon-button {
+  border: 1px solid #83684c5c;
+  border-radius: 2px;
+  color: #e1c699;
+  background: #ffffff05;
+}
+.realm-root .realm-dialog-footer { border-top: 1px solid #8e74516e; }
+.realm-root .realm-dialog .realm-data > div, .realm-root .realm-dialog .journal-list li {
+  border-color: #8c76535f;
+}
+.realm-root .realm-dialog :is(.realm-setting, .council-stats > div, .council-preview) {
+  border-radius: 2px;
+  background: #31291d;
+  border-color: #8d744d;
+}
+.realm-root .realm-dialog .council-war {
+  border-color: #a1745a;
+  color: #ffe3c9;
+  background: #512e25;
+}
+.realm-root .realm-dialog .realm-buy-list { gap: 3px; }
+.realm-root .realm-dialog .realm-buy-list > button { border-color: #79664c94; }
+.realm-root .realm-campaign-map :is(.realm-route-preview, .realm-hint, .realm-map-wait) {
+  border-color: #a48a61;
+  border-radius: 2px;
+  color: var(--ink);
+  background: #292319f2;
+  box-shadow: 0 5px 16px #21191062;
+}
+
+.realm-root .realm-dialog-card:has(.commander-sheet) :is(.realm-dialog-header, .realm-dialog-body) { margin: 0; }
+.realm-root .realm-dialog-card:has(.commander-sheet) .realm-dialog-body { padding: 0; }
+.commander-sheet {
+  display: grid;
+  grid-template-columns: minmax(136px, 33%) minmax(0, 1fr);
+}
+.commander-identity {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px;
+  background: #27271d;
+  border-inline-end: 1px solid #8e7451;
+  font-size: var(--realm-label);
+}
+.commander-identity small { display: block; margin-top: 2px; color: var(--hint); }
+.commander-portrait { width: min(100%, 112px); border: 1px solid #9e865d; }
+.commander-identity progress { width: 100%; height: 6px; accent-color: var(--campaign-gold); }
+.commander-development {
+  --ink: #2e2418;
+  --hint: #5e4d35;
+  --muted: #68563c;
+  --line: #bda781;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px;
+  background: var(--campaign-paper);
+  color: var(--ink);
+  font-size: var(--realm-label);
+}
+.commander-development > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.commander-development > header h3 { margin: 0; font: 600 18px/1.2 Literata, Georgia, serif; }
+.commander-development > header span { color: var(--hint); }
+.commander-development > header span b { padding-left: 4px; color: #824e18; }
+.commander-development .skill-row { justify-content: space-between; gap: 4px; padding-block: 2px; }
+.commander-development .skill-track { gap: 3px; }
+.realm-root .realm-dialog .commander-development .action:not(.primary) {
+  background: #d8c6a3;
+  border-color: #ad9161;
+  color: #382815;
+}
+.realm-root .realm-dialog .commander-development .action[aria-pressed=true]:not(.primary) {
+  background: #664a30;
+  border-color: #664a30;
+  color: #fff0cd;
+}
+.realm-root .realm-dialog .commander-development .action:not(.primary):hover:enabled {
+  background: #ad8b59;
+  color: #271a10;
+}
+.realm-root .realm-dialog .commander-development .council-preview { background: #e5d4b0; border-color: #b4996f; }
+
+@media (orientation: portrait) and (max-width: 560px) {
+  .realm-root .start-shade { background: linear-gradient(180deg, #1a160fdf 1%, #211a12ef 60%, #1b17114d); }
+  .commander-sheet { grid-template-columns: 1fr; }
+  .commander-identity { grid-template-columns: 62px minmax(0, 1fr); align-items: center; border-inline-end: 0; }
+  .commander-identity .realm-data, .commander-identity progress { grid-column: 1 / -1; }
+}

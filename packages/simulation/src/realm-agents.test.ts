@@ -3,12 +3,12 @@ import { imperialCapitalId, portLandingPoint, waterCost } from './atlas';
 import type { Point } from './atlas';
 import { declareWar, getDiplomaticPair } from './diplomacy';
 import { heroForGroup } from './heroes';
-import { actRealm, advanceRealmBot, createRealm, planRealmAgentMarch, realmAgentList, realmAgentMissionQuote, realmAgentRecruitQuote, realmAgentVoyageQuote,
-  realmArmyLoyalty, realmCityLoyalty, realmNinjaSpiesOn, REALM_AGENT_RULES } from './realm';
+import { actRealm, advanceRealmBot, createRealm, planRealmAgentMarch, realmAgentAttachmentError, realmAgentList, realmAgentMissionQuote,
+  realmAgentRecruitQuote, realmAgentVoyageQuote, realmArmyLoyalty, realmArmySupport, realmCityLoyalty, realmNinjaSpiesOn, REALM_AGENT_RULES } from './realm';
 import { realmCityIntel, refreshRealmSight } from './realm-intel';
 import { province } from './realm-land';
 import type { RealmAction, RealmAgentKind, RealmState } from './realm-model';
-import { prepareRealmAgents } from './realm-agents';
+import { prepareRealmAgents, realmAgentVisionPoints } from './realm-agents';
 
 function commit(state: RealmState, action: RealmAction) {
   const result = actRealm(state, action);
@@ -20,6 +20,13 @@ const town = (state: RealmState, id: string) => state.cities.find((city) => city
 const service = (state: RealmState, kind: RealmAgentKind, faction = 1) => state.agents!.find((agent) => agent.kind === kind && agent.faction === faction)!;
 const side = (state: RealmState, id: number) => state.factions.find((faction) => faction.id === id)!;
 const fixture = () => createRealm({ player: 1, opponents: [2, 4] });
+const armyOf = (state: RealmState, faction = 1) => state.armies.find((army) => army.faction === faction)!;
+
+function nextOwnTurn(state: RealmState) {
+  const faction = state.turn;
+  do state = commit(state, { type: 'end-turn' }); while (state.turn !== faction);
+  return state;
+}
 
 function observeForeignHarbor(state: RealmState) {
   const fleet = state.fleets.find(({ faction }) => faction === 1)!;
@@ -164,9 +171,13 @@ it('only bribes a visible low-loyalty field army and preserves its roster, id, a
   target.cityId = null;
   target.loyalty = 18;
   const oldCommander = target.commanderId;
+  const escort = service(state, 'ninja', 2);
   const move = { type: 'agent-mission', agentId: service(state, 'lawyer').id, mission: 'bribe-army', targetId: target.id } as const;
   expect(actRealm(state, move).state).toBe(state);
   target.position = province('P02').gate;
+  escort.armyId = target.id;
+  escort.position = target.position;
+  escort.movement = 0;
   service(state, 'lawyer').position = target.position;
   refreshRealmSight(state);
   const result = commit(state, move);
@@ -175,6 +186,9 @@ it('only bribes a visible low-loyalty field army and preserves its roster, id, a
   expect(realmArmyLoyalty(transferred)).toBe(58);
   expect(heroForGroup(result.heroes, target.id)).toMatchObject({ factionId: 1, id: transferred.commanderId });
   expect(result.heroes.heroes.find(({ id }) => id === oldCommander)?.groupId).toBeNull();
+  expect(service(result, 'ninja', 2)).toMatchObject({ position: target.position, movement: 0 });
+  expect(service(result, 'ninja', 2).armyId).toBeUndefined();
+  expect(realmArmySupport(result, target.id).ninja).toBe(false);
 });
 
 it('makes passage voyages transactional and removes embarked agent sight until arrival', () => {
@@ -258,4 +272,143 @@ it('lets a bot scout and spend its agent order through the ordinary bot entry po
   expect(next.botGroups[ninja.id]).toBe(1);
   expect(next.agentNetworks).toContainEqual({ agentId: ninja.id, faction: 1, cityId: 'P03', kind: 'scout', throughRound: 3 });
   expect(side(next, 1).gold).toBe(side(state, 1).gold);
+});
+
+it('lets a nearby agent march with an army, without independent vision or orders, and detach in place', () => {
+  let state = fixture();
+  const agentId = service(state, 'ninja').id;
+  const armyId = armyOf(state).id;
+  const attach = { type: 'attach-agent', agentId, armyId } as const;
+  const detach = { type: 'detach-agent', agentId } as const;
+  expect(realmAgentAttachmentError(state, agentId, armyOf(state, 2).id)).toBeTruthy();
+  service(state, 'ninja').position = province('P02').gate;
+  expect(actRealm(state, attach).state).toBe(state);
+  service(state, 'ninja').position = armyOf(state).position;
+
+  state = commit(state, attach);
+  expect(service(state, 'ninja')).toMatchObject({ armyId, movement: 0, position: armyOf(state).position });
+  expect(realmArmySupport(state, armyId)).toEqual({ ninja: true, monk: false, lawyer: false, morale: 0 });
+  expect(armyOf(state).movement).toBe(100);
+  expect(realmAgentVisionPoints(state, 1)).toEqual([]);
+  expect(realmAgentList(state, 2).some(({ id }) => id === agentId)).toBe(false);
+  expect(actRealm(state, { type: 'agent-march', agentId, target: province('P02').gate }).state).toBe(state);
+  expect(actRealm(state, { type: 'agent-mission', agentId, mission: 'scout', targetId: 'P03' }).state).toBe(state);
+  expect(actRealm(state, { type: 'agent-voyage', agentId, fromPortId: 'P01', toPortId: 'P05' }).state).toBe(state);
+
+  state = nextOwnTurn(JSON.parse(JSON.stringify(state)));
+  expect(armyOf(state).movement).toBe(110);
+  expect(service(state, 'ninja').movement).toBe(0);
+  state = commit(state, { type: 'march', armyId, target: province('P02').gate });
+  expect(service(state, 'ninja').position).toEqual(armyOf(state).position);
+  expect(service(state, 'ninja').position).not.toEqual(province('P01').gate);
+  state = commit(state, detach);
+  expect(service(state, 'ninja').armyId).toBeUndefined();
+  expect(service(state, 'ninja')).toMatchObject({ movement: 0, position: armyOf(state).position });
+  expect(realmAgentVisionPoints(state, 1)).toEqual([{ position: armyOf(state).position, range: 10 }]);
+  state = nextOwnTurn(state);
+  expect(armyOf(state).movement).toBe(100);
+  expect(service(state, 'ninja').movement).toBe(REALM_AGENT_RULES.ninja.movement);
+});
+
+it('keeps agents aboard with their army through sailing and landing, and disables support while held', () => {
+  let state = fixture();
+  const { id: armyId } = armyOf(state);
+  const { id: agentId } = service(state, 'ninja');
+  const fleetId = state.fleets.find(({ faction }) => faction === 1)!.id;
+  state = commit(state, { type: 'attach-agent', agentId, armyId });
+  const reserved = structuredClone(state);
+  armyOf(reserved).held = true;
+  expect(realmArmySupport(reserved, armyId).ninja).toBe(false);
+  expect(actRealm(reserved, { type: 'detach-agent', agentId }).state).toBe(reserved);
+  expect(realmAgentVisionPoints(reserved, 1)).toEqual([]);
+  const returned = nextOwnTurn(reserved);
+  expect(armyOf(returned).held).toBeUndefined();
+  expect(armyOf(returned).movement).toBe(110);
+  expect(service(returned, 'ninja')).toMatchObject({ armyId, position: armyOf(returned).position });
+
+  state = commit(state, { type: 'embark', armyId, fleetId, portId: 'P01' });
+  expect(realmArmySupport(state, armyId).ninja).toBe(false);
+  expect(actRealm(state, { type: 'detach-agent', agentId }).state).toBe(state);
+  expect(realmAgentVisionPoints(state, 1)).toEqual([]);
+  state = commit(state, { type: 'fleet-march', fleetId, target: [360, 200] });
+  const carrier = state.fleets.find(({ id }) => id === fleetId)!;
+  expect(service(state, 'ninja')).toMatchObject({ armyId, position: carrier.position });
+  expect(carrier.position).not.toEqual(province('P01').dock);
+  const shipwreck = structuredClone(state);
+  shipwreck.fleets = shipwreck.fleets.filter(({ id }) => id !== fleetId);
+  const lost = commit(shipwreck, { type: 'end-turn' });
+  expect(lost.armies.some(({ id }) => id === armyId)).toBe(false);
+  expect(lost.agents?.some(({ id }) => id === agentId)).toBe(false);
+
+  state = nextOwnTurn(state);
+  state = commit(state, { type: 'fleet-march', fleetId, target: province('P01').dock! });
+  state = commit(state, { type: 'disembark', armyId, fleetId, portId: 'P01' });
+  expect(service(state, 'ninja')).toMatchObject({ armyId, position: armyOf(state).position, movement: 0 });
+  expect(realmArmySupport(state, armyId).ninja).toBe(true);
+});
+
+it('keeps the escort with its army during a split and follows a full regroup without duplicating support', () => {
+  let state = commit(fixture(), { type: 'recruit-agent', cityId: 'P01', kind: 'monk' });
+  const agentId = service(state, 'monk').id;
+  const army = armyOf(state);
+  state = commit(state, { type: 'attach-agent', agentId, armyId: army.id });
+  expect(realmArmySupport(state, army.id)).toMatchObject({ monk: true, morale: 6 });
+  state = commit(state, { type: 'transfer', armyId: army.id, unitIds: [army.units.at(-1)!.id] });
+  const newArmy = state.armies.find(({ faction, id }) => faction === 1 && id !== army.id)!;
+  expect(service(state, 'monk').armyId).toBe(army.id);
+  expect(realmArmySupport(state, newArmy.id).monk).toBe(false);
+  state = commit(state, { type: 'transfer', armyId: army.id, unitIds: army.units.slice(0, -1).map(({ id }) => id), targetArmyId: newArmy.id });
+  expect(state.armies.some(({ id }) => id === army.id)).toBe(false);
+  expect(service(state, 'monk')).toMatchObject({ armyId: newArmy.id, position: newArmy.position });
+  expect(realmArmySupport(state, newArmy.id)).toMatchObject({ monk: true, morale: 6 });
+  const another = { ...service(state, 'monk'), id: 'another-monk' };
+  delete another.armyId;
+  state.agents!.push(another);
+  expect(actRealm(state, { type: 'attach-agent', agentId: another.id, armyId: newArmy.id }).state).toBe(state);
+  state = commit(state, { type: 'disband', unitIds: army.units.map(({ id }) => id) });
+  expect(service(state, 'monk').armyId).toBeUndefined();
+  expect(service(state, 'monk')).toMatchObject({ position: newArmy.position, movement: 0 });
+});
+
+it('lets an escort lawyer reduce hostile sabotage without exposing protection in the quote', () => {
+  const state = fixture();
+  const ninja = service(state, 'ninja');
+  const target = armyOf(state, 2);
+  const action = { type: 'agent-mission', agentId: ninja.id, mission: 'sabotage-army', targetId: target.id } as const;
+  expect(declareWar(state.diplomacy, 1, 2).ok).toBe(true);
+  expect(actRealm(state, action).state).toBe(state);
+  town(state, target.cityId!).armyId = null;
+  target.cityId = null;
+  ninja.position = target.position = province('P02').gate;
+  refreshRealmSight(state);
+  expect(realmAgentMissionQuote(state, ninja.id, action.mission, target.id).error).toBeNull();
+  let blocked: RealmState | undefined;
+  let successful: RealmState | undefined;
+  for (let turn = 1; turn <= 20; turn++) {
+    state.turnSerial = turn;
+    const guarded = structuredClone(state);
+    guarded.agents!.push({ id: 'defender-lawyer', kind: 'lawyer', faction: 2, position: target.position, movement: 0, experience: 0, armyId: target.id });
+    expect(realmAgentMissionQuote(guarded, ninja.id, action.mission, target.id)).toEqual(realmAgentMissionQuote(state, ninja.id, action.mission, target.id));
+    const unguardedAttempt = commit(state, action);
+    const guardedAttempt = commit(guarded, action);
+    const sabotagedTurn = armyOf(unguardedAttempt, 2).agentSabotageTurn;
+    if (sabotagedTurn === undefined) expect(armyOf(guardedAttempt, 2).agentSabotageTurn).toBeUndefined();
+    else if (armyOf(guardedAttempt, 2).agentSabotageTurn === undefined) {
+      blocked = guardedAttempt;
+      successful = unguardedAttempt;
+      break;
+    }
+  }
+  expect(successful).toBeDefined();
+  expect(blocked!.log.at(-1)?.text).toContain('сорвалась');
+  expect(successful!.log.at(-1)?.text).toContain('задержит');
+  expect(service(blocked!, 'ninja').movement).toBe(ninja.movement - 20);
+  expect(side(blocked!, 1).gold).toBe(side(state, 1).gold - 25);
+  expect(actRealm(blocked!, action).state).toBe(blocked);
+  const unguardedTurn = commit(successful!, { type: 'end-turn' });
+  const guardedTurn = commit(blocked!, { type: 'end-turn' });
+  expect(unguardedTurn.turn).toBe(2);
+  expect(armyOf(unguardedTurn, 2).movement).toBe(80);
+  expect(armyOf(unguardedTurn, 2).agentSabotageTurn).toBeUndefined();
+  expect(armyOf(guardedTurn, 2).movement).toBe(100);
 });

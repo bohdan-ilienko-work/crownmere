@@ -11,7 +11,7 @@ import { atWar, CONTACT_COST, CONTACT_RANGE, directLegal, distance, planRealmMar
 import { realmArmyOnLand, realmRecruitOptions } from './realm-model';
 import { beginCityProject, cityFieldCapacity, cityProjectName, cityRecruitQuote, cityRecruitmentRequirement } from './realm-development';
 import { commodityOrderText, tradeProvinceCommodity } from './realm-commerce';
-import { applyRealmAgentAction } from './realm-agents';
+import { applyRealmAgentAction, regroupRealmAgents, synchronizeRealmAgentAttachments } from './realm-agents';
 import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmMarchPlan, RealmState, RealmUnit, RealmUnitMarchPlan } from './realm-model';
 import { beginRealmEmbark, finishRealmDisembark, planRealmSeaPassage, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, synchronizeRealmCargo, transferRealmCargo } from './realm-transport';
 import { chooseRealmBotAction } from './realm-ai';
@@ -21,8 +21,8 @@ import {
 } from './realm-turn';
 
 export * from './realm-model';
-export { planRealmAgentMarch, realmAgentList, realmAgentMissionQuote, realmAgentRank, realmAgentRecruitQuote, realmAgentVisible,
-  realmAgentVoyageQuote, realmArmyLoyalty, realmCityLoyalty, realmNinjaSpiesOn, REALM_AGENT_MISSIONS, REALM_AGENT_RULES } from './realm-agents';
+export { planRealmAgentMarch, realmAgentAttachmentError, realmAgentList, realmAgentMissionQuote, realmAgentRank, realmAgentRecruitQuote, realmAgentVisible,
+  realmAgentVoyageQuote, realmArmyLoyalty, realmArmySupport, realmCityLoyalty, realmNinjaSpiesOn, REALM_AGENT_MISSIONS, REALM_AGENT_RULES } from './realm-agents';
 export type { RealmAgentMarchPlan, RealmAgentQuote } from './realm-agents';
 export { HOSTILE_LANDING_COST, planRealmDisembark, realmCargoTransferProblem, realmDisembarkProblem, realmEmbarkProblem, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, realmTradeHarborPair } from './realm-transport';
 export { cityCount, planRealmMarch, realmBattleTerrain, realmVisibleTo } from './realm-land';
@@ -262,7 +262,13 @@ function transferLand(state: RealmState, action: Extract<RealmAction, { type: 't
   source.units = source.units.filter(({ id }) => !selection.has(id));
   source.movement = movement;
   source.retreated = retreat;
-  if (!source.units.length) removeRealmArmy(state, source);
+  if (!source.units.length) {
+    if (target) {
+      regroupRealmAgents(state, source, target);
+      if (source.agentSabotageTurn !== undefined) target.agentSabotageTurn = Math.max(source.agentSabotageTurn, target.agentSabotageTurn ?? 0);
+    }
+    removeRealmArmy(state, source);
+  }
 }
 
 export function planRealmFleet(state: RealmState, fleetId: string, target: Point, visibleOnly = true) {
@@ -423,6 +429,8 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
     case 'recruit-agent':
     case 'agent-march':
     case 'agent-mission':
+    case 'attach-agent':
+    case 'detach-agent':
     case 'agent-voyage': return applyRealmAgentAction(state, action);
     case 'march': return marchLand(state, action.armyId, action.target);
     case 'march-unit': return marchUnit(state, action);
@@ -538,6 +546,7 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
   const error = perform(next, action);
   if (error) return { state, error };
   synchronizeRealmCargo(next);
+  synchronizeRealmAgentAttachments(next);
   for (const group of [...next.armies, ...next.fleets]) {
     const pathEnd = group.marchPath?.at(-1);
     if (pathEnd && distance(pathEnd, group.position) > 0.000001) delete group.marchPath;
@@ -557,8 +566,8 @@ export function advanceRealmBot(state: RealmState): RealmState {
   if (action.type !== 'end-turn') {
     const next = result.state;
     next.botActions++;
-    const group = 'armyId' in action ? action.armyId : 'fleetId' in action ? action.fleetId
-      : 'agentId' in action ? action.agentId : action.type === 'recruit-agent' ? 'agent-hire' : undefined;
+    const group = 'agentId' in action ? action.agentId : 'armyId' in action ? action.armyId
+      : 'fleetId' in action ? action.fleetId : action.type === 'recruit-agent' ? 'agent-hire' : undefined;
     if (group) next.botGroups[group] = (next.botGroups[group] ?? 0) + 1;
   }
   return result.state;

@@ -26,6 +26,9 @@ export interface BoardMarker {
   previousPoint?: Point;
   movementPath?: readonly Point[];
   unitType?: string;
+  figures?: number;
+  commander?: boolean;
+  routed?: boolean;
   heading?: number;
   moving?: boolean;
 }
@@ -135,8 +138,9 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     const sides = side === 'enemy' ? 4 : 16;
     const outline = ring(side === 'enemy' ? 3.35 : 3.12, sides);
     surface.disc(origin, 2.83, 0.16, tint(color, 0.56), sides);
-    surface.ribbon(joinRing(outline), 0.18, 0.18, color);
+    surface.ribbon(joinRing(outline), 0.18, 0.18, marker.routed ? '#AB806E' : color);
     if (selected) surface.ribbon(joinRing(ring(side === 'enemy' ? 3.78 : 3.55, sides)), 0.27, 0.22, ivory);
+    if (marker.commander && !marker.routed) standard(surface, ivory, 0.55, marker.faction);
   }
   return surface.mesh(`${kind} ${marker.id}`, scene, material);
 }
@@ -215,7 +219,7 @@ interface Actor {
 }
 
 function glyphKey(marker: BoardMarker) {
-  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.count === 1}`;
+  return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.count === 1}/${marker.commander}/${marker.routed}`;
 }
 
 export function markerPoint(marker: BoardMarker): Point {
@@ -231,7 +235,7 @@ function makeActor(marker: BoardMarker, scene: Scene, material: StandardMaterial
   };
   if (marker.kind === 'unit') {
     const unit = LAND_UNITS[marker.unitType as LandUnitKind];
-    actor.capacity = unit?.figures ?? 20;
+    actor.capacity = marker.figures ?? unit?.figures ?? 20;
     actor.model = actor.distantModel = model(marker, scene, material, false);
     actor.matrices = new Float32Array(actor.capacity * 16);
     actor.model.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);

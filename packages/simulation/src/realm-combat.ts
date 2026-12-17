@@ -91,8 +91,9 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   const defender = state.armies.find(({ id }) => id === pending.defenderId);
   const city = state.cities.find(({ id }) => id === pending.cityId);
   const won = result.winner === 'attacker';
-  const attackers = pending.battle.units.filter(({ side }) => side === 'attacker');
-  const defenders = pending.battle.units.filter(({ side }) => side === 'defender');
+  const formations = pending.battle.units.filter(({ commander }) => !commander);
+  const attackers = formations.filter(({ side }) => side === 'attacker');
+  const defenders = formations.filter(({ side }) => side === 'defender');
   const ownTurn = (faction: number | null) => realmFaction(state, faction)?.turns ?? 0;
   const after = (unit: RealmUnit) => Math.min(unit.strength, Math.max(0, Math.round(result.units[unit.id] ?? 0)));
   const fieldLosses = (units: RealmUnit[]) => units.map((unit) => ({ ...unit, strength: after(unit) })).filter(({ strength }) => strength > 0);
@@ -137,7 +138,8 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   if (pending.mode === 'sortie' && won && city) city.siegeArmyId = null;
   const winner = won ? pending.attackerFaction : pending.defenderFaction;
   if (pending.attackerFaction === state.player || pending.defenderFaction === state.player) {
-    state.report = { id: pending.id, kind: 'land', winner, reason: result.reason, ticks: result.tick, remaining: result.units, cityId: city?.id };
+    const remaining = Object.fromEntries(formations.map((unit) => [unit.id, after(unit)]));
+    state.report = { id: pending.id, kind: 'land', winner, reason: result.reason, ticks: result.tick, remaining, cityId: city?.id };
   }
   state.applied.push(pending.id);
   noteRealm(state, 'battle', `Сухопутная встреча завершена${city ? ` · ${province(city.id).name}` : ''}.`, winner,

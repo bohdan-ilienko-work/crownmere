@@ -13,7 +13,7 @@ import type { CityDevelopment } from './realm-development';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
 import type { RealmArmy, RealmCity, RealmConfig, RealmFaction, RealmLedger, RealmLogEntry, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective, realmVictoryRounds } from './realm-objective';
-import { prepareRealmAgents } from './realm-agents';
+import { consumeRealmArmyMovementAdjustment, prepareRealmAgents, releaseRealmArmyAgents } from './realm-agents';
 import { realmCitiesIntel, realmEventWitnesses } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
 
@@ -61,6 +61,7 @@ export function leaveRealmCity(state: RealmState, army: RealmArmy) {
 }
 
 export function removeRealmArmy(state: RealmState, army: RealmArmy, release = true) {
+  releaseRealmArmyAgents(state, army);
   clearRealmSiege(state, army);
   leaveRealmCity(state, army);
   state.armies = state.armies.filter(({ id }) => id !== army.id);
@@ -327,7 +328,7 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
       delete army.held;
       noteRealm(state, 'march', 'Армия вернулась на карту.', army.faction, [army.faction]);
     }
-    army.movement = 100;
+    army.movement = 100 + consumeRealmArmyMovementAdjustment(state, army, faction.turns);
     army.retreated = false;
     const city = state.cities.find(({ id }) => id === army.siegeCityId);
     if (!city) continue;

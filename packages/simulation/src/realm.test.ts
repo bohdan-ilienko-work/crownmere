@@ -204,7 +204,8 @@ it('finds legal initial positions on a shore-facing encounter after the regular 
   const attacker = { ...duel.armies[0], position: [41.742620060024414, 145.93978790983041] as const, cityId: null };
   const defender = { ...duel.armies[1], position: [49.742620060024414, 145.93978790983041] as const, cityId: null };
   const encounter = prepareRealmLandBattle(duel, 'shore-contact', attacker, 'field', defender)!;
-  expect(encounter.battle.units).toHaveLength(8);
+  expect(encounter.battle.units.filter(({ commander }) => !commander)).toHaveLength(8);
+  expect(encounter.battle.units.filter(({ commander }) => commander)).toHaveLength(2);
   const terrain = realmBattleTerrain(encounter);
   for (const unit of encounter.battle.units) expect(Number.isFinite(terrain.costAt(unit.position))).toBe(true);
   expect(encounter.field.size).toEqual([120, 90]);

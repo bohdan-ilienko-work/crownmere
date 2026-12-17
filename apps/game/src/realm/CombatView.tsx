@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
-  battleUnitVisibleTo, BATTLE_TICK_MS, LAND_UNITS, NAVAL_SHIPS, tacticalToWorld, terrainBlocksSight, worldForestAt, worldToTactical,
+  battleUnitCanAct, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_TICK_MS, LAND_UNITS, NAVAL_SHIPS, tacticalToWorld,
+  terrainBlocksSight, worldForestAt, worldToTactical,
 } from "@crownmere/simulation";
 import type {
   BattleOrder, BattleSide, BattleState, BattleWindow, NavalBattleState, NavalOrder, Point,
@@ -25,6 +26,10 @@ type UnitView = {
   point: Point;
   strength: number;
   morale?: number;
+  canAct: boolean;
+  figures?: number;
+  commander?: string;
+  routed?: boolean;
   heading?: number;
   moving?: boolean;
   path?: readonly Point[];
@@ -57,8 +62,9 @@ function unitList(combat: Combat, location: CombatLocation): UnitView[] {
     };
     return combat.state.units.filter((unit) => battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => ({
       id: unit.id, type: unit.kind,
-      label: unit.kind === "L" ? "Мечники" : unit.kind === "H" ? "Тяж. мечники" : LAND_UNITS[unit.kind].name,
+      label: unit.commander ? "Личная охрана" : unit.kind === "L" ? "Мечники" : unit.kind === "H" ? "Тяж. мечники" : LAND_UNITS[unit.kind].name,
       side: unit.side, point: unit.position, strength: unit.strength, morale: unit.morale,
+      canAct: battleUnitCanAct(unit), figures: battleUnitFigureLimit(unit), commander: unit.commander?.name, routed: unit.routed,
       path: combat.state.pending.find(({ unitId }) => unitId === unit.id)?.path ?? unit.path,
       moving: unit.destination !== null, heading: Math.atan2(unit.facing[0], -unit.facing[1]),
       cover: unit.ambushReady ? "ambush" : terrain.forestAt(unit.position) ? "forest" : undefined,
@@ -66,11 +72,26 @@ function unitList(combat: Combat, location: CombatLocation): UnitView[] {
   }
   return combat.state.ships.map((ship) => ({
     id: ship.id, type: ship.kind, label: NAVAL_SHIPS[ship.kind].name, side: ship.side,
-    point: ship.position, strength: ship.condition,
+    point: ship.position, strength: ship.condition, canAct: ship.condition > 0,
     moving: ship.destination !== null, path: ship.path, heading: Math.atan2(ship.facing[0], -ship.facing[1]),
     shipWeight: NAVAL_SHIPS[ship.kind].weight,
     shipTask: { hold: "Стоять", move: "Идти", contest: "Состязаться", circle: "Держать круг" }[ship.order.type],
   }));
+}
+
+function recentMoraleNotice(combat: Combat, friendly: UnitView[]) {
+  if (combat.kind !== "land" || !combat.state.spec.moraleRules) return;
+  const { logs, tick } = combat.state;
+  for (let index = logs.length - 1; index >= 0; index--) {
+    const event = logs[index];
+    if (tick - event.tick > 70) return;
+    if (event.type !== "rout" && event.type !== "morale-shock") continue;
+    const affected = friendly.find(({ id }) => id === event.unitId);
+    if (!affected) continue;
+    if (event.type === "rout") return `Отряд «${affected.label}» покидает строй.`;
+    return friendly.some(({ id, commander }) => commander && event.sources.includes(id))
+      ? "Потеря командира пошатнула строй." : "Потеря соседнего отряда пошатнула строй.";
+  }
 }
 
 export interface CombatControls {
@@ -122,7 +143,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const suppressCardClick = useRef(false);
   const units = unitList(combat, location);
   const friendly = units.filter((unit) => unit.side === location.playerSide);
-  const living = friendly.filter((unit) => unit.strength > 0 && unit.morale !== 0);
+  const living = friendly.filter(({ canAct }) => canAct);
   const selection = picked?.filter((id) => living.some((unit) => unit.id === id)) ?? living.slice(0, 1).map(({ id }) => id);
   const selected = friendly.find((unit) => selection.includes(unit.id));
   const field = location.field;
@@ -131,6 +152,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const duration = water ? 3000 : combat.state.spec.kind === "assault" ? 4800 : 3600;
   const stage = combat.auto ? "Авторасчёт" : deploying ? "Расстановка" : controls.playing ? "Бой" : "Пауза";
   const gateStrength = combat.kind === "land" && location.gate ? combat.state.gateStrength : null;
+  const moraleNotice = recentMoraleNotice(combat, friendly);
 
   useEffect(() => {
     if (!picked) return;
@@ -185,7 +207,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
 
   function mapSelect({ point, markerId }: BoardSelection) {
     if (combat.auto) return;
-    const target = units.find((unit) => unit.id === markerId && unit.strength > 0);
+    const target = units.find((unit) => unit.id === markerId && unit.canAct);
     const tactical = worldToTactical(point, field);
     if (deploying && tool === "deploy" && selected) {
       const accepted = controls.deploy(selected.id, tactical);
@@ -216,6 +238,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
     color: factionColor(unit.side === "attacker" ? location.attacker : location.defender),
     faction: unit.side === "attacker" ? location.attacker : location.defender,
     selected: selection.includes(unit.id), unitType: unit.type, moving: unit.moving, heading: unit.heading,
+    figures: unit.figures, commander: Boolean(unit.commander), routed: unit.routed,
   }));
   if (location.gate) markers.push({ id: "combat-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: gateStrength ?? 0 });
   if (water) markers.push({
@@ -233,7 +256,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
         pickMode={tool === "move" || tool === "deploy" ? "point" : tool === "attack" ? "target" : "markers"}
         dragDeployment={deploying && tool === "deploy"}
         onDeploy={deploying && tool === "deploy" && !combat.auto ? ({ markerId, point }) => {
-          if (!markerId || !friendly.some(({ id }) => id === markerId)) return;
+          if (!markerId || !living.some(({ id }) => id === markerId)) return;
           const placed = controls.deploy(markerId, worldToTactical(point, field));
           if (placed) { setPicked([markerId]); setTool(null); }
           controls.message(placed ? "Расстановка подтверждена." : "Не хватает места или нет прохода к этой точке.", placed);
@@ -268,7 +291,8 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
     </div>
     {!combat.auto && <div className="combat-touch">
       {notice && <span className="combat-message" role="status">{notice}</span>}
-      {!notice && selected?.cover && <span className="combat-message">{selected.type === "R" ? "В лесу конница медленнее и слабее."
+      {moraleNotice && <span className="combat-message combat-morale-message" role="status">{moraleNotice}</span>}
+      {!notice && !moraleNotice && selected?.cover && <span className="combat-message">{selected.type === "R" ? "В лесу конница медленнее и слабее."
         : selected.cover === "ambush" ? "Засада готова" : "Удерживайте отряд в лесу для засады."}</span>}
       <div className="orders combat-orders" aria-label="Приказы">
         <button className={tool === null ? "active camera-command" : "camera-command"} aria-label="Камера" title="Перетащите поле, чтобы двигать камеру"
@@ -284,14 +308,14 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       <div className="unit-cards combat-cards" aria-label={water ? "Ваши суда" : "Ваши отряды"}
         onPointerDown={startCardGesture} onPointerMove={extendCardGesture} onPointerUp={finishCardGesture}
         onPointerCancel={finishCardGesture} onPointerLeave={finishCardGesture}>
-        {friendly.map((unit) => <button key={unit.id} data-unit-id={unit.id} className={`unit-card ${selection.includes(unit.id) ? "active" : ""}`}
-          aria-pressed={selection.includes(unit.id)} disabled={unit.strength <= 0 || unit.morale === 0} onClick={() => {
+        {friendly.map((unit) => <button key={unit.id} data-unit-id={unit.id} className={`unit-card${selection.includes(unit.id) ? " active" : ""}${unit.routed ? " unit-rout" : ""}${unit.commander ? " unit-commander" : ""}`}
+          aria-pressed={selection.includes(unit.id)} disabled={!unit.canAct} onClick={() => {
             if (suppressCardClick.current) { suppressCardClick.current = false; return; }
             choose(unit.id);
           }}
-          aria-label={`${unit.label} · ${unit.strength}${unit.morale === undefined ? ` · вес ${unit.shipWeight} · ${unit.shipTask}` : ` · мораль ${unit.morale}`}`}
-          title={unit.shipTask ? `${unit.shipTask} · вес ${unit.shipWeight}` : undefined}>
-          <Icon name={water ? "flag" : unitIcon(unit.type)} /><span><b>{unit.label}</b>
+          aria-label={`${unit.label}${unit.commander ? ` · ${unit.commander}` : ""} · ${unit.strength}${unit.morale === undefined ? ` · вес ${unit.shipWeight} · ${unit.shipTask}` : ` · мораль ${unit.morale}`}${unit.routed ? " · Бежит" : ""}`}
+          title={unit.shipTask ? `${unit.shipTask} · вес ${unit.shipWeight}` : unit.commander}>
+          <Icon name={water || unit.commander ? "flag" : unitIcon(unit.type)} /><span><b>{unit.routed ? "Бежит" : unit.commander ? "Охрана" : unit.label}</b>
           <progress aria-label="Состав" max={100} value={unit.strength} />
           {unit.morale !== undefined && <progress aria-label="Мораль" className="morale" max={100} value={unit.morale} />}</span>
         </button>)}

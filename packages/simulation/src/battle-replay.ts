@@ -69,8 +69,8 @@ function landMatches({ state, ending }: LandReplay): boolean {
   return matches(state.result, ending.result) && state.gateStrength === ending.gateStrength && state.courtyardTicks === ending.courtyardTicks
     && matches(state.logs.filter(({ type }) => type === 'gate-open'), ending.logs.filter(({ type }) => type === 'gate-open'))
     && matches(
-      state.units.map(({ id, strength, morale, shield, position }) => [id, strength, morale, shield, position]),
-      ending.units.map(({ id, strength, morale, shield, position }) => [id, strength, morale, shield, position]),
+      state.units.map(({ id, strength, morale, shield, position, routed }) => [id, strength, morale, shield, position, routed]),
+      ending.units.map(({ id, strength, morale, shield, position, routed }) => [id, strength, morale, shield, position, routed]),
     );
 }
 

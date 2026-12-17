@@ -208,36 +208,6 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
   </Dialog>;
 }
 
-export function Forces({ groups, realm, selected, close, choose, kind }: {
-  groups: Group[]; realm: RealmState; selected: string | null; close: () => void;
-  choose: (group: Group) => void; kind: Group["type"];
-}) {
-  const [type, setType] = useState(kind);
-  const own = groups.filter((group) => group.faction === realm.player && group.type === type);
-  return <Dialog title="Ваши войска" onClose={close} compact>
-    <div className="realm-segments">
-      <Button aria-pressed={type === "army"} onClick={() => setType("army")}>Армии</Button>
-      <Button aria-pressed={type === "fleet"} onClick={() => setType("fleet")}>Флоты</Button>
-    </div>
-    <div className="force-picker">
-      {own.map((group) => {
-        const commander = heroForGroup(realm.heroes, group.id);
-        const count = group.type === "army" ? group.units.length : group.ships.length;
-        const carrier = group.type === "army" && group.embarkedOn ? heroForGroup(realm.heroes, group.embarkedOn) : undefined;
-        const embarked = group.type === "army" && Boolean(group.embarkedOn);
-        const location = embarked ? (carrier ? `На борту · ${carrier.name}` : "На борту") : group.held ? "Ожидает возвращения" : group.type === "army" && group.cityId ? provinceName(group.cityId)
-          : group.type === "army" && group.siegeCityId ? `Осада · ${provinceName(group.siegeCityId)}`
-          : group.type === "army" ? "В поле" : "На воде";
-        return <Button key={group.id} disabled={group.held || embarked} aria-pressed={selected === group.id} onClick={() => choose(group)}>
-          <Icon name={group.type === "army" ? "sword" : "flag"} /><span><b>{commander?.name ?? group.commanderId}</b>
-            <small>{location} · {count} {group.type === "army" ? "отр." : "суд."}</small></span><strong>{Math.floor(group.movement)} ОП</strong>
-        </Button>;
-      })}
-      {!own.length && <p>{type === "army" ? "Полевых армий пока нет." : "Флотилий пока нет."}</p>}
-    </div>
-  </Dialog>;
-}
-
 export function Deficit({ realm, session }: { realm: RealmState; session: RealmSession }) {
   const [picked, setPicked] = useState<string[]>([]);
   const armyUnits = realm.armies.filter(({ faction }) => faction === realm.player).flatMap(({ units }) => units).map((unit) => ({

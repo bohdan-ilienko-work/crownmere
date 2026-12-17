@@ -9,22 +9,26 @@ import {
   realmVictoryProvinces, realmVictoryRounds, tacticalToWorld, willowBridge, willowFord, worldIslands, worldTerrainVersion,
 } from "@crownmere/simulation";
 import type { Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simulation";
+import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon, unitIcon } from "../icons";
 import { BATTLE_APPROACH_MS, Board } from "../view/Board";
 import type { BoardMarker, BoardSelection } from "../view/Board";
 import { CombatView, remainingTime } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { Commander, Council, IncomingCouncil } from "./Council";
-import { CityServices, Deficit, Forces, GroupRoster } from "./Services";
+import { CityServices, Deficit, GroupRoster } from "./Services";
 import type { Group } from "./Services";
-import { Button, Crest, Dialog, factionColor, factionName, Preferences, provinceName } from "./ui";
+import { Forces } from "./Forces";
+import { Button, Crest, Dialog, factionColor, factionName, GulkaPortrait, Preferences, provinceName } from "./ui";
 import type { Settings } from "./settings";
 import type { RealmSession } from "./useRealm";
 import { BattleReplay } from "./Replay";
 import { CargoTransfers, FleetPorts, TransportOrders } from "./Transport";
 import { IntelCrest, intelOwnerName, intelSourceName } from "./Intel";
-import { AgentsPanel, agentSigns, agentStatus } from "./Agents";
+import { AgentsPanel, agentSigns, agentStatus, agentSupport } from "./Agents";
 import { cue } from "./audio";
+import "./campaign-hud.css";
+import "./campaign-context.css";
 
 type Focus = { kind: "city" | "friendly" | "enemy" | "bridge" | "ford" | "agent"; id: string };
 type Overlay =
@@ -34,7 +38,7 @@ type Overlay =
   | { kind: "fleet-cargo"; fleetId: string }
   | { kind: "embark"; portId: string; armyId: string }
   | { kind: "disembark"; portId: string; fleetId: string }
-  | { kind: "agents"; agentId?: string; targetId?: string }
+  | { kind: "agents"; agentId?: string; targetId?: string; armyId?: string }
   | { kind: "council"; id?: number }
   | { kind: "service" | "hero" | "roster"; id: string };
 type Preview = { point: Point; title: string; group: Group; unitId?: string };
@@ -78,7 +82,7 @@ function outcome(combat: Combat, location: CombatLocation) {
   const won = result.winner === location.playerSide;
   const remaining = combat.kind === "land" ? combat.state.result?.units ?? {} : combat.state.result?.ships ?? {};
   const units = combat.kind === "land" ? combat.state.spec.units.map((unit) => ({
-    id: unit.id, name: LAND_UNITS[unit.kind].name, side: unit.side, before: unit.strength,
+    id: unit.id, name: unit.commander ? `Охрана · ${unit.commander.name}` : LAND_UNITS[unit.kind].name, side: unit.side, before: unit.strength,
   })) : combat.state.spec.ships.map((ship) => ({
     id: ship.id, name: NAVAL_SHIPS[ship.kind].name, side: ship.side, before: ship.condition,
   }));
@@ -111,6 +115,8 @@ export function RealmView({ realm, session, settings, toggle }: {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [agentRoute, setAgentRoute] = useState<AgentRoute | null>(null);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const forcesTrigger = useRef<HTMLButtonElement | null>(null);
   const [citySearch, setCitySearch] = useState("");
   const [overview, setOverview] = useState(false);
   const [inspecting, setInspecting] = useState(false);
@@ -150,6 +156,8 @@ export function RealmView({ realm, session, settings, toggle }: {
     return activeGroups.filter(({ id, faction }) => faction === realm.player || observed.has(id));
   }, [activeGroups, realm.player, visibility]);
   const focusedGroup = visibleGroups.find(({ id }) => id === focus.id && (focus.kind === "friendly" || focus.kind === "enemy"));
+  const armyAgents = focusedGroup?.type === "army" && focusedGroup.faction === realm.player
+    ? agents.filter(({ armyId }) => armyId === focusedGroup.id) : [];
   const city = realm.cities.find(({ id }) => id === focus.id && focus.kind === "city");
   const province = city && atlas.provinces.find(({ id }) => id === city.id);
   const intel = city ? cityIntel[city.id] : undefined;
@@ -249,12 +257,23 @@ export function RealmView({ realm, session, settings, toggle }: {
     }
   }
 
+  function toggleForces(type: Group["type"], trigger: HTMLButtonElement | null) {
+    forcesTrigger.current = trigger;
+    setOverlay((current) => current?.kind === "forces" && current.type === type ? null : { kind: "forces", type });
+  }
+
+  function closeForces(restoreFocus: boolean) {
+    setOverlay(null);
+    if (restoreFocus) forcesTrigger.current?.focus({ preventScroll: true });
+  }
+
   function plan(group: Group, point: Point, label: string) {
     if (!canAct || group.faction !== realm.player) return;
     if (group.movement <= 0) {
       session.message("У группы нет очков пути. Завершите ход.", false);
       return;
     }
+    setOverlay((current) => current?.kind === "forces" ? null : current);
     setSelectedId(group.id);
     setPreview({ point, title: label, group, unitId: unitOrder?.armyId === group.id ? unitOrder.unitId : undefined });
     session.message("");
@@ -376,7 +395,7 @@ export function RealmView({ realm, session, settings, toggle }: {
     }));
   const records = visibility.filter((entry) => !entry.visible && entry.kind !== "garrison");
   const markers: BoardMarker[] = [...cityMarkers, ...groupMarkers,
-    ...agents.filter(({ transit, detainedBy }) => !transit && detainedBy === undefined)
+    ...agents.filter(({ armyId, transit, detainedBy }) => !armyId && !transit && detainedBy === undefined)
       .map((agent): BoardMarker => ({ id: agent.id, point: agent.position, kind: "agent", sign: agentSigns[agent.kind],
         label: REALM_AGENT_RULES[agent.kind].name, color: agent.faction === realm.player ? "#D5B8FF" : factionColor(agent.faction),
         selected: focusedAgent?.id === agent.id })),
@@ -439,19 +458,42 @@ export function RealmView({ realm, session, settings, toggle }: {
     },
   } : undefined;
 
+  const fieldCommander = ownArmy ? heroForGroup(realm.heroes, ownArmy.id) : undefined;
+  const gulka = fieldCommander?.factionId === 1 && fieldCommander.name === "Гулка" ? fieldCommander : undefined;
+  const insignia = realm.player === 1
+    ? <img src={toadWarlord} alt="" width={54} height={54} draggable={false} />
+    : <Crest id={realm.player} size="large" />;
+
   return <main className={`realm-shell${inspecting ? " realm-inspecting" : ""}`} inert={approachingBattle}>
     <header className="realm-hud">
-      <div className="realm-hud-faction"><Crest id={realm.player} /><span><b>{factionName(realm.player)}</b><small>Раунд {realm.round}</small></span></div>
-      <button className="realm-stat realm-gold" onClick={() => { setIncomeView("forecast"); setOverlay({ kind: "ledger" }); }} aria-label={`Казна ${player.gold}`}><Icon name="coin" /><b>{player.gold}</b></button>
-      <div className="realm-stat" aria-label="Резервы"><Icon name="reserves" /><b>{player.reserves}</b><span>рез.</span></div>
-      <button className="realm-stat ownership-stat" aria-label="Владения на карте" title="Показать владения" aria-pressed={showOwnership} onClick={() => setShowOwnership(!showOwnership)}><Icon name="city" /><b>{cities.length}/{realmVictoryProvinces}</b></button>
-      <button type="button" className="realm-stat palace-meter" aria-label="Цель кампании" onClick={() => setOverlay({ kind: "victory" })}>
-        <Icon name="guard" /><span>Дворец</span><b>{player.streak}/{realmVictoryRounds}</b>
-      </button>
+      <div className="realm-hud-faction">
+        {gulka ? <button type="button" className="campaign-insignia" aria-label="Полководец Гулка" title="Сведения о Гулке"
+          onClick={() => setOverlay({ kind: "hero", id: gulka.id })}>{insignia}</button>
+          : <span className="campaign-insignia" aria-hidden="true">{insignia}</span>}
+        <span className="campaign-faction-name"><b>{factionName(realm.player)}</b><small>Раунд {realm.round}</small></span>
+      </div>
+      <div className="campaign-ledger" role="group" aria-label="Положение державы">
+        <button type="button" className="realm-stat realm-gold" onClick={() => { setIncomeView("forecast"); setOverlay({ kind: "ledger" }); }} aria-label={`Казна ${player.gold}`}>
+          <Icon name="coin" /><span className="campaign-ledger-entry"><small>Казна</small><b>{player.gold}</b></span>
+        </button>
+        <div className="realm-stat" aria-label="Резервы">
+          <Icon name="reserves" /><span className="campaign-ledger-entry"><small>Резервы</small><b>{player.reserves}</b></span>
+        </div>
+        <button type="button" className="realm-stat ownership-stat" aria-label="Владения на карте" title="Показать владения" aria-pressed={showOwnership} onClick={() => setShowOwnership(!showOwnership)}>
+          <Icon name="city" /><span className="campaign-ledger-entry"><small>Владения</small><b>{cities.length}/{realmVictoryProvinces}</b></span>
+        </button>
+        <button type="button" className="realm-stat palace-meter" aria-label="Цель кампании" onClick={() => setOverlay({ kind: "victory" })}>
+          <Icon name="guard" /><span className="campaign-ledger-entry"><small>Дворец</small><b>{player.streak}/{realmVictoryRounds}</b></span>
+        </button>
+      </div>
       <div className="realm-hud-actions">
-        <button className="icon-button" aria-label="Осмотреть карту" title="Осмотреть карту"
-          onClick={() => setInspecting(true)}><Icon name="inspect" /></button>
-        <button className="icon-button" aria-label="Меню" onClick={() => setOverlay({ kind: "menu" })}><Icon name="menu" /></button>
+        <button type="button" className="icon-button" aria-label="Осмотреть карту" title="Осмотреть карту"
+          onClick={() => {
+            setOverlay((current) => current?.kind === "forces" ? null : current);
+            setInspecting(true);
+          }}><Icon name="inspect" /></button>
+        <button ref={menuButton} type="button" className="icon-button" aria-label="Меню" title="Меню"
+          onClick={() => setOverlay({ kind: "menu" })}><Icon name="menu" /></button>
       </div>
     </header>
     {inspecting && <Button className="realm-show-controls" aria-label="Показать управление"
@@ -468,20 +510,24 @@ export function RealmView({ realm, session, settings, toggle }: {
           fog={fog}
           ownership={showOwnership ? Object.entries(cityIntel).flatMap(([id, report]) =>
             report.status !== "live" || report.owner === null ? [] : [{ provinceId: id, color: factionColor(report.owner) }]) : undefined} />
-        <div className="realm-map-tools">
+        <nav className="realm-map-tools" aria-label="Разделы кампании">
           <Button onClick={() => setOverlay({ kind: "council" })}><Icon name="flag" /> <span>Отношения</span></Button>
-          <Button aria-label={overview ? "Вернуться к берегу" : "Весь атлас"} onClick={() => {
+          <Button aria-label={overview ? "Вернуться к берегу" : "Весь атлас"} aria-pressed={overview} onClick={() => {
             if (!overview) setContextOpen(false);
             setOverview(!overview);
             setCameraKey((key) => key + 1);
           }}><Icon name="map" /><span>{overview ? "Берег" : "Атлас"}</span></Button>
           <Button aria-label="Города" onClick={() => setOverlay({ kind: "cities" })}><Icon name="city" /><span>Города</span></Button>
           {!realm.tutorial && <Button onClick={() => { setAgentRoute(null); setOverlay({ kind: "agents" }); }}><Icon name="crosshair" /><span>Агенты</span></Button>}
-        </div>
-        <div className={`realm-map-bottom ${preview || agentRoute ? "under-route" : ""}`}>
-          <Button title="Выбрать армию" onClick={() => armies.length !== 1 || !ownArmy ? setOverlay({ kind: "forces", type: "army" }) : shortcut(ownArmy)}
+        </nav>
+        <nav className={`realm-map-bottom ${preview || agentRoute ? "under-route" : ""}`} aria-label="Команды карты">
+          <Button title="Выбрать армию" onClick={(event) => armies.length !== 1 || !ownArmy ? toggleForces("army", event.currentTarget) : shortcut(ownArmy)}
+            aria-controls={activeOverlay?.kind === "forces" && activeOverlay.type === "army" ? "realm-forces" : undefined}
+            aria-expanded={armies.length !== 1 || !ownArmy ? activeOverlay?.kind === "forces" && activeOverlay.type === "army" : undefined}
             disabled={!armies.length}><Icon name="sword" /> <span>{armies.length > 1 ? `Армии · ${armies.length}` : "Армия"}</span></Button>
-          <Button title="Выбрать флот" onClick={() => fleets.length !== 1 || !ownFleet ? setOverlay({ kind: "forces", type: "fleet" }) : shortcut(ownFleet)}
+          <Button title="Выбрать флот" onClick={(event) => fleets.length !== 1 || !ownFleet ? toggleForces("fleet", event.currentTarget) : shortcut(ownFleet)}
+            aria-controls={activeOverlay?.kind === "forces" && activeOverlay.type === "fleet" ? "realm-forces" : undefined}
+            aria-expanded={fleets.length !== 1 || !ownFleet ? activeOverlay?.kind === "forces" && activeOverlay.type === "fleet" : undefined}
             disabled={!fleets.length}><Icon name="flag" /> <span>{fleets.length > 1 ? `Флоты · ${fleets.length}` : "Флот"}</span></Button>
           <Button title="Вернуться к столице" onClick={() => {
             setFocus({ kind: "city", id: home.id });
@@ -489,7 +535,7 @@ export function RealmView({ realm, session, settings, toggle }: {
             recenter(home.gate);
           }}><Icon name="city" /><span>Столица</span></Button>
           {readyHero && <Button aria-label={`Новая ступень: ${readyHero.name}`} onClick={() => setOverlay({ kind: "hero", id: readyHero.id })}><Icon name="guard" /><span>Новая ступень</span></Button>}
-        </div>
+        </nav>
         {preview && <section className="realm-route-preview">
           <b>{preview.unitId ? `Отряд · ${preview.title}` : preview.title}</b><p>{previewPlan
             ? `${fmt(previewPlan.route.cost)} ОП · осталось ${fmt(previewPlan.movement)}${"contact" in previewPlan && previewPlan.contact ? " · контакт +10 ОП" : ""}`
@@ -520,17 +566,23 @@ export function RealmView({ realm, session, settings, toggle }: {
       </section>
 
       {!contextOpen ? <Button className="realm-show-context" aria-label="Развернуть карточку" onClick={() => setContextOpen(true)}>{detailsTitle}</Button>
-        : <aside key={`${focus.kind}-${focus.id}`} className="realm-context">
-        <div className="realm-context-header">
+        : <aside key={`${focus.kind}-${focus.id}`} className="realm-context campaign-context" aria-label={detailsTitle}>
+        <header className="realm-context-header context-heading">
           <button type="button" className="icon-button realm-hide-context" aria-label="Свернуть карточку" onClick={() => setContextOpen(false)}><Icon name="close" /></button>
-          <span className="eyebrow">{province?.id === imperialCapitalId ? "Имперская столица"
+          <div className="context-type"><Icon name={province ? "city" : focusedAgent ? "crosshair"
+            : focusedGroup?.type === "fleet" ? "flag" : focusedGroup ? "sword" : "bridge"} />
+            <span>{province?.id === imperialCapitalId ? "Имперская столица"
             : province ? cityLabel[province.type] : focusedAgent ? "Агент" : focusedGroup?.type === "fleet" ? "Флот" : focusedGroup ? "Армия" : "На карте"}</span>
-          <h1>{detailsTitle}</h1>
-          {city && <p><IntelCrest intel={intel} /> {intelOwnerName(intel)}{cityDetails?.sieged && " · Осада"}</p>}
-          {focusedGroup && <p><Crest id={focusedGroup.faction} /> {factionName(focusedGroup.faction)} · {focusedGroup.faction === realm.player ? `${fmt(focusedGroup.movement)} ОП` : "В поле зрения"}</p>}
-        </div>
+          </div>
+          <h1 className="context-title">{detailsTitle}</h1>
+          {city && <div className="context-ownership"><IntelCrest intel={intel} /> <span>{intelOwnerName(intel)}</span>
+            {cityDetails?.sieged && <strong className="context-siege">Осада</strong>}</div>}
+          {focusedGroup && <div className="context-ownership"><Crest id={focusedGroup.faction} /> <span>{factionName(focusedGroup.faction)}</span>
+            <strong>{focusedGroup.faction === realm.player ? `${fmt(focusedGroup.movement)} ОП` : "В поле зрения"}</strong></div>}
+          {focusedAgent && <div className="context-ownership"><Crest id={focusedAgent.faction} /> <span>{factionName(focusedAgent.faction)}</span></div>}
+        </header>
 
-        {unitOrder && selected?.type === "army" && <div className="realm-unit-order">
+        {unitOrder && selected?.type === "army" && <div className="realm-unit-order context-paper context-detachment">
           <b>{LAND_UNITS[selected.units.find(({ id }) => id === unitOrder.unitId)?.kind ?? "L"].name}</b>
           <span>Коснитесь цели на карте, чтобы отправить этот отряд.</span>
           <Button onClick={() => { setPreview(null); setUnitOrder(null); }}>Вернуться ко всей армии</Button>
@@ -548,7 +600,9 @@ export function RealmView({ realm, session, settings, toggle }: {
             {selected?.type === "fleet" && province.dock && canAct && selectedCargo.length > 0 && <Button onClick={() => {
               setOverlay({ kind: "disembark", portId: city.id, fleetId: selected.id });
             }}>Высадить армию</Button>}
-            {city.owner === realm.player && <Button onClick={() => { setOverlay({ kind: "service", id: city.id }); closeHint(); }}>Город и кварталы</Button>}
+            {city.owner === realm.player && <Button className="context-management" onClick={() => { setOverlay({ kind: "service", id: city.id }); closeHint(); }}>
+              Город и кварталы <Icon name="city" />
+            </Button>}
             {city.owner === realm.player && city.armyId && city.siegeArmyId && <Button disabled={!canAct} onClick={() => send({ type: "sortie", cityId: city.id })}>Вылазка</Button>}
             {hostile && selected?.type === "army" && <div className="realm-segments">
               <Button disabled={!canAct || pointDistance(selected.position, province.gate) > 8.00001 || selected.movement < 10}
@@ -566,34 +620,62 @@ export function RealmView({ realm, session, settings, toggle }: {
             })}>Разведка города</Button>}
             {showingPort && displayTrade?.income === 0 && <Button onClick={() => setTutorial("trade")}>Сведения о рейсе</Button>}
           </div>
-          {!(intel?.status === "live" && intel.source === "own") && <small className="city-intel-note">{intelSourceName(intel)}</small>}
-          <dl className="realm-data compact">
-            {!realm.tutorial && development && <div><dt>Крепость</dt><dd>Уровень {development.level}</dd></div>}
-            {cityDetails && <div><dt>Ворота</dt><dd>{cityDetails.gate}/{cityGateCapacity(city)}</dd></div>}
-            {!realm.tutorial && <div><dt>{specialty.landmark}</dt><dd>{commodityNames[specialty.commodity]}{production && ` +${production.amount}`}</dd></div>}
-            {city.owner === realm.player && <><div><dt>Доход</dt><dd>{realmCityYield[province.type][0]} золота · {realmCityYield[province.type][1]} рез.</dd></div>
-              {!realm.tutorial && <div><dt>Лояльность</dt><dd>{realmCityLoyalty(city)}/100</dd></div>}
-              {dockStatus(displayTrade, showingPort)}</>}
-            <div><dt>Гарнизон</dt><dd>{cityDetails?.garrison ?? "Вне обзора"}</dd></div>
-          </dl>
+          <div className="context-paper">
+            {((!realm.tutorial && development) || cityDetails) && <dl className="context-fortification">
+              {!realm.tutorial && development && <div><dt><Icon name="guard" /> Крепость</dt>
+                <dd><b>{development.level}</b> <small>ур.</small></dd></div>}
+              {cityDetails && <div><dt><Icon name="gate" /> Ворота</dt>
+                <dd><b>{cityDetails.gate}</b> <small>/ {cityGateCapacity(city)}</small></dd>
+                <meter className="context-meter" min={0} max={cityGateCapacity(city)} value={cityDetails.gate} aria-hidden="true" />
+              </div>}
+            </dl>}
+            <dl className="context-facts">
+              <div><dt>Гарнизон</dt><dd>{cityDetails?.garrison ?? "Вне обзора"}</dd></div>
+              {!realm.tutorial && <div className="context-specialty"><dt>{specialty.landmark}</dt><dd>{commodityNames[specialty.commodity]}{production && ` +${production.amount}`}</dd></div>}
+              {city.owner === realm.player && <><div><dt>Доход</dt><dd>{realmCityYield[province.type][0]} золота · {realmCityYield[province.type][1]} рез.</dd></div>
+                {!realm.tutorial && <div><dt>Лояльность</dt><dd>{realmCityLoyalty(city)}/100</dd></div>}
+                {dockStatus(displayTrade, showingPort)}</>}
+            </dl>
+            {!(intel?.status === "live" && intel.source === "own") && <small className="context-intel">{intelSourceName(intel)}</small>}
+          </div>
         </div>}
 
         {focusedGroup && !unitOrder && <div className="realm-context-body">
           {focusedGroup.faction === realm.player ? <>
-            <div className="realm-pieces">
-              {focusedGroup.type === "army" ? focusedGroup.units.map((unit) => <span key={unit.id} title={LAND_UNITS[unit.kind].name}><Icon name={unitIcon(unit.kind)} />{unit.strength}</span>)
-                : focusedGroup.ships.map((ship) => <span key={ship.id} title={NAVAL_SHIPS[ship.kind].name}><Icon name="flag" />{ship.condition}</span>)}
+            <div className="context-paper">
+              <div className="context-roster" role="group" aria-label="Состав">
+                {focusedGroup.type === "army" ? focusedGroup.units.map((unit) => <span key={unit.id} title={LAND_UNITS[unit.kind].name}>
+                  <Icon name={unitIcon(unit.kind)} />{unit.strength}</span>)
+                  : focusedGroup.ships.map((ship) => <span key={ship.id} title={NAVAL_SHIPS[ship.kind].name}><Icon name="flag" />{ship.condition}</span>)}
+              </div>
+              {!realm.tutorial && focusedGroup.type === "army" && <dl className="context-facts">
+                <div><dt>Лояльность</dt><dd>{realmArmyLoyalty(focusedGroup)}/100</dd></div>
+              </dl>}
+              {focusedGroup.type === "fleet" && <dl className="context-facts">
+                <div><dt>На борту</dt><dd>{realmFleetTransportLoad(realm, focusedGroup.id)}/{realmFleetTransportCapacity(focusedGroup)} отр.</dd></div>
+              </dl>}
             </div>
             <div className="realm-context-actions">
-              <Button onClick={() => setOverlay({ kind: "roster", id: focusedGroup.id })}>Состав и передача</Button>
-              {!realm.tutorial && focusedGroup.type === "army" && <p>Лояльность {realmArmyLoyalty(focusedGroup)}/100</p>}
+              <Button className="context-management" onClick={() => setOverlay({ kind: "roster", id: focusedGroup.id })}>
+                Состав и передача <Icon name="reserves" />
+              </Button>
               {focusedGroup.type === "fleet" && <>
-                <p>На борту {realmFleetTransportLoad(realm, focusedGroup.id)}/{realmFleetTransportCapacity(focusedGroup)} отр.</p>
                 <Button onClick={() => setOverlay({ kind: "fleet-ports", fleetId: focusedGroup.id })}>Порты и десант</Button>
                 {canAct && realmFleetCargo(realm, focusedGroup.id).length > 0 && fleets.length > 1 &&
                   <Button onClick={() => setOverlay({ kind: "fleet-cargo", fleetId: focusedGroup.id })}>Перевести на другой флот</Button>}
               </>}
-              <Button onClick={() => setOverlay({ kind: "hero", id: focusedGroup.commanderId })}>Командир</Button>
+              <Button className="context-commander" onClick={() => setOverlay({ kind: "hero", id: focusedGroup.commanderId })}>
+                {focusedGroup.type === "army" && focusedGroup.faction === 1 && detailsTitle === "Гулка"
+                  && <GulkaPortrait className="context-commander-portrait" decorative />}
+                Командир <Icon name="arrow" />
+              </Button>
+              {!realm.tutorial && focusedGroup.type === "army" && <div className="context-army-agents">
+                {armyAgents.map((agent) => <Button key={agent.id} onClick={() => setOverlay({ kind: "agents", agentId: agent.id, armyId: focusedGroup.id })}>
+                  <span className="agent-sign" aria-hidden="true">{agentSigns[agent.kind]}</span>
+                  <span><b>{REALM_AGENT_RULES[agent.kind].name}</b><small>{agentSupport[agent.kind]}</small></span>
+                </Button>)}
+                <Button onClick={() => setOverlay({ kind: "agents", armyId: focusedGroup.id })}>Агенты при армии <Icon name="arrow" /></Button>
+              </div>}
               {tutorialActive && focusedGroup.type === "army" && realm.cities.find(({ id }) => id === "P03")?.owner === null &&
                 <Button primary disabled={!canAct || focusedGroup.movement <= 0} onClick={() => {
                   const destination = atlas.provinces.find(({ id }) => id === "P03")!;
@@ -617,29 +699,34 @@ export function RealmView({ realm, session, settings, toggle }: {
         </div>}
 
         {focusedAgent && <div className="realm-context-body">
-          <p><Crest id={focusedAgent.faction} /> {factionName(focusedAgent.faction)} · {focusedAgent.faction === realm.player ? agentStatus(focusedAgent) : "Обнаружен"}</p>
+          <p className="context-paper context-agent-status">{focusedAgent.faction === realm.player ? agentStatus(focusedAgent, realm) : "Обнаружен"}</p>
           {focusedAgent.faction === realm.player && <Button onClick={() => {
             setAgentRoute(null);
             setOverlay({ kind: "agents", agentId: focusedAgent.id });
-          }}>Миссии агента</Button>}
+          }}>{focusedAgent.armyId ? "Служба в армии" : "Действия агента"}</Button>}
         </div>}
         {!focusedGroup && !province && (focus.kind === "bridge" || focus.kind === "ford") && <div className="realm-context-body"><p>Переправа сохраняет положение на тактическом поле.</p>
           {ownArmy?.type === "army" && <Button disabled={!canAct} onClick={() => plan(ownArmy, focus.kind === "ford" ? willowFord : willowBridge, detailsTitle)}>Проложить путь</Button>}</div>}
-        {!focusedGroup && focus.kind === "enemy" && <p className="city-intel-note">Отряд вышел из поля зрения.</p>}
+        {!focusedGroup && focus.kind === "enemy" && <p className="context-intel">Отряд вышел из поля зрения.</p>}
 
         {session.notice && <p className="notice realm-notice" role="status">{session.notice}</p>}
       </aside>}
+      {activeOverlay?.kind === "forces" && <Forces groups={groupList} realm={realm} selected={selectedId} type={activeOverlay.type}
+        changeType={(type) => setOverlay({ kind: "forces", type })} close={closeForces}
+        choose={(group) => { shortcut(group); closeForces(true); }} />}
     </div>
 
     <footer className="realm-footer">
-      <Button onClick={() => setOverlay({ kind: "journal" })}><Icon name="book" /><span>Журнал</span></Button>
-      <div className="round-order" aria-label="Очередь хода">{queued.map((id) => <Crest key={id} id={id} />)}<span>Далее {factionName(nextRealmOpener(realm))}</span></div>
-      <span className={`save-status ${session.save.error ? "save-error" : ""}`} role={session.save.error ? "status" : undefined}
-        aria-label={session.save.error ? `Ошибка сохранения. ${saveLabel}` : saveLabel}><i />{saveLabel}</span>
-      <Button primary disabled={!canAct} onClick={() => {
+      <div className="campaign-footer-report">
+        <Button onClick={() => setOverlay({ kind: "journal" })}><Icon name="book" /><span>Журнал</span></Button>
+        <div className="round-order" aria-label="Очередь хода">{queued.map((id) => <Crest key={id} id={id} />)}<span>Далее {factionName(nextRealmOpener(realm))}</span></div>
+        <span className={`save-status ${session.save.error ? "save-error" : ""}`} role={session.save.error ? "status" : undefined}
+          aria-label={session.save.error ? `Ошибка сохранения. ${saveLabel}` : saveLabel}><i />{saveLabel}</span>
+      </div>
+      <Button primary className="campaign-end-turn" disabled={!canAct} onClick={() => {
         if (activeGroups.some(({ faction, movement }) => faction === realm.player && movement > 0)) setOverlay({ kind: "turn" });
         else send({ type: "end-turn" });
-      }}>Завершить ход <Icon name="arrow" /></Button>
+      }}><span>Завершить ход</span><Icon name="arrow" /></Button>
     </footer>
 
     {match && location && !combat && !approachingBattle && <Dialog title={location.label} blocked>
@@ -697,10 +784,8 @@ export function RealmView({ realm, session, settings, toggle }: {
         setUnitOrder({ armyId: roster.id, unitId });
         setOverlay(null);
       }} />}
-    {activeOverlay?.kind === "forces" && <Forces groups={groupList} realm={realm} selected={selectedId} kind={activeOverlay.type}
-      close={() => setOverlay(null)} choose={(group) => { shortcut(group); setOverlay(null); }} />}
     {activeOverlay?.kind === "agents" && <AgentsPanel realm={realm} session={session} close={() => setOverlay(null)}
-      startAgent={activeOverlay.agentId} startTarget={activeOverlay.targetId} onRoute={planAgent} />}
+      startAgent={activeOverlay.agentId} startTarget={activeOverlay.targetId} startArmy={activeOverlay.armyId} onRoute={planAgent} />}
     {(activeOverlay?.kind === "embark" || activeOverlay?.kind === "disembark") && <TransportOrders realm={realm}
       selection={activeOverlay} notice={session.notice} close={() => setOverlay(null)} issue={transport} />}
     {portFleet && activeOverlay?.kind === "fleet-cargo" &&
@@ -777,7 +862,7 @@ export function RealmView({ realm, session, settings, toggle }: {
     </Dialog>}
     {activeOverlay?.kind === "menu" && <Dialog title="Коронный плёс" onClose={() => setOverlay(null)}>
       <div className="action-stack"><Button primary onClick={() => setOverlay(null)}>Продолжить</Button>
-      <Button onClick={() => setOverlay({ kind: "forces", type: "army" })}>Ваши войска</Button>
+      <Button onClick={() => toggleForces("army", menuButton.current)}>Ваши войска</Button>
       {!realm.tutorial && <Button onClick={() => setOverlay({ kind: "agents" })}>Агентура</Button>}
       <Button onClick={() => setOverlay({ kind: "settings" })}>Настройки</Button><Button onClick={() => setOverlay({ kind: "help" })}>Справочник</Button>
       <Button onClick={session.goToMenu}>В главное меню</Button></div>

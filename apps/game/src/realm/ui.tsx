@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { atlas } from "@crownmere/simulation";
+import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon } from "../icons";
 import type { Settings } from "./settings";
 
@@ -28,6 +29,11 @@ export function Crest({ id, size = "normal" }: { id: number | null; size?: "norm
   return <span className={`crest crest-${size}`} style={{ "--banner": factionColor(id) } as React.CSSProperties} aria-hidden="true">
     {id ? factionTheme(id).sign : "○"}
   </span>;
+}
+
+export function GulkaPortrait({ className = "", decorative = false }: { className?: string; decorative?: boolean }) {
+  return <img className={`gulka-portrait ${className}`} src={toadWarlord} width={360} height={360}
+    alt={decorative ? "" : "Гулка, полководец Жаб"} draggable={false} />;
 }
 
 export function Button({ primary, className = "", children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }) {

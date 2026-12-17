@@ -878,8 +878,8 @@ class BoardView {
 
 const fill: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
 const labelsStyle: CSSProperties = { ...fill, pointerEvents: 'none', overflow: 'hidden' };
-const zoomButton: CSSProperties = { width: 44, height: 44, borderRadius: 8, cursor: 'pointer', fontSize: 20,
-  background: '#20322b', color: '#f5deb0', border: '1px solid #87916a' };
+const zoomButton: CSSProperties = { width: 44, height: 44, padding: 0, border: 0, cursor: 'pointer', fontSize: 19,
+  background: 'transparent', color: '#f2d6a5' };
 
 function choiceName(marker: BoardMarker, options: readonly BoardMarker[]) {
   if (marker.label) return marker.label;
@@ -896,13 +896,15 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   const selected = marker.selected;
   const landmark = marker.kind === 'landmark';
   const agent = marker.kind === 'agent';
+  const accent = selected ? '#98672e' : marker.intel === 'unknown' ? '#9a8d75' : marker.color;
   return {
     position: 'absolute', whiteSpace: 'nowrap', fontSize: landmark ? 11 : 12, lineHeight: '16px',
-    fontFamily: 'Manrope, sans-serif', fontWeight: 750, visibility: 'hidden', letterSpacing: '0.01em',
-    background: selected ? '#f0d7a1' : agent ? '#343249' : landmark ? '#493d2d' : '#26382fe8',
-    color: selected ? '#2b3728' : landmark ? '#f3d9a8' : '#fff3d4', display: 'flex', alignItems: 'center',
-    gap: 5, padding: '1px 6px', borderRadius: 4, textShadow: selected ? undefined : '0 1px 1px #172b23',
-    boxShadow: '0 1px 4px #10231d5c', border: `1px solid ${selected ? '#fbebc1' : '#e5cc8d42'}`,
+    fontFamily: 'Manrope, sans-serif', fontWeight: 700, visibility: 'hidden', letterSpacing: '0.01em',
+    background: selected ? '#ead3a5' : agent ? '#382d40f5' : landmark ? '#453526f5' : '#26231df5',
+    color: selected ? '#322116' : landmark ? '#f4d7a3' : '#fff0d4', display: 'flex', alignItems: 'center',
+    gap: 5, padding: '1px 6px', borderRadius: 2, textShadow: selected ? undefined : '0 1px 1px #15110c',
+    boxShadow: '0 2px 3px #20160e75', border: `1px solid ${selected ? '#f2dbb0' : '#c9a6777a'}`,
+    borderInlineStart: `2px solid ${accent}`,
   };
 }
 
@@ -1006,34 +1008,36 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
             else labelNodes.current.delete(marker.id);
           }}>
             {marker.sign ? <span style={{ color: marker.selected ? '#334031' : marker.color }}>{marker.sign}</span>
-              : marker.intel === 'unknown' ? <span style={{ color: marker.selected ? '#334031' : '#BACBC7' }}>?</span>
+              : marker.intel === 'unknown' ? <span style={{ color: marker.selected ? '#503319' : '#cfc0a4' }}>?</span>
               : marker.imperial ? <span style={{ color: marker.selected ? '#334031' : '#F3CC79' }}>♜</span>
               : marker.kind === 'city' || marker.faction != null ? <span style={{ color: marker.selected ? '#334031' : marker.color,
               fontSize: 13, lineHeight: '12px', textShadow: 'none' }}>{factionSigns[marker.faction ?? 0] ?? factionSigns[0]}</span> :
               <span style={{ display: 'inline-block', width: 5, height: 5, background: marker.color, transform: 'rotate(45deg)' }} />}
             {marker.label}
             {marker.intel === 'remembered' && <span style={{ opacity: 0.7, fontSize: 10 }}>◷</span>}
-            {marker.count !== undefined && <span style={{ background: marker.selected ? '#344735' : '#f0d7a1',
-              color: marker.selected ? '#fff3d4' : '#2b3728', minWidth: 13, padding: '0 3px', borderRadius: 3,
+            {marker.count !== undefined && <span style={{ background: marker.selected ? '#503a23' : '#e5c688',
+              color: marker.selected ? '#fff0d4' : '#302418', minWidth: 13, padding: '0 3px', borderRadius: 1,
               fontSize: 10, lineHeight: '13px', textAlign: 'center', textShadow: 'none' }}>{marker.count}</span>}
           </span>
         ))}
       </div>
       {showZoomControls && !message && <div style={{ position: 'absolute', top: '50%', [zoomSide]: `max(12px, env(safe-area-inset-${zoomSide}))`,
-        transform: 'translateY(-50%)', display: 'grid', gap: 4 }}>
-        <div aria-label="Север сверху" style={{ position: 'absolute', bottom: 'calc(100% + 6px)', justifySelf: 'center',
-          color: '#f5deb0', fontSize: 11, display: 'grid', justifyItems: 'center', textShadow: '0 1px 3px #162920' }}>
-          С <span aria-hidden="true">↑</span>
+        transform: 'translateY(-50%)', display: 'grid', background: '#231e17f5', border: '1px solid #aa8c61',
+        borderRadius: 2, boxShadow: '0 3px 8px #1a120b60' }}>
+        <div aria-label="Север сверху" style={{ position: 'absolute', bottom: 'calc(100% + 7px)', justifySelf: 'center',
+          color: '#f2d6a5', fontSize: 10, lineHeight: '13px', display: 'grid', justifyItems: 'center',
+          width: 28, height: 28, padding: '1px 0', border: '1px solid #aa8c61', borderRadius: '50%', background: '#231e17ee' }}>
+          С <span aria-hidden="true" style={{ fontSize: 8 }}>▲</span>
         </div>
         <button type="button" style={zoomButton} aria-label="Приблизить" disabled={approaching} onClick={() => view.current?.zoom(0.8)}>+</button>
-        <button type="button" style={zoomButton} aria-label="Отдалить" disabled={approaching} onClick={() => view.current?.zoom(1.25)}>−</button>
+        <button type="button" style={{ ...zoomButton, borderTop: '1px solid #8a7352' }} aria-label="Отдалить" disabled={approaching} onClick={() => view.current?.zoom(1.25)}>−</button>
       </div>}
       {choices && <div role="group" aria-label="Цели под касанием" onKeyDown={(event) => {
         if (event.key === 'Escape') { setChoices(null); canvas.current?.focus(); }
       }} style={{ position: 'absolute', top: `clamp(8px, ${choices.point[1] + 8}px, calc(100% - ${Math.min(3, choices.options.length) * 44 + 12}px))`,
         left: `clamp(8px, ${choices.point[0] - 82}px, calc(100% - 216px))`, width: 'min(208px, calc(100% - 16px))',
-        maxHeight: 'min(180px, calc(100% - 24px))', overflow: 'auto', border: '1px solid #87916a',
-        borderRadius: 8, background: '#20322b', boxShadow: '0 4px 16px #132a21aa', color: '#fff3d4' }}>
+        maxHeight: 'min(180px, calc(100% - 24px))', overflow: 'auto', border: '1px solid #a68b60',
+        borderRadius: 2, background: '#282219', boxShadow: '0 4px 16px #1c130eaa', color: '#fff0d4' }}>
         {choices.options.map((marker) => <button key={marker.id} type="button" onClick={() =>
           view.current?.confirmSelection({ point: marker.point, markerId: marker.id })} style={{ minHeight: 44, padding: '4px 9px',
           width: '100%', display: 'flex', alignItems: 'center', gap: 7, textAlign: 'left', background: 'transparent', border: 0,

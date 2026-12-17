@@ -7,6 +7,7 @@ import { StartScreen } from "./StartScreen";
 import { useRealm } from "./useRealm";
 import { useSettings } from "./settings";
 import "./realm.css";
+import "./campaign-theme.css";
 
 export function Root() {
   const session = useRealm();

@@ -1,0 +1,273 @@
+.realm-root .realm-context.campaign-context {
+  --context-frame: var(--campaign-panel, #201e1a);
+  --context-cream: var(--campaign-ink, #f1e5cc);
+  --context-quiet: var(--campaign-muted, #b9a98e);
+  --context-brass: var(--campaign-gold, #d5ad68);
+  --context-rail: var(--campaign-line, #776044);
+  --paper-ink: #34291e;
+  --paper-muted: #64503b;
+  --paper-rule: #88735455;
+  gap: 10px;
+  padding: 12px;
+  border-color: var(--context-rail);
+  border-radius: 4px;
+  color: var(--context-cream);
+  background: linear-gradient(155deg, #312b22, var(--context-frame) 55%);
+  box-shadow: inset 0 2px var(--context-brass), 0 8px 26px #14110ea3;
+  scrollbar-color: var(--context-rail) var(--context-frame);
+}
+
+.campaign-context > * { flex-shrink: 0; min-width: 0; }
+
+.realm-root .realm-show-context.action {
+  border-color: var(--campaign-line, #776044);
+  border-radius: 3px;
+  color: var(--campaign-ink, #f1e5cc);
+  background: var(--campaign-panel, #201e1a);
+  box-shadow: inset 0 1px var(--campaign-gold, #d5ad68), 0 3px 12px #14110e88;
+}
+
+.campaign-context .context-heading {
+  padding: 2px 0 10px;
+  border-bottom: 1px solid var(--context-rail);
+}
+
+.campaign-context .context-heading .realm-hide-context {
+  top: -4px;
+  right: -5px;
+  color: var(--context-quiet);
+  border-radius: 3px;
+}
+
+.campaign-context .realm-hide-context svg { width: 16px; height: 16px; }
+
+.campaign-context .realm-hide-context:hover {
+  color: var(--context-cream);
+  background: #d5ad6817;
+}
+
+.campaign-context .context-type {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline-end: 40px;
+  color: var(--context-brass);
+  font-size: .86em;
+  font-weight: 700;
+  letter-spacing: .085em;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+
+.campaign-context .context-type svg { flex: 0 0 13px; width: 13px; height: 13px; }
+
+.campaign-context .context-title {
+  margin: 5px 0 7px;
+  padding-inline-end: 23px;
+  color: var(--context-cream);
+  font: 600 clamp(21px, 2.7vw, 35px)/1.07 Literata, Georgia, serif;
+  letter-spacing: -.032em;
+  overflow-wrap: anywhere;
+}
+
+.campaign-context .context-ownership {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  color: var(--context-quiet);
+  font-size: var(--realm-label);
+  font-weight: 500;
+  line-height: 1.18;
+}
+
+.campaign-context .context-ownership .crest { border-radius: 3px; }
+.campaign-context .context-ownership strong { color: var(--context-brass); font-weight: 700; }
+.campaign-context .context-ownership .context-siege { color: #efad8a; }
+.campaign-context .context-siege::before { content: "·"; padding-inline-end: 5px; }
+
+.campaign-context .realm-context-body { gap: 8px; color: var(--context-quiet); }
+.campaign-context .realm-context-actions { gap: 0; }
+.campaign-context .realm-context-actions:empty { display: none; }
+
+.campaign-context .context-paper {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #b99869;
+  border-radius: 2px;
+  color: var(--paper-ink);
+  background: linear-gradient(154deg, #eaddc1, #d9c6a5);
+  box-shadow: inset 0 0 0 1px #fff3d669;
+}
+
+.campaign-context .context-fortification {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  margin: 0 0 4px;
+  padding-block-end: 6px;
+  border-bottom: 1px solid var(--paper-rule);
+}
+
+.campaign-context .context-fortification > div { min-width: 0; padding-inline: 5px; }
+.campaign-context .context-fortification > div + div { border-inline-start: 1px solid var(--paper-rule); }
+
+.campaign-context .context-fortification dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--paper-muted);
+  font-size: .85em;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.campaign-context .context-fortification dt svg { width: 12px; height: 12px; flex: 0 0 12px; }
+.campaign-context .context-fortification dd { margin: 2px 0 1px; white-space: nowrap; }
+.campaign-context .context-fortification dd b { font: 600 1.7em/1 Literata, Georgia, serif; }
+.campaign-context .context-fortification dd small { color: var(--paper-muted); font-weight: 700; }
+
+.campaign-context .context-meter {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-block-start: 3px;
+  appearance: none;
+  border: 0;
+  background: #82664644;
+}
+
+.campaign-context .context-meter::-webkit-meter-bar { height: 3px; border: 0; border-radius: 0; background: #82664644; }
+.campaign-context .context-meter::-webkit-meter-optimum-value { background: #745335; }
+.campaign-context .context-meter::-moz-meter-bar { background: #745335; }
+
+.campaign-context .context-facts {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  font-size: var(--realm-label);
+  line-height: 1.25;
+}
+
+.campaign-context .context-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 4px;
+  padding: 4px 5px;
+}
+
+.campaign-context .context-facts > div + div { border-top: 1px solid var(--paper-rule); }
+.campaign-context .context-facts dt { color: var(--paper-muted); }
+.campaign-context .context-facts dd { margin: 0; font-weight: 700; text-align: end; overflow-wrap: anywhere; }
+.campaign-context .context-facts > .context-specialty { grid-template-columns: minmax(min-content, 1fr) minmax(0, 1fr); }
+
+.campaign-context .context-intel {
+  display: block;
+  padding: 5px;
+  color: var(--context-quiet);
+  font-size: .85em;
+  line-height: 1.3;
+}
+.campaign-context .context-paper .context-intel { color: var(--paper-muted); font-style: italic; }
+
+.campaign-context .context-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  padding-inline: 2px;
+}
+
+.campaign-context .context-roster span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding-inline: 5px;
+  font-weight: 700;
+}
+
+.campaign-context .context-roster span + span { border-inline-start: 1px solid var(--paper-rule); }
+.campaign-context .context-roster svg { width: 14px; height: 14px; color: var(--paper-muted); }
+.campaign-context .context-roster + .context-facts { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--paper-rule); }
+.campaign-context .context-agent-status { margin: 0; }
+.context-army-agents { display: grid; gap: 5px; }
+.context-army-agents .agent-sign + span { display: grid; gap: 2px; min-width: 0; }
+.context-army-agents small { color: var(--hint); font-size: 0.8em; font-weight: 500; }
+
+.realm-root .campaign-context .realm-button {
+  justify-content: flex-start;
+  padding: 5px 8px;
+  text-align: start;
+  border: 1px solid transparent;
+  border-bottom-color: #9a775344;
+  border-radius: 2px;
+  color: var(--context-cream);
+  background: transparent;
+  box-shadow: none;
+}
+
+.realm-root .campaign-context .realm-button:enabled:hover {
+  color: var(--context-cream);
+  background: #d5ad681c;
+}
+
+.realm-root .campaign-context .realm-button:disabled { color: var(--context-quiet); opacity: .58; }
+.realm-root .campaign-context .realm-button svg:last-child { margin-inline-start: auto; width: 15px; height: 15px; }
+
+.realm-root .campaign-context .context-commander:has(.context-commander-portrait) {
+  padding-inline-start: 4px;
+  background: #d5ad6810;
+}
+
+.campaign-context .context-commander-portrait {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border: 1px solid var(--context-rail);
+  border-radius: 2px;
+  background: #16130e;
+}
+
+.realm-root .campaign-context .realm-button.primary,
+.realm-root .campaign-context .realm-context-actions:not(:has(.primary)) > .context-management {
+  margin-block-end: 3px;
+  border-color: #d5ad68;
+  color: #2b2116;
+  background: linear-gradient(165deg, #e0bd7d, #c99c59);
+  box-shadow: inset 0 1px #f4db9d7a, inset 0 -1px #956e39;
+}
+
+.realm-root .campaign-context .realm-button.primary:enabled:hover,
+.realm-root .campaign-context .realm-context-actions:not(:has(.primary)) > .context-management:enabled:hover {
+  border-color: #f0c988;
+  color: #2b2116;
+  background: #e4be7a;
+}
+
+.realm-root .campaign-context :is(button):focus-visible {
+  outline: 2px solid var(--context-brass);
+  outline-offset: -2px;
+}
+
+.realm-root .campaign-context .context-detachment .realm-button {
+  border-bottom-color: var(--paper-rule);
+  color: var(--paper-ink);
+}
+
+.realm-root .campaign-context .context-detachment .realm-button:enabled:hover {
+  color: var(--paper-ink);
+  background: #8f6c3440;
+}
+
+.campaign-context .realm-segments { gap: 0; }
+.campaign-context .realm-segments .realm-button + .realm-button { border-inline-start-color: #9a775344; }
+.campaign-context .realm-notice { margin: 0; color: #f1c19f; }
+
+@media (orientation: landscape) and (max-height: 540px), (max-width: 620px) {
+  .realm-root .realm-context.campaign-context { gap: 7px; padding: 8px; }
+  .campaign-context .context-heading { padding-block-end: 7px; }
+  .campaign-context .context-title { font-size: clamp(20px, 2.9vw, 30px); }
+  .campaign-context .context-paper { padding: 5px; }
+  .campaign-context .context-facts > div { padding-block: 3px; }
+}
