@@ -40,6 +40,7 @@ const fragmentSource = `
   uniform vec2 fogSize;
   uniform float groundSlope;
   uniform float oceanPadding;
+  const float fogOpacity = 0.70;
 
   void main(void) {
     vec2 point = mapPosition.xy;
@@ -64,7 +65,7 @@ const fragmentSource = `
     vec2 border = min(point - fogOrigin, fogOrigin + fogSize - point);
     float offshore = length(max(vec2(oceanPadding) - border, vec2(0.0)));
     float oceanFade = 1.0 - smoothstep(13.0 + 24.0 * coarse, oceanPadding - 12.0 + 10.0 * coarse, offshore);
-    gl_FragColor = vec4(shade, opacity * hidden * oceanFade);
+    gl_FragColor = vec4(shade, fogOpacity * opacity * hidden * oceanFade);
   }
 `;
 
