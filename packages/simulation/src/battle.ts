@@ -75,6 +75,7 @@ export interface BattleUnit extends BattleUnitSpec {
   path: BattlePoint[]
   destination: BattlePoint | null
   blockedTicks?: number
+  groupMove?: true
   ambushReady?: true
   revealedUntil?: number
 }
@@ -94,10 +95,11 @@ interface QueuedOrder {
   order: BattleOrder
   destination: BattlePoint | null
   path: BattlePoint[]
+  groupMove?: true
 }
 
 export type BattleEvent =
-  | { type: 'order'; tick: number; unitId: string; order: BattleOrder; destination?: BattlePoint | null; path?: BattlePoint[]; internal?: boolean }
+  | { type: 'order'; tick: number; unitId: string; order: BattleOrder; destination?: BattlePoint | null; path?: BattlePoint[]; internal?: boolean; groupMove?: true }
   | { type: 'clash'; tick: number; unitId: string; strength: number; morale: number }
   | { type: 'gate-open'; tick: number }
   | { type: 'result'; tick: number; winner: BattleSide; reason: BattleEndReason }
@@ -308,7 +310,7 @@ export function issueGroupBattleMove(state: BattleState, unitIds: readonly strin
   if (!units.length) return 0
   if (units.length === 1) return Number(issueBattleOrder(state, units[0].id, { type: 'move', to: target }, terrain))
   if (!Number.isFinite(battleTravelCost(state, target, terrain))) return 0
-  const positions = [...nearbyBattlePoints(target, 8)]
+  const positions = [...nearbyBattlePoints(target, units.length >= 4 ? 12 : 8)]
   const ranked = units.map((unit) => {
     const path = findBattleRoute(state, unit.position, target, terrain)
     return { unit, cost: path ? battlePathCost(state, unit.position, path, terrain) : Infinity }
@@ -327,7 +329,7 @@ export function issueGroupBattleMove(state: BattleState, unitIds: readonly strin
       if (reserved) continue
       const queued = prepareOrder(state, unit, { type: 'move', to: point }, terrain)
       if (!queued) continue
-      queueBattleOrder(state, queued)
+      queueBattleOrder(state, { ...queued, groupMove: true })
       accepted++
       break
     }
@@ -340,9 +342,12 @@ function setOrder(state: BattleState, unit: BattleUnit, queued: QueuedOrder, int
   unit.destination = queued.destination
   unit.path = queued.path
   unit.blockedTicks = 0
+  if (queued.groupMove) unit.groupMove = true
+  else delete unit.groupMove
   state.logs.push({
     type: 'order', tick: state.tick, unitId: unit.id, order: unit.order,
     destination: queued.destination, path: [...queued.path], ...(internal ? { internal } : {}),
+    ...(queued.groupMove ? { groupMove: true } : {}),
   })
 }
 
@@ -351,6 +356,7 @@ function hold(unit: BattleUnit): void {
   unit.destination = null
   unit.path = []
   unit.blockedTicks = 0
+  delete unit.groupMove
 }
 
 function guardCourtyard(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): QueuedOrder | null {
@@ -444,7 +450,6 @@ function waitForPassage(state: BattleState, unit: BattleUnit, terrain?: BattleTe
   unit.blockedTicks = (unit.blockedTicks ?? 0) + 1
   const origin = unit.position
   const waypoint = unit.path[0]
-  const remaining = distance(origin, waypoint)
   if (unit.blockedTicks % TICKS_PER_SECOND !== 0) return
   const gate = state.spec.gate
   if (gate && state.gateStrength === 0 && distance(origin, gate.position) <= 24) {
@@ -456,6 +461,11 @@ function waitForPassage(state: BattleState, unit: BattleUnit, terrain?: BattleTe
     }
     return
   }
+  if (unit.groupMove) {
+    rerouteGroupMove(state, unit, terrain)
+    return
+  }
+  const remaining = distance(origin, waypoint)
   if (remaining < 10) return
   const rejoin = remaining <= 20 ? waypoint : add(origin, scale(direction(origin, waypoint), 20))
   const obstacles = state.units.filter((other) => other !== unit && isPresent(other)
@@ -471,6 +481,39 @@ function waitForPassage(state: BattleState, unit: BattleUnit, terrain?: BattleTe
   const detour = findBattleRoute(state, origin, rejoin, detourTerrain)
   if (detour) {
     unit.path = [...detour, ...unit.path.slice(remaining <= 20 ? 1 : 0)]
+    unit.blockedTicks = 0
+  }
+}
+
+function rerouteGroupMove(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): void {
+  const origin = unit.position
+  const persistent = (unit.blockedTicks ?? 0) >= 4 * TICKS_PER_SECOND
+  const reach = persistent ? 40 : 35
+  const neighbors = state.units.filter((other) => other !== unit && isPresent(other) && distance(other.position, origin) < reach)
+    .map((other) => ({ center: other.position, radius: formationRadius(state, other.position, terrain) + 4 }))
+  if (!neighbors.length) return
+  // Skip nearby or occupied waypoints so the unit can route around the entire front line.
+  const ahead = unit.path.findIndex((point) => distance(origin, point) >= 16
+    && (!persistent || neighbors.every(({ center, radius }) => distance(center, point) >= radius - EPSILON)))
+  const rejoinIndex = ahead >= 0 ? ahead : unit.path.length - 1
+  const rejoin = unit.path[rejoinIndex]
+  const heading = direction(origin, rejoin)
+  const span = persistent ? 36 : 24
+  const clipped = (!persistent || rejoinIndex === 0) && distance(origin, rejoin) > span
+  const routeEnd = clipped ? add(origin, scale(heading, span)) : rejoin
+  const obstacles = neighbors.map(({ center, radius }) => ({ center, radius: Math.min(distance(center, origin), distance(center, routeEnd), radius) }))
+  const detourMargin = Math.min(36, 12 + obstacles.length * 4)
+  const withinCorridor = (point: BattlePoint) => point.every((coordinate, axis) =>
+    coordinate >= Math.min(origin[axis], routeEnd[axis]) - detourMargin
+    && coordinate <= Math.max(origin[axis], routeEnd[axis]) + detourMargin)
+  const detourTerrain: BattleTerrain = {
+    costAt: (point) => withinCorridor(point) && battleWidthClear(state, point, heading, terrain)
+      && !obstacles.some(({ center, radius }) => distance(point, center) < radius - EPSILON) ? terrain?.costAt(point) ?? 1 : Infinity,
+  }
+  const detour = findBattleRoute(state, origin, routeEnd, detourTerrain, 0)
+  if (detour) {
+    const tail = clipped ? rejoinIndex : rejoinIndex + 1
+    unit.path = [...detour, ...unit.path.slice(tail)]
     unit.blockedTicks = 0
   }
 }
@@ -509,7 +552,8 @@ function travel(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): 
       if (!canAdvance(state, unit, detour, terrain)) continue
       unit.position = detour
       if (unit.order.type !== 'back') unit.facing = angled
-      unit.blockedTicks = 0
+      if (unit.groupMove) waitForPassage(state, unit, terrain)
+      else unit.blockedTicks = 0
       return
     }
     waitForPassage(state, unit, terrain)

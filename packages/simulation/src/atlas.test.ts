@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   atlas, battleWindow, cityCourtyard, clipLineToWindow, clipPolygonToWindow, crossingOutline, crossings,
   findLandRoute, imperialCapitalId, landCost, limitRoute, nearestWorldPosition, portLandingPoint, provinceAt,
-  previousDockForProvince, previousEasternLandAt, relocateEasternPoint, startingRealmProvinces, tacticalToWorld, waterCost,
+  previousDockForProvince, previousEasternLandAt, relocateEasternPoint, riverMouths, startingRealmProvinces, tacticalToWorld, waterCost,
   willowBridge, willowFord, worldContinentAt, worldContinents, worldIslands, worldToTactical,
 } from './atlas';
 import type { Point } from './atlas';
@@ -103,6 +103,38 @@ describe('campaign atlas', () => {
         expect(landCost(point)).toBeCloseTo(road.costPerStep);
         expect(landCost(point, { window })).toBeCloseTo(road.costPerStep);
         expect(waterCost(point)).toBe(Infinity);
+      }
+    }
+  });
+
+  it('drains each river past its coast and into navigable sea with bridges upstream', () => {
+    expect(riverMouths.map(({ riverId }) => riverId)).toEqual(atlas.water.tributaries.map(({ id }) => id));
+    expect(riverMouths.find(({ riverId }) => riverId === 'S4')?.channels).toHaveLength(2);
+    for (const mouth of riverMouths) {
+      const tributary = atlas.water.tributaries.find(({ id }) => id === mouth.riverId)!;
+      expect(mouth.inlet).toBe(tributary.centerline.at(-2));
+      expect(mouth.coast).toBe(tributary.centerline.at(-1));
+      expect(mouth.channels[0].centerline[0]).toBe(mouth.inlet);
+      const bridgeIndex = tributary.centerline.findIndex(([x, z]) => x === tributary.bridge.center[0] && z === tributary.bridge.center[1]);
+      expect(bridgeIndex).toBeGreaterThan(0);
+      expect(bridgeIndex).toBeLessThan(tributary.centerline.length - 2);
+      for (const { centerline, ring } of mouth.channels) {
+        expect(worldContinentAt(centerline[0])).toBe(worldContinentAt(mouth.inlet));
+        const outlet = centerline.at(-1)!;
+        expect(worldContinentAt(outlet), mouth.riverId).toBeUndefined();
+        expect(waterCost(outlet)).toBeLessThan(Infinity);
+        expect([ring[centerline.length - 1], ring[centerline.length]].every((point) => Number.isFinite(waterCost(point)))).toBe(true);
+        let reachedSea = false;
+        for (let index = 1; index < centerline.length; index += 1) {
+          const [x, z] = centerline[index - 1];
+          const [endX, endZ] = centerline[index];
+          for (let step = 0; step <= 20; step += 1) {
+            const point: Point = [x + (endX - x) * step / 20, z + (endZ - z) * step / 20];
+            if (Number.isFinite(waterCost(point))) reachedSea = true;
+            else expect(reachedSea, mouth.riverId).toBe(false);
+            expect(landCost(point)).toBe(Infinity);
+          }
+        }
       }
     }
   });

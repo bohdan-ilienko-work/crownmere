@@ -60,6 +60,8 @@ const cos = Math.cos(tilt);
 const sin = Math.sin(tilt);
 const seaBackground = new Color4(35 / 255, 85 / 255, 98 / 255, 1);
 const dragThreshold = 8;
+const doubleTapDelay = 330;
+const doubleTapRadius = 32;
 const cityTypes = new Map(atlas.provinces.map(({ id, type }) => [id, type]));
 const factionSigns = ['○', '◒', '⌄', '⊤', '◩', '◎', '≈'];
 
@@ -79,6 +81,15 @@ interface MarkerHit {
 interface BoardChoices {
   point: Point;
   options: readonly BoardMarker[];
+}
+
+interface PointerDrag {
+  pointerId: number;
+  start: Point;
+  last: Point;
+  moved: boolean;
+  formation?: string;
+  quickZoom?: 'waiting' | 'active';
 }
 
 function labelPriority(marker: BoardMarker) {
@@ -174,10 +185,11 @@ class BoardView {
   private fogAreas: readonly FogArea[] = [];
   private fogDirty = false;
   private markers: readonly BoardMarker[] = [];
-  private drag: { pointerId: number; start: Point; last: Point; moved: boolean; formation?: string } | undefined;
+  private drag?: PointerDrag;
   private pointers = new Map<number, Point>();
   private pinch: { middle: Point; gap: number } | undefined;
-  private hadMultiplePointers = false;
+  private pinchFrame?: number;
+  private pendingTouchTap?: { point: Point; time: number; timer: number };
   private dirty = true;
   private running = false;
   private animating = false;
@@ -276,6 +288,8 @@ class BoardView {
     window.removeEventListener('pagehide', this.pageHide);
     window.removeEventListener('pageshow', this.pageShow);
     window.removeEventListener('blur', this.interruptGesture);
+    this.clearGesture();
+    this.takeTouchTap();
     flushViews();
     this.engine.stopRenderLoop();
     this.sceneInstrumentation?.dispose();
@@ -285,7 +299,10 @@ class BoardView {
 
   setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean,
     tradeRoute?: readonly Point[], tradeRouteOpen = true) {
-    if (paused && !this.paused) this.clearGesture();
+    if (paused && !this.paused) {
+      this.clearGesture();
+      this.takeTouchTap();
+    }
     this.markers = markers;
     this.paused = paused;
     this.actors.setMarkers(markers);
@@ -502,6 +519,7 @@ class BoardView {
   }
 
   reset(center?: Point, overview = false, restore = false) {
+    this.takeTouchTap();
     this.focus = center;
     this.overview = overview;
     this.center = overview || this.mode === 'battle' ? [
@@ -518,18 +536,14 @@ class BoardView {
   }
 
   zoom(factor: number, anchor: Point = [this.width / 2, this.height / 2]) {
-    if (this.approach) return;
-    const worldAnchor = this.worldAt(anchor);
-    this.worldWidth = Math.max(this.minWidth(), Math.min(this.maxWidth(), this.worldWidth * factor));
-    const updated = this.worldAt(anchor);
-    this.center = [this.center[0] + worldAnchor[0] - updated[0], this.center[1] + worldAnchor[1] - updated[1]];
-    this.applyCamera();
-    this.rememberCamera();
+    this.takeTouchTap();
+    this.moveCamera(anchor, anchor, factor);
   }
 
   private onResize = () => {
     const rect = this.canvas.getBoundingClientRect();
     const fittedBefore = this.worldWidth >= this.maxWidth() * 0.98;
+    if ((this.pointers.size || this.pendingTouchTap) && (rect.width !== this.width || rect.height !== this.height)) this.interruptGesture();
     this.canvasBounds = rect;
     this.width = Math.max(1, rect.width);
     this.height = Math.max(1, rect.height);
@@ -672,8 +686,10 @@ class BoardView {
     this.select(selection);
   }
 
-  private moveCamera(from: Point, to: Point) {
+  private moveCamera(from: Point, to: Point, scale = 1) {
+    if (this.approach) return;
     const a = this.worldAt(from);
+    this.worldWidth = Math.max(this.minWidth(), Math.min(this.maxWidth(), this.worldWidth * scale));
     const b = this.worldAt(to);
     this.center = [this.center[0] + a[0] - b[0], this.center[1] + a[1] - b[1]];
     this.applyCamera();
@@ -685,6 +701,31 @@ class BoardView {
     return { middle: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Point, gap: Math.max(8, distance(a, b)) };
   }
 
+  private applyPinch = () => {
+    this.pinchFrame = undefined;
+    if (!this.pinch) return;
+    const previous = this.pinch;
+    const now = this.pinchState();
+    this.pinch = now;
+    if (now.gap === previous.gap && distance(now.middle, previous.middle) === 0) return;
+    this.moveCamera(previous.middle, now.middle, previous.gap / now.gap);
+  };
+
+  private takeTouchTap() {
+    const pending = this.pendingTouchTap;
+    if (pending) window.clearTimeout(pending.timer);
+    this.pendingTouchTap = undefined;
+    return pending;
+  }
+
+  private queueTouchTap(point: Point) {
+    this.takeTouchTap();
+    this.pendingTouchTap = { point, time: performance.now(), timer: window.setTimeout(() => {
+      this.pendingTouchTap = undefined;
+      this.tap(point);
+    }, doubleTapDelay) };
+  }
+
   private down = (event: PointerEvent) => {
     if (event.button !== 0 || this.approach) return;
     this.showChoices(null);
@@ -694,14 +735,21 @@ class BoardView {
     catch { /* Safari may cancel a gesture before capture. */ }
     this.pointers.set(event.pointerId, point);
     if (this.pointers.size > 1) {
+      if (this.pinch) return;
+      this.takeTouchTap();
       this.pinch = this.pinchState();
-      this.hadMultiplePointers = true;
       this.drag = undefined;
       this.actors.setDeploymentGhost();
       this.invalidate();
       return;
     }
-    this.hadMultiplePointers = false;
+    const pending = this.takeTouchTap();
+    if (pending && event.pointerType === 'touch' && performance.now() - pending.time <= doubleTapDelay
+      && distance(point, pending.point) <= doubleTapRadius) {
+      this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false, quickZoom: 'waiting' };
+      return;
+    }
+    if (pending) this.tap(pending.point);
     const picked = this.deploy() ? this.markerHits(point)[0]?.marker : undefined;
     const formation = this.markers.find(({ id, kind, side }) =>
       id === picked?.id && side === 'friendly' && (kind === 'unit' || kind === 'fleet'))?.id;
@@ -712,14 +760,25 @@ class BoardView {
     if (!this.pointers.has(event.pointerId)) return;
     const point = this.relative(event);
     this.pointers.set(event.pointerId, point);
-    if (this.pinch && this.pointers.size > 1) {
-      const now = this.pinchState();
-      this.zoom(this.pinch.gap / now.gap, this.pinch.middle);
-      this.moveCamera(this.pinch.middle, now.middle);
-      this.pinch = now;
+    if (this.pinch) {
+      // The browser delivers a separate pointer event for each finger in the same frame.
+      this.pinchFrame ??= requestAnimationFrame(this.applyPinch);
       return;
     }
     if (!this.drag || this.drag.pointerId !== event.pointerId) return;
+    if (this.drag.quickZoom === 'waiting') {
+      const dx = Math.abs(point[0] - this.drag.start[0]);
+      const dy = Math.abs(point[1] - this.drag.start[1]);
+      if (Math.max(dx, dy) <= dragThreshold) return;
+      this.drag.quickZoom = dy >= dx ? 'active' : undefined;
+    }
+    if (this.drag.quickZoom === 'active') {
+      const delta = point[1] - this.drag.last[1];
+      this.drag.moved = true;
+      this.drag.last = point;
+      this.moveCamera(this.drag.start, this.drag.start, Math.exp(-delta * 0.008));
+      return;
+    }
     if (distance(this.drag.start, point) > dragThreshold) this.drag.moved = true;
     if (!this.drag.moved) return;
     if (this.drag.formation) {
@@ -734,19 +793,36 @@ class BoardView {
   };
 
   private up = (event: PointerEvent) => {
+    if (!this.pointers.has(event.pointerId)) return;
     const point = this.relative(event);
-    if (!this.hadMultiplePointers && this.drag?.pointerId === event.pointerId) {
+    if (this.drag?.pointerId === event.pointerId) {
       const moved = this.drag.moved || distance(this.drag.start, point) > dragThreshold;
-      if (!moved) this.tap(point);
-      else if (this.drag.formation) {
+      if (!moved) {
+        if (event.pointerType === 'touch' && !this.drag.quickZoom) this.queueTouchTap(point);
+        else this.tap(point);
+      } else if (this.drag.formation) {
         const world = this.worldAt(point);
         if (isWithin(world, this.bounds)) this.deploy({ point: world, markerId: this.drag.formation });
       }
     }
-    this.pointers.delete(event.pointerId);
-    if (this.pointers.size < 2) this.pinch = undefined;
-    if (this.pointers.size === 0) this.clearGesture();
+    this.pointers.set(event.pointerId, point);
+    this.finishPointer(event.pointerId);
   };
+
+  private finishPointer(id: number) {
+    const wasPinching = this.pinch !== undefined;
+    if (this.pinchFrame !== undefined) cancelAnimationFrame(this.pinchFrame);
+    if (wasPinching) this.applyPinch();
+    this.pointers.delete(id);
+    if (this.pointers.size > 1) {
+      this.pinch = this.pinchState();
+    } else if (wasPinching && this.pointers.size === 1) {
+      this.pinch = undefined;
+      const [[pointerId, point]] = this.pointers;
+      // The remaining finger continues the gesture as a pan, including in deployment mode.
+      this.drag = { pointerId, start: point, last: point, moved: true };
+    } else this.clearGesture();
+  }
 
   private clearGesture() {
     const captures = [...this.pointers.keys()];
@@ -754,7 +830,8 @@ class BoardView {
     const preview = this.drag?.formation && this.drag.moved;
     this.drag = undefined;
     this.pinch = undefined;
-    this.hadMultiplePointers = false;
+    if (this.pinchFrame !== undefined) cancelAnimationFrame(this.pinchFrame);
+    this.pinchFrame = undefined;
     for (const id of captures) if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
     if (preview) {
       this.actors.setDeploymentGhost();
@@ -762,13 +839,14 @@ class BoardView {
     }
   }
 
-  private interruptGesture = () => {
+  interruptGesture = () => {
     this.clearGesture();
+    this.takeTouchTap();
     this.showChoices(null);
   };
 
   private cancel = (event: PointerEvent) => {
-    if (this.pointers.has(event.pointerId)) this.clearGesture();
+    if (this.pointers.has(event.pointerId)) this.finishPointer(event.pointerId);
   };
 
   private leave = (event: PointerEvent) => {
@@ -862,7 +940,10 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
     pickModeRef.current = pickMode;
   }, [dragDeployment, onDeploy, onSelect, pickMode]);
 
-  useLayoutEffect(() => { setChoices(null); }, [mode, cameraKey, viewKey, pickMode, dragDeployment]);
+  useLayoutEffect(() => {
+    if (view.current) view.current.interruptGesture();
+    else setChoices(null);
+  }, [mode, cameraKey, viewKey, pickMode, dragDeployment]);
 
   useLayoutEffect(() => {
     if (!canvas.current) return;

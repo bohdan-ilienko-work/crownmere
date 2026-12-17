@@ -17,7 +17,13 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 280px; min-height: 100dvh; }
+body {
+  margin: 0; min-width: 280px; min-height: 100dvh;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+input:is([type="search"], [type="number"]) {
+  -webkit-touch-callout: default; -webkit-user-select: text; user-select: text;
+}
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; z-index: 3; }
 button:disabled { opacity: .48; cursor: default; }

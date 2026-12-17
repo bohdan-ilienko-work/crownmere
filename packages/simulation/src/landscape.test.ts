@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { atlas, battleWindow, crossings, landCost, landscape, terrainBlocksSight, tacticalToWorld, worldForestAt, worldToTactical } from "./atlas";
+import { atlas, battleWindow, crossings, landCost, landscape, terrainBlocksSight, tacticalToWorld,
+  worldContinentAt, worldForestAt, worldToTactical } from "./atlas";
 import type { Point } from "./atlas";
 import { generateLandscape } from "./landscape";
 
@@ -7,7 +8,8 @@ describe("deterministic Crownmere terrain", () => {
   it("generates valleys, rivers and forests reproducibly from world inputs", () => {
     const input = {
       width: 120, height: 100, lake: [[51, 91], [90, 91], [90, 99]] as Point[],
-      roads: [[[26, 9], [28, 91]]] as Point[][], waterways: [[[49, 16], [53, 39], [62, 63], [73, 91]]] as Point[][],
+      roads: [[[26, 9], [28, 91]]] as Point[][],
+      waterways: [{ id: 'toy', centerline: [[49, 16], [53, 39], [62, 63], [73, 91]] as Point[] }],
       settlements: [[28, 91]] as Point[], shores: [[73, 91]] as Point[],
       land: ([, z]: Point) => z < 94,
     };
@@ -37,7 +39,18 @@ describe("deterministic Crownmere terrain", () => {
       expect(terrainBlocksSight([x - 3, z], [x + 3, z])).toBe(true);
     }
     for (const stream of landscape.streams) {
-      expect(landCost(stream.centerline.at(-1)!)).toBe(Infinity);
+      expect(landCost(stream.centerline[0])).toBe(Infinity);
+    }
+  });
+
+  it("routes every generated headwater into a named tributary on the same mainland", () => {
+    for (const stream of landscape.streams) {
+      const tributary = atlas.water.tributaries.find(({ id }) => id === stream.drainsInto)!;
+      const outlet = stream.centerline.at(-1);
+      expect(tributary.centerline).toContain(outlet);
+      expect(stream.centerline[0]).not.toEqual(outlet);
+      expect(tributary.centerline).not.toContainEqual(stream.centerline[0]);
+      expect(stream.centerline.every((point) => worldContinentAt(point) === worldContinentAt(outlet!))).toBe(true);
     }
   });
 });

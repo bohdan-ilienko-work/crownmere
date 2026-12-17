@@ -64,10 +64,11 @@ export class Surface {
   private positions: number[] = [];
   private colors: number[] = [];
   private indices: number[] = [];
+  private translucent = false;
 
   constructor(private readonly bounds?: BoardBounds) {}
 
-  triangle(a: Vertex, b: Vertex, c: Vertex, shade: Color) {
+  triangle(a: Vertex, b: Vertex, c: Vertex, shade: Color, opacity = 1) {
     const { bounds } = this;
     let vertices = [a, b, c];
     if (bounds) {
@@ -80,18 +81,19 @@ export class Surface {
 
     const start = this.positions.length / 3;
     const { r, g, b: blue } = color(shade);
+    this.translucent ||= opacity < 1;
     for (const [x, y, height] of vertices) {
       this.positions.push(x, height, -y);
-      this.colors.push(r, g, blue, 1);
+      this.colors.push(r, g, blue, opacity);
     }
     for (let index = 1; index < vertices.length - 1; index += 1) {
       this.indices.push(start, start + index, start + index + 1);
     }
   }
 
-  quad(a: Vertex, b: Vertex, c: Vertex, d: Vertex, shade: Color) {
-    this.triangle(a, b, c, shade);
-    this.triangle(a, c, d, shade);
+  quad(a: Vertex, b: Vertex, c: Vertex, d: Vertex, shade: Color, opacity = 1) {
+    this.triangle(a, b, c, shade, opacity);
+    this.triangle(a, c, d, shade, opacity);
   }
 
   polygon(points: readonly Point[], height: number, shade: Color) {
@@ -190,6 +192,7 @@ export class Surface {
     data.indices = this.indices;
     data.normals = normals;
     data.applyToMesh(mesh);
+    mesh.hasVertexAlpha = this.translucent;
     mesh.material = material;
     mesh.isPickable = false;
     return mesh;

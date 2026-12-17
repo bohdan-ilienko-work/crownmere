@@ -6,9 +6,11 @@ import {
   worldDimensions, worldIslands, type WorldLandmass,
 } from './continent-world';
 import { generateLandscape } from './landscape';
+import { buildRiverMouths } from './river-mouths';
 import { windRoadCenterline } from './road-centerline';
 export { relocateEasternPoint, worldIslands } from './continent-world';
 export type { WorldContinent, WorldIsland, WorldLandmass } from './continent-world';
+export type { RiverMouth, RiverMouthChannel } from './river-mouths';
 
 export type Point = readonly [number, number];
 
@@ -133,6 +135,7 @@ export function startingRealmProvinces(factionId: number): readonly string[] {
   return holdings;
 }
 export const tributaryWidth = 4;
+export const riverMouths = buildRiverMouths(tributaries, tributaryWidth);
 export const lakeShoalWidth = 5;
 export const willowBridge = atlas.water.tributaries[0].bridge.center;
 export const willowFord = atlas.water.tributaries[0].ford.center;
@@ -473,7 +476,7 @@ export const landscape = generateLandscape({
   height: atlas.coordinates.dimensions[1],
   lake: authored.water.lakeOuterRing,
   roads: roadAnchors.filter(({ from, to }) => !northernSites.has(from) && !northernSites.has(to)).map(({ centerline }) => centerline),
-  waterways: atlas.water.tributaries.map(({ centerline }) => centerline),
+  waterways: atlas.water.tributaries,
   settlements: landscapeSurvey.map(({ gate }) => gate),
   shores: landscapeSurvey.flatMap(({ dock }) => dock ? [dock] : []),
   land: (point) => worldContinentAt(point) !== undefined,
@@ -481,7 +484,7 @@ export const landscape = generateLandscape({
   guide: archipelagoLandscape,
 });
 export const previousWorldTerrainVersion = `${atlas.version}-open-sea-3`;
-export const worldTerrainVersion = `${atlas.version}-archipelago-6`;
+export const worldTerrainVersion = `${atlas.version}-archipelago-7`;
 const rockRegions = indexRegions(landscape.crags.map(({ ring }) => ({
   points: ring, contains: polygon(ring), value: true,
 })));
@@ -494,9 +497,12 @@ export function terrainBlocksSight(from: Point, to: Point): boolean {
   }
   return false;
 }
-const riverStrips = atlas.water.tributaries.map(({ centerline }) => ({
-  points: centerline, margin: tributaryWidth / 2, contains: strip(centerline, tributaryWidth), value: Infinity,
-}));
+const riverStrips = [
+  ...atlas.water.tributaries.map(({ centerline }) => ({
+    points: centerline, margin: tributaryWidth / 2, contains: strip(centerline, tributaryWidth), value: Infinity,
+  })),
+  ...riverMouths.flatMap(({ channels }) => channels.map(({ ring }) => ({ points: ring, contains: polygon(ring), value: Infinity }))),
+];
 const streamStrips = landscape.streams.map(({ centerline, width }) => ({
   points: centerline, margin: width / 2, contains: strip(centerline, width), value: Infinity,
 }));

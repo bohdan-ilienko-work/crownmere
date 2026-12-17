@@ -16,6 +16,7 @@ export interface Crag {
 export interface Stream {
   centerline: Point[];
   width: number;
+  drainsInto: string;
 }
 
 export interface Landscape {
@@ -39,7 +40,7 @@ interface LandscapeInput {
   height: number;
   lake: readonly Point[];
   roads: readonly (readonly Point[])[];
-  waterways: readonly (readonly Point[])[];
+  waterways: readonly { id: string; centerline: readonly Point[] }[];
   settlements: readonly Point[];
   shores: readonly Point[];
   land: (point: Point) => boolean;
@@ -162,7 +163,7 @@ function swathRing(slices: SwathSlice[]) {
 function guidedLandscape(world: Landscape, input: LandscapeInput, random: () => number) {
   const { guide } = input;
   if (!guide) return;
-  const channels = [...input.waterways, ...world.streams.map(({ centerline }) => centerline)];
+  const channels = [...input.waterways.map(({ centerline }) => centerline), ...world.streams.map(({ centerline }) => centerline)];
   const clearSummit = (point: Point) => input.land(point)
     && !input.settlements.some((gate) => distance(point, gate) < 14)
     && !input.shores.some((dock) => distance(point, dock) < 13)
@@ -197,7 +198,8 @@ export function generateLandscape(input: LandscapeInput, seed = TERRAIN_SEED): L
     && !features.some((place) => distance(place, point) < margin + 6)
     && !nearLine(point, input.roads, margin + 2);
 
-  for (const river of input.waterways) {
+  const tributaries = input.waterways.map(({ centerline }) => centerline);
+  for (const { id, centerline: river } of input.waterways) {
     const bases = [1, Math.max(2, river.length - 4), river.length - 2];
     let last: Point | undefined;
     for (const index of bases) {
@@ -210,16 +212,17 @@ export function generateLandscape(input: LandscapeInput, seed = TERRAIN_SEED): L
         const heading = riverAngle + side * (0.73 + random() * 0.55) - Math.PI;
         const length = 17 + random() * 24;
         const bend = (5 + random() * 6) * (random() < 0.5 ? -1 : 1);
-        const centerline = Array.from({ length: 9 }, (_, step) => {
-          const time = step / 8;
+        const centerline = [joining, ...Array.from({ length: 8 }, (_, step) => {
+          const time = (step + 1) / 8;
           return rotate(joining, time * length, Math.sin(Math.PI * time) * bend + Math.sin(2 * Math.PI * time) * bend / 4, heading);
-        });
+        })];
         if (last && distance(last, centerline[8]) < 22) continue;
+        if (!everySegment(centerline, input.land, 1.8)) continue;
         if (!everySegment(centerline.slice(2), (point) => clearLand(point, 5)
           && !nearLine(point, world.streams.map(({ centerline: line }) => line), 6), 1.8)) continue;
         if (nearLine(centerline[1], input.roads, 5) || nearLine(joining, input.roads, 5)) continue;
-        world.streams.push({ centerline, width: 1.65 + random() * 1.15 });
         last = centerline[8];
+        world.streams.push({ centerline: centerline.reverse(), width: 1.65 + random() * 1.15, drainsInto: id });
         break;
       }
     }
@@ -247,7 +250,7 @@ export function generateLandscape(input: LandscapeInput, seed = TERRAIN_SEED): L
     const breadth = 9 + random() * 8;
     const ring = outline(center, radius, breadth, orientation, random);
     if (!everySegment([...ring, ring[0]], (point) => clearLand(point, 8)
-      && !nearLine(point, [...input.waterways, ...world.streams.map(({ centerline }) => centerline)], 6))) continue;
+      && !nearLine(point, [...tributaries, ...world.streams.map(({ centerline }) => centerline)], 6))) continue;
     if (!ring.every((point) => everySegment([center, point], (sample) => clearLand(sample, 8)))) continue;
     const height = 13 + random() * 20;
     const ridgeline = [-0.48, -0.07, 0.37].map((fraction, index) => ({
@@ -263,7 +266,7 @@ export function generateLandscape(input: LandscapeInput, seed = TERRAIN_SEED): L
     const angle = Math.atan2(center[1] - input.height / 2, center[0] - input.width / 2);
     const sector = Math.min(5, Math.floor((angle + Math.PI) / (Math.PI / 3)));
     if (woods[sector] >= 7 || !clearLand(center, 7) || world.crags.some((other) => distance(center, other.center) < 15)) continue;
-    const moist = nearLine(center, [coast, ...input.waterways], 22);
+    const moist = nearLine(center, [coast, ...tributaries], 22);
     const ring = outline(center, 6 + random() * 13, 5 + random() * 10, angle + random(), random);
     if (!everySegment([...ring, ring[0]], (point) => clearLand(point, 3))) continue;
     const palette = moist ? "wetland" : sector === 0 || sector === 4 ? "pine" : "mixed";

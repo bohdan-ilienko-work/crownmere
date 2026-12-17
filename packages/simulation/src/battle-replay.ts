@@ -96,7 +96,8 @@ function settleReplay(replay: BattleReplaySession): void {
 
 function queueLandCommand(replay: LandReplay, event: LandOrderEvent): boolean {
   if (event.path) {
-    replay.state.pending.push({ unitId: event.unitId, order: event.order, destination: event.destination ?? null, path: [...event.path] });
+    replay.state.pending.push({ unitId: event.unitId, order: event.order, destination: event.destination ?? null, path: [...event.path],
+      ...(event.groupMove ? { groupMove: true } : {}) });
     return true;
   }
   const oldGateTransition = event.order.type === 'move' && replay.state.gateStrength === 0

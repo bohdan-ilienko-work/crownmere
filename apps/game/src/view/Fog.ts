@@ -5,6 +5,50 @@ export interface FogArea {
   range: number;
 }
 
+const textureSize = 256;
+let mist: CanvasPattern | null = null;
+
+function cloudTexture(context: CanvasRenderingContext2D) {
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = textureSize;
+  const painter = tile.getContext("2d");
+  if (!painter) return null;
+  const image = painter.createImageData(textureSize, textureSize);
+  let seed = 193723;
+  const layers = [[4, 6, 0.52], [9, 14, 0.27], [19, 27, 0.14], [39, 53, 0.07]].map(([columns, rows, weight]) => ({
+    columns, rows, weight,
+    samples: Float32Array.from({ length: columns * rows }, () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    }),
+  }));
+  const smooth = (fraction: number) => fraction * fraction * (3 - 2 * fraction);
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  for (let y = 0; y < textureSize; y++) {
+    for (let x = 0; x < textureSize; x++) {
+      let density = 0;
+      for (const { columns, rows, samples, weight } of layers) {
+        const gridX = x * columns / textureSize;
+        const gridY = y * rows / textureSize;
+        const i = Math.floor(gridX), j = Math.floor(gridY);
+        const right = (i + 1) % columns, bottom = (j + 1) % rows;
+        const u = smooth(gridX - i), v = smooth(gridY - j);
+        const topValue = lerp(samples[j * columns + i], samples[j * columns + right], u);
+        const bottomValue = lerp(samples[bottom * columns + i], samples[bottom * columns + right], u);
+        density += lerp(topValue, bottomValue, v) * weight;
+      }
+      const cloud = Math.max(0, Math.min(1, (density - 0.23) / 0.55));
+      const index = (y * textureSize + x) * 4;
+      image.data[index] = 149 + cloud * 62;
+      image.data[index + 1] = 173 + cloud * 49;
+      image.data[index + 2] = 179 + cloud * 45;
+      image.data[index + 3] = 15 + Math.pow(cloud, 1.65) * 145;
+    }
+  }
+  painter.putImageData(image, 0, 0);
+  return context.createPattern(tile, "repeat");
+}
+
 export function paintFog(
   context: CanvasRenderingContext2D,
   width: number,
@@ -25,7 +69,12 @@ export function paintFog(
   context.setTransform(pixelsX / width, 0, 0, pixelsY / height, 0, 0);
   context.globalCompositeOperation = "source-over";
   context.clearRect(0, 0, width, height);
-  context.fillStyle = "rgba(12, 27, 38, .36)";
+  mist ??= cloudTexture(context);
+  const [originX, originY] = projection([0, 0]);
+  mist?.setTransform(new DOMMatrix([
+    horizontalScale * 450 / textureSize, 0, 0, verticalScale * 390 / textureSize, originX, originY,
+  ]));
+  context.fillStyle = mist ?? "rgba(177, 200, 202, .28)";
   context.fillRect(0, 0, width, height);
   context.globalCompositeOperation = "destination-out";
   for (const { point, range } of areas) {
@@ -37,8 +86,9 @@ export function paintFog(
     context.save();
     context.translate(x, y);
     context.scale(radiusX, radiusY);
-    const edge = context.createRadialGradient(0, 0, 0.72, 0, 0, 1);
+    const edge = context.createRadialGradient(0, 0, 0.68, 0, 0, 1);
     edge.addColorStop(0, "black");
+    edge.addColorStop(0.52, "rgba(0, 0, 0, .66)");
     edge.addColorStop(1, "transparent");
     context.fillStyle = edge;
     context.fillRect(-1, -1, 2, 2);

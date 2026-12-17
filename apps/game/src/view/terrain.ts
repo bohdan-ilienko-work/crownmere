@@ -3,7 +3,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import {
   atlas, cityCourtyard, crossingOutline, crossings, imperialCapitalId, lakeShoalWidth, landCost, landscape, tributaryWidth,
-  waterCost, willowThickets, worldCoastlines, worldLandmasses, type Point,
+  riverMouths, waterCost, willowThickets, worldCoastlines, worldContinentAt, worldLandmasses, type Point,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 import { drawDirtRoad } from './roads';
@@ -251,8 +251,8 @@ function waterAndRoads(surface: Surface, bounds: BoardBounds, campaign: boolean)
   for (const road of atlas.roads) if (intersects(extents(road.centerline), bounds)) {
     drawDirtRoad(surface, road, (point) => Boolean(forestAt(point, visibleForests)));
   }
-  for (const river of atlas.water.tributaries) stream(surface, river.centerline, tributaryWidth);
-  for (const river of landscape.streams) stream(surface, river.centerline, river.width);
+  for (const river of landscape.streams) stream(surface, river.centerline, river.width, -0.009);
+  for (const river of atlas.water.tributaries) stream(surface, river.centerline.slice(0, -1), tributaryWidth);
 }
 
 const bridgeDeckHeight = 0.35;
@@ -276,12 +276,59 @@ export function boardSurfaceHeight(point: Point) {
   return 0;
 }
 
-function stream(surface: Surface, points: readonly Point[], width: number) {
-  surface.ribbon(points, width + 3.2, 0.069, '#78855F', true);
-  surface.ribbon(points, width + 0.92, 0.072, '#AC9B72', true);
-  surface.ribbon(points, width, 0.084, '#729587', true);
-  surface.ribbon(points, width * 0.70, 0.088, '#4D7975', true);
-  surface.ribbon(points, width * 0.27, 0.093, '#487473', true);
+function stream(surface: Surface, points: readonly Point[], width: number, elevation = 0) {
+  surface.ribbon(points, width + 3.2, 0.069 + elevation, '#78855F', true);
+  surface.ribbon(points, width + 0.92, 0.072 + elevation, '#AC9B72', true);
+  surface.ribbon(points, width, 0.084 + elevation, '#729587', true);
+  surface.ribbon(points, width * 0.70, 0.088 + elevation, '#4D7975', true);
+  surface.ribbon(points, width * 0.27, 0.093 + elevation, '#487473', true);
+}
+
+function drawRiverMouth(surface: Surface, { centerline, ring }: (typeof riverMouths)[number]['channels'][number]) {
+  const count = centerline.length;
+  const sea = color(palette.water);
+  const shades = [color('#729587'), color('#4D7975'), color('#487473')];
+  const fade = centerline.map((point, index) => {
+    if (index === count - 1) return 1;
+    if (!worldContinentAt(point)) return index / (count - 1);
+    return index / (count - 1) * 0.54;
+  });
+  function crossSection(index: number, lateral: number): Point {
+    const center = centerline[index];
+    const bank = lateral < 0 ? ring[index] : ring[ring.length - 1 - index];
+    const reach = Math.abs(lateral);
+    return [center[0] + (bank[0] - center[0]) * reach, center[1] + (bank[1] - center[1]) * reach];
+  }
+  for (let index = 1; index < count; index++) {
+    const steps = Math.ceil(distance(centerline[index - 1], centerline[index]) / 2.4);
+    for (let step = 0; step < steps; step++) {
+      const progress = (step + 0.5) / steps;
+      const salt = fade[index - 1] + (fade[index] - fade[index - 1]) * progress;
+      const vertex = (lateral: number, fraction: number, height: number) => {
+        const from = crossSection(index - 1, lateral);
+        const to = crossSection(index, lateral);
+        return [from[0] + (to[0] - from[0]) * fraction, from[1] + (to[1] - from[1]) * fraction, height] as const;
+      };
+      const opacity = 1 - Math.pow(salt, 1.65);
+      const band = (left: number, right: number, height: number, shade: ReturnType<typeof color>) => {
+        surface.quad(vertex(left, step / steps, height), vertex(left, (step + 1) / steps, height),
+          vertex(right, (step + 1) / steps, height), vertex(right, step / steps, height), shade, opacity);
+      };
+      const [x, y] = vertex(0, progress, 0);
+      if (worldContinentAt([x, y])) {
+        const bank = color('#9E9470').scale(1 - salt).add(shades[0].scale(salt));
+        band(-1.09, -1, 0.081, bank);
+        band(1, 1.09, 0.081, bank);
+      }
+      const outer = shades[0].scale(1 - salt).add(sea.scale(salt));
+      const inner = shades[1].scale(1 - salt).add(sea.scale(salt));
+      band(-1, -0.7, 0.086, outer);
+      band(0.7, 1, 0.086, outer);
+      band(-0.7, -0.27, 0.090, inner);
+      band(0.27, 0.7, 0.090, inner);
+      band(-0.27, 0.27, 0.094, shades[2].scale(1 - salt).add(sea.scale(salt)));
+    }
+  }
 }
 
 type Crag = (typeof landscape.crags)[number];
@@ -809,12 +856,18 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   waterAndRoads(surface, bounds, campaign);
   for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(surface, crag);
   for (const ring of worldCoastlines) bankDetails(surface, bounds, joinRing(ring), 0.2, Math.sign(areaOf(ring)));
-  for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline, tributaryWidth / 2);
+  for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline.slice(0, -1), tributaryWidth / 2);
   for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
   drawCrossings(surface, bounds);
   const gates = cityModels(surface, scene, material, bounds, campaign);
   if (arena) tacticalPerimeter(surface, arena);
   surface.mesh('Crownmere atlas terrain', scene, material).freezeWorldMatrix();
+  const outlets = riverMouths.flatMap(({ channels }) => channels).filter(({ ring }) => intersects(extents(ring), bounds));
+  if (outlets.length) {
+    const mouths = new Surface(bounds);
+    for (const outlet of outlets) drawRiverMouth(mouths, outlet);
+    mouths.mesh('River mouths', scene, material).freezeWorldMatrix();
+  }
   const decor = arena ? {
     minX: Math.max(bounds.minX, arena.minX - 40), minY: Math.max(bounds.minY, arena.minY - 38),
     maxX: Math.min(bounds.maxX, arena.maxX + 40), maxY: Math.min(bounds.maxY, arena.maxY + 38),
