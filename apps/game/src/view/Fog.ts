@@ -6,6 +6,7 @@ export interface FogArea {
 }
 
 const textureSize = 256;
+const fogEdgeWidth = 12;
 let mist: CanvasPattern | null = null;
 
 function cloudTexture(context: CanvasRenderingContext2D) {
@@ -39,10 +40,10 @@ function cloudTexture(context: CanvasRenderingContext2D) {
       }
       const cloud = Math.max(0, Math.min(1, (density - 0.23) / 0.55));
       const index = (y * textureSize + x) * 4;
-      image.data[index] = 149 + cloud * 62;
-      image.data[index + 1] = 173 + cloud * 49;
-      image.data[index + 2] = 179 + cloud * 45;
-      image.data[index + 3] = 15 + Math.pow(cloud, 1.65) * 145;
+      image.data[index] = 123 + cloud * 82;
+      image.data[index + 1] = 146 + cloud * 76;
+      image.data[index + 2] = 155 + cloud * 76;
+      image.data[index + 3] = 162 + Math.pow(cloud, 1.2) * 78;
     }
   }
   painter.putImageData(image, 0, 0);
@@ -74,21 +75,25 @@ export function paintFog(
   mist?.setTransform(new DOMMatrix([
     horizontalScale * 450 / textureSize, 0, 0, verticalScale * 390 / textureSize, originX, originY,
   ]));
-  context.fillStyle = mist ?? "rgba(177, 200, 202, .28)";
+  context.fillStyle = mist ?? "rgba(166, 185, 193, .77)";
   context.fillRect(0, 0, width, height);
   context.globalCompositeOperation = "destination-out";
   for (const { point, range } of areas) {
+    if (range <= 0) continue;
     const [x, y] = projection(point);
-    const radiusX = range * horizontalScale;
-    const radiusY = range * verticalScale;
+    // Keep the entire sight radius clear. The fog transition starts outside it.
+    const outerRange = range + fogEdgeWidth;
+    const radiusX = outerRange * horizontalScale;
+    const radiusY = outerRange * verticalScale;
     if (radiusX <= 0 || radiusY <= 0 || x + radiusX < 0 || x - radiusX > width
       || y + radiusY < 0 || y - radiusY > height) continue;
     context.save();
     context.translate(x, y);
     context.scale(radiusX, radiusY);
-    const edge = context.createRadialGradient(0, 0, 0.68, 0, 0, 1);
+    const edge = context.createRadialGradient(0, 0, range / outerRange, 0, 0, 1);
     edge.addColorStop(0, "black");
-    edge.addColorStop(0.52, "rgba(0, 0, 0, .66)");
+    edge.addColorStop(0.32, "rgba(0, 0, 0, .82)");
+    edge.addColorStop(0.75, "rgba(0, 0, 0, .19)");
     edge.addColorStop(1, "transparent");
     context.fillStyle = edge;
     context.fillRect(-1, -1, 2, 2);
