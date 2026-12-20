@@ -64,6 +64,45 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
 
   const longRoof = depth > width ? plotFor(footprint, [plan.facing[1], -plan.facing[0]]) : plot;
 
+  if (kind === 'house') {
+    const shop = role === 'street-shop';
+    const terraceHouse = role === 'court-house';
+    const roofTones = [roof, '#8C644F', '#A27449', '#6E7170', roof, '#995D4D'];
+    const roofTone = roofTones[trim % roofTones.length];
+    const eaves = terraceHouse ? 0.63 : 0.67 + trim % 3 * 0.023;
+    surface.prism(footprint, base, base + height * 0.12, stone);
+    box(0, shop ? 0.135 : 0.0, 0.97, shop ? 0.73 : 0.97, 0.12, eaves, trim % 2 ? wall : keep);
+    box(0, shop ? 0.135 : 0.0, 0.99, shop ? 0.73 : 0.99, eaves - 0.10, eaves - 0.05, '#A78C65');
+    const roofPlot = shop ? plotFor([at(-0.49, -0.22), at(0.49, -0.22), at(0.49, 0.49), at(-0.49, 0.49)], plan.facing)
+      : terraceHouse || trim % 2 ? plot : longRoof;
+    gable(surface, roofPlot, base + height * eaves, base + height, roofTone);
+    const facade = shop ? -0.236 : -0.481;
+    const frontage = terraceHouse ? '#AD9169' : '#73553B';
+    box(trim % 2 ? -0.18 : 0.18, facade, shop ? 0.38 : 0.21, 0.028, 0.09, 0.51, '#5C4938');
+    for (const u of [-0.36, 0.36]) {
+      box(u, facade, 0.064, 0.027, 0.12, eaves - 0.06, frontage);
+      box(u * 0.63, facade, 0.108, 0.027, 0.49, eaves - 0.063, '#625045');
+    }
+    if (shop) {
+      const { vertex } = plot;
+      const lower = base + height * 0.42;
+      const upper = base + height * 0.59;
+      for (let part = 0; part < 6; part += 1) {
+        const x = -0.46 + part * 0.154;
+        const next = x + 0.154;
+        surface.quad(vertex(x, -0.49, lower), vertex(next, -0.49, lower), vertex(next, -0.192, upper),
+          vertex(x, -0.192, upper), part % 2 ? '#E6C59D' : roofTone);
+      }
+      box(-0.23, -0.378, 0.30, 0.18, 0.12, 0.32, '#956D49');
+      box(0.24, -0.378, 0.26, 0.17, 0.12, 0.27, '#AC9263');
+    } else if (terraceHouse) {
+      box(0, facade, 0.82, 0.040, 0.29, 0.35, '#8B6B4E');
+      box(0, -0.497, 0.59, 0.020, 0.34, 0.37, '#C1A071');
+    }
+    if (trim % 3 !== 0) chimney(trim % 2 ? 0.27 : -0.25, 0.20, eaves + 0.02, 0.99, '#AB8665');
+    return;
+  }
+
   if (role === 'market-hall') {
     surface.prism(footprint, base, base + height * 0.17, '#A28260');
     box(0, 0.063, 0.91, 0.85, 0.16, 0.69, keep);
@@ -252,8 +291,17 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
   pavedYard(terrain, court, plan.facing, 0.073, floor);
   terrain.ribbon([...court, court[0]], 0.28, 0.076, floor, true);
   const positionInQuarter = new Map<string, number>();
+  const wardPaving = { works: '#A38E73', forge: '#9B8B77', barracks: '#A9987A', stables: '#B3A176',
+    workshop: '#A29B82', walls: '#AB9978' };
+  for (const neighborhood of plan.neighborhoods ?? []) {
+    const plaza = neighborhood.style === 'shops' ? '#BD9E7A' : neighborhood.style === 'terraces' ? '#A79C83' : '#AF9B7B';
+    pavedYard(terrain, neighborhood.outline, plan.facing, 0.0735, plaza);
+    pavedYard(terrain, neighborhood.yard, plan.facing, 0.077, floor);
+    terrain.ribbon([...neighborhood.yard, neighborhood.yard[0]], 0.11, 0.080, '#9C8467');
+    neighborhood.buildingIds.forEach((id, index) => positionInQuarter.set(id, index));
+  }
   for (const district of districts) {
-    pavedYard(terrain, district.outline, plan.facing, 0.075, '#AB9978');
+    pavedYard(terrain, district.outline, plan.facing, 0.075, wardPaving[district.kind]);
     if (district.yard?.length) {
       pavedYard(terrain, district.yard, plan.facing, 0.080, floor);
       terrain.ribbon([...district.yard, district.yard[0]], 0.12, 0.084, '#AA9776');
@@ -278,7 +326,10 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
     }
     market.buildingIds?.forEach((id, index) => positionInQuarter.set(id, index));
   }
-  for (const lane of lanes) {
+  const entrances = plan.siege?.entries.filter(({ kind }) => kind === 'gate').map((entry) => ({
+    centerline: [...entry.approach, entry.outside, entry.position, entry.inside], width: entry.openingWidth * 0.79,
+  })) ?? [];
+  for (const lane of [...lanes, ...entrances]) {
     for (let index = 1; index < lane.centerline.length; index += 1) {
       const start = lane.centerline[index - 1];
       const end = lane.centerline[index];

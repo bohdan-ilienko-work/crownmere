@@ -9,6 +9,7 @@ import { Board } from "../view/Board";
 import type { BoardMarker } from "../view/Board";
 import { battleSettlementMarkers, battleStructureMarkers } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
+import { battleSiegeSites, battleUnitWallView, siegeSiteMarkers } from "./SiegeOrders";
 import { Button, Dialog, factionColor, factionName } from "./ui";
 import "./Replay.css";
 
@@ -43,14 +44,18 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     });
     return markers;
   }
+  const { settlement } = combat.state.spec;
+  const terrain = tacticalSettlementTerrain(location.field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate });
+  const siege = battleSiegeSites(combat.state);
   const markers: BoardMarker[] = combat.state.units.filter(({ strength, morale, routed }) => strength > 0 && (morale > 0 || routed)).map((unit) => ({
     id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
     faction: factionOf(unit.side), color: factionColor(factionOf(unit.side)), side: alignment(unit.side),
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
-    figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed,
+    figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed, ...battleUnitWallView(combat.state, unit, terrain),
   }));
-  markers.push(...battleStructureMarkers(combat.state, location), ...battleSettlementMarkers(combat.state.spec.settlement, combat.state.gateStrength === 0));
-  if (location.gate) markers.push({
+  markers.push(...battleStructureMarkers(combat.state, location), ...battleSettlementMarkers(settlement, siege.length > 0 || combat.state.gateStrength === 0));
+  if (siege.length) markers.push(...siegeSiteMarkers(siege, location.field, { showLadders: true }));
+  else if (location.gate) markers.push({
     id: "replay-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: combat.state.gateStrength,
   });
   return markers;

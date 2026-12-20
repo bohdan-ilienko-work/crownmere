@@ -7,15 +7,16 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
-import { atlas, LAND_UNITS, NAVAL_SHIPS, landCost, settlementElevation, settlementObstructs, waterCost,
+import { atlas, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, settlementElevation, settlementObstructs, waterCost,
   type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
-import { battleBackdrop, boardSurfaceHeight, drawOwnership, drawTerrain, WORLD_BOUNDS, type ProvinceColor } from './terrain';
+import { battleBackdrop, boardSurfaceHeight, drawCampaignCities, drawOwnership, drawTerrain, WORLD_BOUNDS,
+  type CampaignCityProfile, type ProvinceColor } from './terrain';
 import { WorldFog, type FogArea } from './Fog';
 
-export type { BoardBounds, BoardMarker };
+export type { BoardBounds, BoardMarker, CampaignCityProfile };
 
 export interface BoardSelection {
   point: Point;
@@ -35,6 +36,7 @@ export interface BoardProps {
   bounds?: BoardBounds;
   markers: readonly BoardMarker[];
   settlement?: SettlementPlan;
+  cityProfiles?: readonly CampaignCityProfile[];
   route?: readonly Point[];
   ownership?: readonly ProvinceColor[];
   tradeRoute?: readonly Point[];
@@ -46,6 +48,7 @@ export interface BoardProps {
   continuousRender?: boolean;
   onMetrics?: (metrics: RenderMetrics) => void;
   cameraKey?: string | number;
+  targetFocus?: Point;
   viewKey?: string;
   overview?: boolean;
   battleApproach?: BattleApproach;
@@ -174,6 +177,9 @@ class BoardView {
   private actors: Actors;
   private gates: ReturnType<typeof drawTerrain>;
   private readonly groundHeight: (point: Point) => number;
+  private readonly terrainMaterial: ReturnType<typeof boardMaterial>;
+  private campaignCities?: ReturnType<typeof drawCampaignCities>;
+  private cityProfileKey?: string;
   private ownershipOverlay?: ReturnType<typeof drawOwnership>;
   private ownershipMaterial?: ReturnType<typeof boardMaterial>;
   private ownershipKey?: string;
@@ -240,13 +246,13 @@ class BoardView {
     this.camera.minZ = 1;
     this.camera.maxZ = 1500;
     this.scene.activeCamera = this.camera;
-    const material = boardMaterial(this.scene);
+    const material = this.terrainMaterial = boardMaterial(this.scene);
     this.groundHeight = settlement ? (point) => boardSurfaceHeight(point) + settlementElevation(settlement, point) : boardSurfaceHeight;
     this.actors = new Actors(this.scene, material, this.groundHeight);
     const tactical = mode === 'battle';
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
-    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement);
+    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical);
 
     this.resize = new ResizeObserver(this.onResize);
     this.resize.observe(canvas);
@@ -315,7 +321,8 @@ class BoardView {
     this.actors.setTradeRoute(this.mode === 'campaign' ? tradeRoute : undefined, tradeRouteOpen);
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);
     for (const gate of this.gates) {
-      const marker = activeGates.find(({ point }) => distance(point, gate.point) < 0.25);
+      const marker = gate.id ? activeGates.find(({ gateId }) => gateId === gate.id)
+        : activeGates.find(({ point }) => distance(point, gate.point) < 0.25);
       const open = marker?.strength === 0;
       gate.closed.setEnabled(!open);
       gate.opened.setEnabled(open);
@@ -338,6 +345,17 @@ class BoardView {
       }
       this.ownershipOverlay = drawOwnership(this.scene, this.ownershipMaterial, this.bounds, ownership);
     }
+    this.invalidate();
+  }
+
+  setCityProfiles(profiles: readonly CampaignCityProfile[] = []) {
+    if (this.mode !== 'campaign') return;
+    const key = profiles.map(({ id, level, districts }) =>
+      [id, level, ...districtTypes.map((district) => districts[district] ?? 0)].join(':')).join('/');
+    if (key === this.cityProfileKey) return;
+    this.campaignCities?.dispose();
+    this.campaignCities = drawCampaignCities(this.scene, this.terrainMaterial, this.bounds, profiles);
+    this.cityProfileKey = key;
     this.invalidate();
   }
 
@@ -539,6 +557,15 @@ class BoardView {
     this.moveCamera(anchor, anchor, factor);
   }
 
+  focusBattlePoint(point: Point) {
+    if (this.mode !== 'battle') return;
+    this.interruptGesture();
+    this.center = point;
+    this.worldWidth = Math.max(this.minWidth(), Math.min(this.worldWidth, this.maxWidth() * 0.7));
+    this.applyCamera();
+    this.rememberCamera();
+  }
+
   private onResize = () => {
     const rect = this.canvas.getBoundingClientRect();
     const fittedBefore = this.worldWidth >= this.maxWidth() * 0.98;
@@ -612,7 +639,7 @@ class BoardView {
     const position = this.actors.positionOf(marker);
     const ground = marker.kind === 'fleet' ? 0 : this.groundHeight(position);
     const height = marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : marker.annotation && marker.prominent ? 5 : 0;
-    const point = this.pixelAt(position, ground + height);
+    const point = this.pixelAt(position, ground + height + (marker.elevation ?? 0));
     if (marker.kind === 'army' || marker.kind === 'gate') return [point[0], point[1] - 9];
     if (marker.imperial) return [point[0] - Math.min(48, this.width * 17 / this.worldWidth), point[1] + 14];
     return [point[0], point[1] + 8];
@@ -659,7 +686,7 @@ class BoardView {
       if (marker.annotation || marker.kind === 'structure' || (marker.kind === 'unit' && marker.strength === 0)) continue;
       const position = this.actors.positionOf(marker);
       const ground = marker.kind === 'fleet' ? 0 : this.groundHeight(position);
-      const base = this.pixelAt(position, ground + (marker.kind === 'unit' ? 0.9 : 0.3));
+      const base = this.pixelAt(position, ground + (marker.elevation ?? 0) + (marker.kind === 'unit' ? 0.9 : 0.3));
       const box = this.placedLabels.get(marker.id);
       const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
       const markerRadius = marker.kind === 'unit' ? 3.7 * scale : marker.kind === 'city' ? 2 * scale : 3.0 * scale;
@@ -921,8 +948,8 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, route, ownership, tradeRoute, tradeRouteOpen, fog,
-  paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, cityProfiles, route, ownership, tradeRoute, tradeRouteOpen, fog,
+  paused = false, cameraKey, targetFocus, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
   pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -987,6 +1014,10 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement]);
 
   useLayoutEffect(() => {
+    if (targetFocus) view.current?.focusBattlePoint(targetFocus);
+  }, [targetFocus]);
+
+  useLayoutEffect(() => {
     view.current?.setQuality(renderProfile, adaptiveQuality, continuousRender, onMetrics);
   }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement]);
 
@@ -997,6 +1028,10 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   useLayoutEffect(() => {
     view.current?.setOwnership(ownership);
   }, [mode, minX, minY, maxX, maxY, ownership]);
+
+  useLayoutEffect(() => {
+    view.current?.setCityProfiles(cityProfiles);
+  }, [mode, minX, minY, maxX, maxY, cityProfiles, settlement]);
 
   useLayoutEffect(() => {
     view.current?.setFog(fog);

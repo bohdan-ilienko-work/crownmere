@@ -303,7 +303,15 @@ export function realmIncome(state: RealmState, faction: number, recordPayout = f
 
 function repairCity(city: RealmCity) {
   if (city.siegeArmyId) return;
-  city.gate = Math.min(cityGateCapacity(city), city.gate + cityFortification(city).repair);
+  const repair = cityFortification(city).repair;
+  city.gate = Math.min(cityGateCapacity(city), city.gate + repair);
+  if (city.flankGateDamage) {
+    for (const [id, damage] of Object.entries(city.flankGateDamage)) {
+      if (damage > repair) city.flankGateDamage[id] = damage - repair;
+      else delete city.flankGateDamage[id];
+    }
+    if (!Object.keys(city.flankGateDamage).length) delete city.flankGateDamage;
+  }
   for (const unit of city.garrison) unit.strength = Math.min(100, unit.strength + 25);
 }
 

@@ -1,8 +1,9 @@
-import type { BattlePoint, BattleState, BattleTerrain } from './battle'
+import type { BattlePoint, BattleState, BattleTerrain, BattleWall } from './battle'
 
 const GRID_SIZE = 4
 const MIN_COST = 0.7
 const EPSILON = 1e-8
+export const BATTLE_FRONT_GATE = 'gate-front'
 const neighbors: readonly BattlePoint[] = [
   [-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1],
 ]
@@ -42,6 +43,26 @@ function interpolate(a: number, b: number, t: number): number {
   return a + (b - a) * t
 }
 
+export function battleGateStrength(state: BattleState, gateId = BATTLE_FRONT_GATE): number {
+  if (gateId === BATTLE_FRONT_GATE) return state.gateStrength
+  const entry = state.spec.siege?.entries.find(({ id, kind }) => id === gateId && kind === 'gate')
+  return entry ? state.gateStrengths?.[gateId] ?? Math.min(100, Math.max(0, entry.strength ?? state.spec.gate?.strength ?? 0)) : 0
+}
+
+function secondaryGateOpenAt(state: BattleState, wall: BattleWall, point: BattlePoint): boolean {
+  return state.spec.siege?.entries.some((entry) => entry.kind === 'gate' && entry.id !== BATTLE_FRONT_GATE && entry.wall === wall
+    && battleGateStrength(state, entry.id) === 0 && distance(point, entry.position) <= entry.openingWidth / 2 + EPSILON) ?? false
+}
+
+export function insideBattleCourt(state: BattleState, point: BattlePoint): boolean {
+  const gate = state.spec.gate
+  if (!gate?.depth) return false
+  const normal = direction(gate.position, gate.courtyard)
+  const local = subtract(point, gate.position)
+  const depth = dot(local, normal)
+  return depth > EPSILON && depth < gate.depth - EPSILON && Math.abs(dot(local, tangent(normal))) < (gate.wallWidth ?? 64) / 2 - EPSILON
+}
+
 export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoint): boolean {
   const gate = state.spec.gate
   if (!gate) return false
@@ -58,16 +79,18 @@ export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoi
   const frontCrossing = crossesPlane(fromDepth, toDepth, 0)
   if (frontCrossing !== undefined) {
     const offset = Math.abs(interpolate(fromSide, toSide, frontCrossing))
-    if (offset <= width && (state.gateStrength > 0 || offset > opening)) return true
+    const crossing = add(from, scale(subtract(to, from), frontCrossing))
+    if (offset <= width && (state.gateStrength > 0 || offset > opening) && !secondaryGateOpenAt(state, 'front', crossing)) return true
   }
   if (!gate.depth) return false
   const backCrossing = crossesPlane(fromDepth, toDepth, gate.depth)
-  if (backCrossing !== undefined && Math.abs(interpolate(fromSide, toSide, backCrossing)) <= width) return true
+  if (backCrossing !== undefined && Math.abs(interpolate(fromSide, toSide, backCrossing)) <= width
+    && !secondaryGateOpenAt(state, 'back', add(from, scale(subtract(to, from), backCrossing)))) return true
   return [-width, width].some((edge) => {
     const t = crossesPlane(fromSide, toSide, edge)
     if (t === undefined) return false
     const depth = interpolate(fromDepth, toDepth, t)
-    return depth >= 0 && depth <= gate.depth!
+    return depth >= 0 && depth <= gate.depth! && !secondaryGateOpenAt(state, edge < 0 ? 'left' : 'right', add(from, scale(subtract(to, from), t)))
   })
 }
 
@@ -78,13 +101,14 @@ function standsOnWall(state: BattleState, point: BattlePoint): boolean {
   const relative = subtract(point, gate.position)
   const depth = dot(relative, normal)
   const width = (gate.wallWidth ?? 64) / 2
-  const offset = Math.abs(dot(relative, tangent(normal)))
+  const side = dot(relative, tangent(normal))
+  const offset = Math.abs(side)
   if (Math.abs(depth) < EPSILON && offset <= width) {
-    return state.gateStrength > 0 || offset > (gate.openingWidth ?? 8) / 2
+    return (state.gateStrength > 0 || offset > (gate.openingWidth ?? 8) / 2) && !secondaryGateOpenAt(state, 'front', point)
   }
   if (!gate.depth) return false
-  return (Math.abs(depth - gate.depth) < EPSILON && offset <= width)
-    || (Math.abs(offset - width) < EPSILON && depth >= 0 && depth <= gate.depth)
+  return (Math.abs(depth - gate.depth) < EPSILON && offset <= width && !secondaryGateOpenAt(state, 'back', point))
+    || (Math.abs(offset - width) < EPSILON && depth >= 0 && depth <= gate.depth && !secondaryGateOpenAt(state, side < 0 ? 'left' : 'right', point))
 }
 
 export function battleTravelCost(state: BattleState, point: BattlePoint, terrain?: BattleTerrain): number {
@@ -184,7 +208,9 @@ function terrainGrid(state: BattleState, terrain: BattleTerrain | undefined, cle
     terrainGrids.set(terrain, grids)
   }
   const gate = state.spec.gate
-  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0, clearance])
+  const openGates = state.spec.siege?.entries.filter(({ id, kind }) => kind === 'gate' && id !== BATTLE_FRONT_GATE && battleGateStrength(state, id) === 0)
+    .map(({ wall, position, openingWidth }) => [wall, position, openingWidth]);
+  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0, openGates, clearance])
   const existing = grids.get(key)
   if (existing) return existing
   const grid = { columns, rows, edges: new Map<number, number>() }

@@ -1,0 +1,71 @@
+.siege-overview.combat-objective {
+  min-width: 44px;
+  pointer-events: auto;
+  text-align: left;
+  cursor: pointer;
+  border-color: #9c8060;
+}
+
+.siege-overview[aria-expanded="true"] { background: #4c3b29; border-color: #ebc481; }
+.siege-overview-track { display: flex; gap: 3px; align-items: center; }
+.siege-overview-track progress { flex: 1 1 0; min-width: 0; }
+.siege-overview-track progress[data-breached] { background: #a4bd87; }
+
+.siege-orders {
+  position: absolute;
+  z-index: 4;
+  inset: calc(max(5px, env(safe-area-inset-top)) + 57px) auto auto max(6px, env(safe-area-inset-left));
+  width: min(335px, calc(100% - max(6px, env(safe-area-inset-left)) - max(6px, env(safe-area-inset-right))));
+  max-height: min(350px, calc(100dvh - 146px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  display: flex;
+  flex-direction: column;
+  color: #f5e9d2;
+  background: #26241f;
+  border: 1px solid #a48b60;
+  border-radius: 6px;
+  box-shadow: 0 7px 22px #15120f99;
+}
+
+.siege-orders-header { display: flex; align-items: center; justify-content: space-between; padding-inline-start: 10px; }
+.siege-orders-header strong { font-family: "Literata", Georgia, serif; font-size: 15px; }
+.siege-orders-header .realm-button { flex: 0 0 44px; padding: 0; border-color: transparent; background: transparent; }
+.siege-orders-tabs { display: flex; gap: 3px; padding: 0 5px 5px; }
+.siege-orders-tabs .realm-button { flex: 1 1 auto; min-width: 44px; padding-inline: 5px; font-size: 11px; }
+.siege-orders-tabs [aria-pressed="true"] { background: #55432e; color: #f9dfa6; border-color: #c39b61; }
+.siege-site-list { overflow: auto; overscroll-behavior: contain; min-height: 0; border-block: 1px solid #776348; }
+
+.siege-site {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  min-height: 44px;
+  color: inherit;
+  text-align: left;
+  font-size: 11px;
+  background: #2e2b24;
+  border: 0;
+  border-bottom: 1px solid #554838;
+  cursor: pointer;
+}
+
+.siege-site:last-child { border-bottom: none; }
+.siege-site[aria-pressed="true"] { background: #513e2a; box-shadow: inset 3px 0 #e2b477; }
+.siege-site svg { width: 17px; height: 17px; color: #e6bb7c; }
+.siege-site > span { color: #f0c98e; white-space: nowrap; }
+.siege-site > .siege-site-breached { color: #b6d6a4; }
+.siege-orders-footer { padding: 5px; }
+.siege-orders-footer small { display: block; color: #dcc8a9; padding: 0 4px 4px; font-size: 11px; }
+.siege-orders-footer > div { display: flex; gap: 5px; }
+.siege-orders-footer .realm-button { flex: 1 1 auto; padding-inline: 5px; }
+
+.battle-wall-state { color: #d3bb81; margin-inline-start: 3px; }
+
+@media (orientation: portrait) and (max-width: 480px) {
+  .combat-top:has(.siege-overview) { flex-wrap: wrap; }
+  .combat-top:has(.siege-overview) .combat-objective:first-child { flex: 1 1 60%; }
+  .combat-top:has(.siege-overview) .combat-tools { margin-left: 0; }
+  .siege-orders { top: calc(max(5px, env(safe-area-inset-top)) + 100px); }
+}

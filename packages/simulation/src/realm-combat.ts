@@ -1,6 +1,7 @@
 import type { Point } from './atlas';
 import { autoResolveBattle, landUnitCanFight } from './battle';
 import type { BattleState } from './battle';
+import { BATTLE_FRONT_GATE } from './battle-navigation';
 import { advanceDiplomacy, recordCapture } from './diplomacy';
 import { awardBattleExperience, heroBattleEffects, heroForGroup } from './heroes';
 import { applyNavalResult, autoResolveNavalBattle, canBlockade, fleetRetreat, fleetRetreatOptions, prepareNavalEncounter } from './naval';
@@ -110,6 +111,15 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   }
   if (pending.mode === 'assault' && city) {
     city.gate = Math.max(0, Math.min(100, battle.gateStrength));
+    for (const { id, kind, strength } of pending.battle.siege?.entries ?? []) {
+      if (kind !== 'gate' || id === BATTLE_FRONT_GATE || strength === undefined) continue;
+      const remaining = battle.gateStrengths?.[id] ?? strength;
+      const loss = Number.isFinite(remaining) ? Math.min(strength, Math.max(0, strength - remaining)) : 0;
+      if (loss > 0) {
+        const damage = city.flankGateDamage ??= {};
+        damage[id] = Math.min(100, (damage[id] ?? 0) + loss);
+      }
+    }
     if (!won) city.garrison = city.garrison.map((unit) => ({ ...unit, strength: after(unit) }));
   }
   if (attacker && (!attacker.units.length || (!won && pending.mode !== 'sortie'))) {

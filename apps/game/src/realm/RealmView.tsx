@@ -12,7 +12,7 @@ import type { Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simu
 import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon, unitIcon } from "../icons";
 import { BATTLE_APPROACH_MS, Board } from "../view/Board";
-import type { BoardMarker, BoardSelection } from "../view/Board";
+import type { BoardMarker, BoardSelection, CampaignCityProfile } from "../view/Board";
 import { CombatView, remainingTime } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { Commander, Council, IncomingCouncil } from "./Council";
@@ -136,6 +136,12 @@ export function RealmView({ realm, session, settings, toggle }: {
   const canAct = realm.turn === realm.player && realm.phase === "orders";
   const visibility = realm.seen[realm.player] ?? [];
   const cityIntel = useMemo(() => realmCitiesIntel(realm, realm.player), [realm]);
+  const cityProfiles = useMemo(() => realm.cities.flatMap((city): CampaignCityProfile[] => {
+    const intel = cityIntel[city.id];
+    if (intel?.status !== "live" || !intel.details) return [];
+    const { level, districts } = cityDevelopment(city);
+    return [{ id: city.id, level, districts }];
+  }), [realm.cities, cityIntel]);
   const fog = useMemo(() => realmSightAreas(realm, realm.player), [realm]);
   const agents = useMemo(() => realmAgentList(realm, realm.player), [realm]);
   const focusedAgent = focus.kind === "agent" ? agents.find(({ id }) => id === focus.id) : undefined;
@@ -508,7 +514,7 @@ export function RealmView({ realm, session, settings, toggle }: {
           paused={settings.reducedMotion} renderProfile={settings.highQuality ? "high" : "basic"} adaptiveQuality markers={markers}
           route={inspecting ? undefined : agentPlan?.route?.points ?? previewPlan?.route.points} onSelect={pickMap}
           tradeRoute={inspecting ? undefined : displayTrade?.path} tradeRouteOpen={(displayTrade?.income ?? 0) > 0}
-          fog={fog}
+          fog={fog} cityProfiles={cityProfiles}
           ownership={showOwnership ? Object.entries(cityIntel).flatMap(([id, report]) =>
             report.status !== "live" || report.owner === null ? [] : [{ provinceId: id, color: factionColor(report.owner) }]) : undefined} />
         <nav className="realm-map-tools" aria-label="Разделы кампании">
@@ -733,7 +739,10 @@ export function RealmView({ realm, session, settings, toggle }: {
     {match && location && !combat && !approachingBattle && <Dialog title={location.label} blocked>
       <p><Crest id={location.attacker} /> {factionName(location.attacker)} · <Crest id={location.defender} /> {factionName(location.defender)}</p>
       <p>{match.kind === "naval" ? "Удержите перевес в круге 20 секунд или выведите из строя флот противника."
-        : match.mode === "assault" ? match.battle.settlement
+        : match.mode === "assault" ? match.battle.siege?.entries.some(({ kind }) => kind === "ladder")
+          ? location.playerSide === "attacker" ? "Выберите ворота или лестницы. После прорыва удерживайте площадь у цитадели 10 секунд."
+            : "Расставьте лучников на стенах и защитите площадь у цитадели."
+          : match.battle.settlement
           ? location.playerSide === "attacker" ? "Пробейте ворота и удерживайте площадку у цитадели 10 секунд."
             : "Защищайте ворота и площадку у цитадели."
           : "Ворота отделяют двор от поля. После входа удерживайте двор 10 секунд."

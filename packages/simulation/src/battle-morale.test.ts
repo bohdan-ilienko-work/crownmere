@@ -95,7 +95,7 @@ it('shows a larger commander shock to nearby allies in any direction and replays
   const opening = createBattle(spec);
   const battle = createBattle(spec);
   expect(battleUnitFigureLimit(battle.units[0])).toBe(5);
-  expect(battleUnitFigureLimit({ kind: 'R' })).toBe(12);
+  expect(battleUnitFigureLimit({ kind: 'R' })).toBe(40);
   advance(battle, 100);
   expect(battle.units[0].routed).toBe(true);
   expect(battle.units[1].morale).toBe(45);

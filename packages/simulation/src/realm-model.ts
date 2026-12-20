@@ -87,6 +87,7 @@ export interface RealmCity {
   id: string;
   owner: number | null;
   gate: number;
+  flankGateDamage?: Record<string, number>;
   garrison: RealmUnit[];
   armyId: string | null;
   siegeArmyId: string | null;

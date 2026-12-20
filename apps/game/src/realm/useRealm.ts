@@ -1,7 +1,7 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, battleConstructionQuote, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
+  actRealm, advanceRealmBot, battleConstructionQuote, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
   deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
   stepBattle, stepNavalBattle, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
@@ -248,7 +248,7 @@ export function useRealm() {
     if (!state?.combat || state.combat.auto || kind !== state.combat.kind || arena?.kind !== kind) return 0;
     let accepted = 0;
     if (state.combat.kind === "land" && arena.kind === "land") {
-      if (order.type === "build" && state.combat.stage !== "active") return 0;
+      if (state.combat.stage !== "active" && (order.type === "build" || order.type === "wall" || order.type === "climb")) return 0;
       const terrain = realmBattleTerrain(arena);
       if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, ids, order.to, terrain);
       else for (const id of ids) accepted += Number(issueBattleOrder(state.combat.state, id, order as BattleOrder, terrain));
@@ -297,6 +297,15 @@ export function useRealm() {
         ? deployBattleUnit(state.combat.state, id, point, realmBattleTerrain(arena))
         : state.combat.kind === "naval" && arena.kind === "naval"
           ? deployNavalShip(state.combat.state, id, point, navalTerrain(arena.spec)) : false;
+      if (placed) publish(state);
+      return placed;
+    },
+    deployWall(id: string, stationId: string) {
+      const state = current.current;
+      const arena = state?.realm.pending;
+      if (state?.combat?.kind !== "land" || state.combat.stage !== "deployment" || arena?.kind !== "land"
+        || state.realm.player !== arena.defenderFaction) return false;
+      const placed = deployBattleWallUnit(state.combat.state, id, stationId, realmBattleTerrain(arena));
       if (placed) publish(state);
       return placed;
     },

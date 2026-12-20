@@ -3,9 +3,9 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import {
   atlas, cityCourtyard, crossingOutline, crossings, imperialCapitalId, lakeShoalWidth, landCost, landscape, tributaryWidth,
-  riverMouths, settlementElevation, settlementElevationBounds, settlementLaneAt, settlementObstructs, waterCost,
+  riverMouths, settlementElevation, settlementElevationBounds, settlementLaneAt, settlementObstructs, settlementWallHeight, waterCost,
   willowThickets, worldCoastlines, worldContinentAt, worldLandmasses,
-  type Point, type SettlementPlan,
+  type DistrictType, type Point, type SettlementPlan,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 import { drawDirtRoad } from './roads';
@@ -66,9 +66,16 @@ function forestAt(point: Point, forests: typeof forestAreas) {
 export const WORLD_BOUNDS: BoardBounds = { minX: 0, minY: 0, maxX: atlas.coordinates.dimensions[0], maxY: atlas.coordinates.dimensions[1] };
 
 export interface GateVisual {
+  id?: string;
   point: Point;
   closed: Mesh;
   opened: Mesh;
+}
+
+export interface CampaignCityProfile {
+  id: string;
+  level: number;
+  districts: Partial<Record<DistrictType, number>>;
 }
 
 export interface ProvinceColor {
@@ -433,8 +440,8 @@ function drawCrossings(surface: Surface, bounds: BoardBounds) {
   }
 }
 
-function farmhouse(surface: Surface, center: Point, width: number, depth: number, height: number, angle: number, roof: string, bottom = 0.10) {
-  surface.disc(offset(center, 0.45, 0.35, angle), width * 0.82, bottom - 0.025, '#727C4F', 7, 0.69);
+function farmhouse(surface: Surface, center: Point, width: number, depth: number, height: number, angle: number, roof: string, bottom = 0.10, shadow = true) {
+  if (shadow) surface.disc(offset(center, 0.45, 0.35, angle), width * 0.82, bottom - 0.025, '#727C4F', 7, 0.69);
   surface.box(center, width, depth, bottom, height, '#D8C197', angle);
   const a = offset(center, -width * 0.55, -depth * 0.57, angle);
   const b = offset(center, width * 0.55, -depth * 0.57, angle);
@@ -473,7 +480,8 @@ function wall(surface: Surface, start: Point, end: Point, finish: typeof palisad
   }
 }
 
-function curtainWall(surface: Surface, start: Point, end: Point, finish: typeof palisade, height: number, rank: number) {
+function curtainWall(surface: Surface, start: Point, end: Point, finish: typeof palisade, height: number, rank: number,
+  walk?: { inside: number; depth: number; ladders: readonly Point[] }) {
   const length = distance(start, end);
   if (!length) return;
   const angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
@@ -485,7 +493,14 @@ function curtainWall(surface: Surface, start: Point, end: Point, finish: typeof 
     surface.box(center, span, thickness, 0.055, height, finish.wall, angle);
     surface.box(center, span, thickness + 0.12, 0.055, Math.min(0.39, height * 0.17), finish.course, angle);
     surface.box(center, span, thickness + 0.095, height * 0.69, height * 0.75, finish.post, angle);
-    surface.box(center, span, thickness + 0.115, height - 0.12, height + 0.095, finish.crown, angle);
+    if (walk) {
+      const ledge = offset(center, 0, walk.inside * (walk.depth / 2 - 0.08), angle);
+      surface.box(ledge, span, walk.depth, height - 0.30, height, finish.crown, angle);
+      surface.box(offset(center, 0, walk.inside * walk.depth * 0.18, angle), span, walk.depth * 0.41,
+        height - 0.68, height - 0.27, finish.post, angle);
+    } else {
+      surface.box(center, span, thickness + 0.115, height - 0.12, height + 0.095, finish.crown, angle);
+    }
     if (rank >= 2 && span >= 0.72) {
       for (const direction of [-1, 1]) {
         const slit = offset(center, 0, direction * thickness * 0.502, angle);
@@ -495,9 +510,10 @@ function curtainWall(surface: Surface, start: Point, end: Point, finish: typeof 
   }
   const crenels = Math.max(1, Math.floor(length / 0.77));
   for (let index = 0; index < crenels; index += 1) {
-    const point = offset(start, length * (index + 0.5) / crenels, 0, angle);
+    const point = offset(start, length * (index + 0.5) / crenels, walk ? -walk.inside * thickness * 0.36 : 0, angle);
+    if (walk?.ladders.some((site) => distance(site, point) < 0.67)) continue;
     surface.box(point, Math.min(length * 0.60, 0.38 + rank * 0.02), thickness * 0.82,
-      height + 0.08, height + 0.42 + rank * 0.07, finish.crown, angle);
+      height - (walk ? 0.04 : -0.08), height + 0.42 + rank * 0.07, finish.crown, angle);
   }
 }
 
@@ -524,6 +540,84 @@ function gateLeaf(surface: Surface, pivot: Point, angle: number, width: number, 
     const rib = offset(pivot, width * direction * (index / 4), 0, angle);
     surface.box(rib, 0.04, 0.35, 0.07, 1.88 * scale, finish.stile, angle);
   }
+}
+
+const wallSides = ['front', 'right', 'back', 'left'] as const;
+type WallSide = typeof wallSides[number];
+type GateSite = { id?: string; wall: WallSide; position: Point; openingWidth: number };
+
+function ladder(surface: Surface, foot: Point, crest: Point, height: number) {
+  const length = distance(foot, crest);
+  if (!length || height <= 0) return;
+  const angle = Math.atan2(crest[1] - foot[1], crest[0] - foot[0]);
+  const top = offset(foot, length + 0.10, 0, angle);
+  for (const side of [-1, 1]) {
+    const a = offset(foot, 0, side * 0.49, angle);
+    const b = offset(top, 0, side * 0.49, angle);
+    const ap = offset(foot, 0, side * 0.55, angle);
+    const bp = offset(top, 0, side * 0.55, angle);
+    surface.quad([...a, 0.08], [...b, height + 0.66], [...bp, height + 0.66], [...ap, 0.08], '#C59761');
+    surface.quad([...ap, 0.015], [...bp, height + 0.51], [...bp, height + 0.66], [...ap, 0.08], '#68472F');
+  }
+  const rungs = Math.ceil(Math.hypot(length, height) / 0.35);
+  for (let index = 1; index <= rungs; index += 1) {
+    const portion = index / rungs;
+    const level = height * portion;
+    const center = offset(foot, length * portion, 0, angle);
+    surface.box(center, 0.14, 1.02, level - 0.055, level + 0.045, '#AC8154', angle);
+  }
+}
+
+function wallSteps(surface: Surface, foot: Point, crest: Point, height: number, finish: typeof palisade) {
+  const length = distance(foot, crest);
+  if (!length || !height) return;
+  const angle = Math.atan2(crest[1] - foot[1], crest[0] - foot[0]);
+  const stairs = Math.max(3, Math.ceil(height / 0.26));
+  const stride = length / stairs;
+  const rise = height / stairs;
+  for (let index = 0; index < stairs; index += 1) {
+    const center = offset(foot, stride * (index + 0.5), 0, angle);
+    const level = rise * (index + 1);
+    surface.box(center, stride + 0.018, 0.96, Math.max(0.03, level - 0.38), level, index % 2 ? finish.crown : finish.wall, angle);
+  }
+}
+
+function drawGate(foundations: Surface, scene: Scene, material: StandardMaterial, bounds: BoardBounds, cityId: string,
+  gate: GateSite, angle: number, inside: number, scale: number, finish: typeof palisade, plan?: SettlementPlan,
+  elevation?: (point: Point) => number): GateVisual {
+  const { position, openingWidth } = gate;
+  const halfGap = openingWidth / 2;
+  const hingeSpan = halfGap + 0.21;
+  const leftHinge = offset(position, -hingeSpan, 0, angle);
+  const rightHinge = offset(position, hingeSpan, 0, angle);
+  if (plan?.siege) foundations.box(position, openingWidth, gate.wall === 'front' ? 0.90 : 0.66, 0.045, 0.136, finish.crown, angle);
+  for (const side of [-1, 1]) {
+    const post = offset(position, side * (halfGap + 0.29), 0, angle);
+    foundations.box(post, 0.55, plan?.fortifications?.rank ? 0.97 : 0.7, 0.10, 2.55 * scale, finish.post, angle);
+    foundations.tower(post, 2.55 * scale, 2.86 * scale, 0.28, 0.05, finish.finial, 4);
+    if (!plan || plan.level < 3 || (side === -1 && gate.wall !== 'front')) continue;
+    const finial = 2.86 * scale;
+    const pole = offset(post, 0, 0.10 * inside, angle);
+    const flag = gate.wall === 'front' ? 1 : 0.70;
+    const cloth = gate.wall === 'front' ? (plan.profile === 'coast' ? '#628384' : '#A8614A')
+      : gate.wall === 'back' ? '#A38850' : '#617C78';
+    const corner = (x: number, height: number) => [...offset(pole, side * x * flag, 0, angle), finial + height * flag] as const;
+    foundations.tower(pole, finial - 0.10, finial + 1.29 * flag, 0.069, 0.041, '#816044', 5);
+    foundations.quad(corner(0.06, 1.11), corner(0.87, 0.99), corner(0.72, 0.55), corner(0.06, 0.50), cloth);
+    foundations.triangle(corner(0.87, 0.99), corner(1.05, 0.75), corner(0.72, 0.55), tint(cloth, 0.87));
+  }
+  const closed = new Surface(bounds, plan ? elevation : undefined);
+  const opened = new Surface(bounds, plan ? elevation : undefined);
+  const turn = inside * Math.PI / 2;
+  gateLeaf(closed, leftHinge, angle, hingeSpan, 1, finish, scale);
+  gateLeaf(closed, rightHinge, angle, hingeSpan, -1, finish, scale);
+  gateLeaf(opened, leftHinge, angle + turn, hingeSpan, 1, finish, scale);
+  gateLeaf(opened, rightHinge, angle - turn, hingeSpan, -1, finish, scale);
+  const name = `${cityId} ${gate.id ?? 'gate'}`;
+  const closedMesh = closed.mesh(`${name} closed`, scene, material);
+  const openMesh = opened.mesh(`${name} open`, scene, material);
+  openMesh.setEnabled(false);
+  return { id: gate.id, point: position, closed: closedMesh, opened: openMesh };
 }
 
 function stripedTent(surface: Surface, center: Point, width: number, depth: number, angle: number, roof: string, fabric: string) {
@@ -574,12 +668,20 @@ function settlementScene(surface: Surface, kind: (typeof atlas.provinces)[number
   }
 }
 
-function dockScene(surface: Surface, gate: Point, dock: Point) {
+function dockScene(surface: Surface, gate: Point, dock: Point, detailed = false) {
   const angle = Math.atan2(dock[1] - gate[1], dock[0] - gate[0]);
   const length = distance(gate, dock);
   const approach = offset(dock, -length * 0.27, 0, angle);
   const berth = offset(dock, -0.5, 1.5, angle);
   surface.box(approach, length * 0.63, 1.9, 0.11, 0.21, '#9B6F48', angle);
+  if (detailed) {
+    const boards = Math.ceil(length * 0.63 / 0.64);
+    for (let index = 0; index < boards; index += 1) {
+      const step = length * 0.63 * ((index + 0.5) / boards - 0.5);
+      surface.box(offset(approach, step, 0, angle), length * 0.63 / boards - 0.023, 1.78, 0.208, 0.225,
+        index % 3 ? '#B08758' : '#BB9061', angle);
+    }
+  }
   surface.box(berth, 2.3, 5.2, 0.13, 0.28, '#BE9260', angle);
   for (const step of [-2, -1, 0, 1, 2]) {
     surface.box(offset(berth, 0, step * 0.88, angle), 2.20, 0.07, 0.27, 0.295, '#9C744E', angle);
@@ -711,55 +813,62 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
     const courtyard = fortifications?.perimeter ?? plan?.court ?? cityCourtyard(city);
     const gate = plan?.gate ?? city.gate;
     const wallHeight = plan ? 1 + (plan.level - 1) * 0.065 : 1;
-    const masonryHeight = 1.52 + wallHeight * 0.45 + rank * 0.43;
+    const masonryHeight = plan ? settlementWallHeight(plan.level, rank) : 1.97;
     const [frontLeft, frontRight, backRight, backLeft] = courtyard;
     const angle = Math.atan2(frontRight[1] - frontLeft[1], frontRight[0] - frontLeft[0]);
     const rear: Point = [(backLeft[0] + backRight[0]) / 2, (backLeft[1] + backRight[1]) / 2];
     const clearY = (rear[0] - gate[0]) * -Math.sin(angle) + (rear[1] - gate[1]) * Math.cos(angle);
-    const halfGap = plan ? plan.openingWidth / 2 : 8 / (2 * atlas.coordinates.tacticalUnitsPerStep);
-    const hingeSpan = halfGap + 0.21;
-    const leftHinge = offset(gate, -hingeSpan, 0, angle);
-    const rightHinge = offset(gate, hingeSpan, 0, angle);
+    const entries = plan?.siege?.entries ?? [];
+    const plannedGates = entries.filter(({ kind }) => kind === 'gate');
+    const gateSites: readonly GateSite[] = plannedGates.length ? plannedGates : [{
+      position: gate, wall: 'front', openingWidth: plan?.openingWidth ?? 8 / atlas.coordinates.tacticalUnitsPerStep,
+    }];
+    const center = offset(gate, 0, clearY / 2, angle);
     if (!plan) surface.polygon(courtyard, 0.065, palette.gravel);
-    const drawWall = (a: Point, b: Point) => {
-      if (rank) curtainWall(foundations, a, b, finish, masonryHeight, rank);
-      else wall(foundations, a, b, finish, wallHeight);
-    };
-    drawWall(frontLeft, offset(gate, -halfGap, 0, angle));
-    drawWall(offset(gate, halfGap, 0, angle), frontRight);
-    drawWall(frontRight, backRight);
-    drawWall(backRight, backLeft);
-    drawWall(backLeft, frontLeft);
+    for (const [index, side] of wallSides.entries()) {
+      const start = courtyard[index];
+      const end = courtyard[(index + 1) % courtyard.length];
+      const length = distance(start, end);
+      if (!length) continue;
+      const wallAngle = Math.atan2(end[1] - start[1], end[0] - start[0]);
+      const lateral = ([x, y]: Point) => (y - start[1]) * Math.cos(wallAngle) - (x - start[0]) * Math.sin(wallAngle);
+      const along = ([x, y]: Point) => (x - start[0]) * Math.cos(wallAngle) + (y - start[1]) * Math.sin(wallAngle);
+      const inside = Math.sign(lateral(center)) || 1;
+      const stations = plan?.siege?.wallPositions.filter(({ wall }) => wall === side) ?? [];
+      const ladders = entries.filter(({ kind, wall }) => kind === 'ladder' && wall === side);
+      const crest = stations[0]?.elevation ?? ladders[0]?.elevation;
+      const walk = crest === undefined ? undefined : {
+        inside, depth: Math.max(1.34, ...stations.map(({ position }) => Math.abs(lateral(position)) + 0.57)),
+        ladders: ladders.map(({ position }) => position),
+      };
+      const drawWall = (a: Point, b: Point) => {
+        if (rank || walk) curtainWall(foundations, a, b, finish, crest ?? masonryHeight, rank, walk);
+        else wall(foundations, a, b, finish, wallHeight);
+      };
+      const orderedGates = gateSites.filter(({ wall }) => wall === side).map((entry) => ({
+        entry, pin: along(entry.position),
+      })).sort((a, b) => a.pin - b.pin);
+      let cursor = 0;
+      for (const { entry, pin } of orderedGates) {
+        const begin = Math.max(cursor, pin - entry.openingWidth / 2);
+        const endOfGap = Math.min(length, pin + entry.openingWidth / 2);
+        if (begin > cursor) drawWall(offset(start, cursor, 0, wallAngle), offset(start, begin, 0, wallAngle));
+        cursor = endOfGap;
+        const gateScale = rank || walk ? (crest ?? masonryHeight) / (side === 'front' ? 2.35 : 2.58) : wallHeight;
+        gates.push(drawGate(foundations, scene, material, bounds, city.id, entry, wallAngle, inside, gateScale, finish, plan, elevation));
+      }
+      if (cursor < length) drawWall(offset(start, cursor, 0, wallAngle), end);
+      for (const entry of ladders) {
+        ladder(foundations, entry.outside, entry.position, entry.elevation ?? crest ?? masonryHeight);
+      }
+      for (const { position, access, elevation } of stations) {
+        wallSteps(foundations, access, position, elevation, finish);
+        foundations.disc(position, 0.29, elevation + 0.025, '#B49A70', 6);
+      }
+    }
     for (const { position, radius, height } of fortifications?.bastions ?? []) {
       bastion(foundations, position, radius, height, finish);
     }
-    const gateScale = rank ? masonryHeight / 2.35 : wallHeight;
-    for (const side of [-1, 1]) {
-      const post = offset(gate, side * (halfGap + 0.29), 0, angle);
-      foundations.box(post, 0.55, rank ? 0.96 : 0.7, 0.1, 2.55 * gateScale, finish.post, angle);
-      foundations.tower(post, 2.55 * gateScale, 2.86 * gateScale, 0.28, 0.05, finish.finial, 4);
-      if (plan && plan.level >= 3) {
-        const finial = 2.86 * gateScale;
-        const pole = offset(post, 0, 0.10, angle);
-        foundations.tower(pole, finial - 0.10, finial + 1.17, 0.065, 0.045, '#816044', 5);
-        foundations.tower(pole, finial + 1.15, finial + 1.30, 0.092, 0.04, '#DBB572', 5);
-        const cloth = plan.profile === 'coast' ? '#628384' : plan.profile === 'ridge' ? '#797483' : '#A8614A';
-        const corner = (x: number, height: number) => [...offset(pole, side * x, 0, angle), finial + height] as const;
-        foundations.quad(corner(0.06, 1.11), corner(0.87, 0.99), corner(0.72, 0.55), corner(0.06, 0.50), cloth);
-        foundations.triangle(corner(0.87, 0.99), corner(1.05, 0.75), corner(0.72, 0.55), tint(cloth, 0.87));
-      }
-    }
-    const closed = new Surface(bounds, plan ? elevation : undefined);
-    const opened = new Surface(bounds, plan ? elevation : undefined);
-    const turn = Math.sign(clearY) * Math.PI / 2;
-    gateLeaf(closed, leftHinge, angle, hingeSpan, 1, finish, gateScale);
-    gateLeaf(closed, rightHinge, angle, hingeSpan, -1, finish, gateScale);
-    gateLeaf(opened, leftHinge, angle + turn, hingeSpan, 1, finish, gateScale);
-    gateLeaf(opened, rightHinge, angle - turn, hingeSpan, -1, finish, gateScale);
-    const closedMesh = closed.mesh(`${city.id} closed gates`, scene, material);
-    const openMesh = opened.mesh(`${city.id} open gates`, scene, material);
-    openMesh.setEnabled(false);
-    gates.push({ point: gate, closed: closedMesh, opened: openMesh });
 
     if (plan && elevation) {
       drawSettlement(surface, foundations, plan, (point) => boardSurfaceHeight(point) + elevation(point));
@@ -769,6 +878,131 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
     if (city.dock) dockScene(surface, city.gate, city.dock);
   }
   return gates;
+}
+
+function campaignKeep(surface: Surface, center: Point, angle: number, level: number) {
+  const width = 2.92 + level * 0.41;
+  const depth = 1.77 + level * 0.29;
+  const top = 1.51 + level * 0.59;
+  const base = level >= 4 ? 0.39 : 0.14;
+  surface.box(center, width, depth, 0.067, base, '#918165', angle);
+  farmhouse(surface, center, width * 0.86, depth * 0.85, top, angle, '#97553C', base, false);
+  if (level < 3) return;
+  surface.box(center, width * 0.89, depth * 0.87, top * 0.64, top * 0.69, '#C1A787', angle);
+  for (const side of [-1, 1]) {
+    const tower = offset(center, side * width * 0.36, depth * 0.34, angle);
+    const radius = 0.30 + level * 0.064;
+    surface.tower(tower, base, top * 0.98, radius, radius * 0.93, '#C1AA83', 6);
+    surface.tower(tower, top * 0.98, top + 0.45 + level * 0.13, radius * 1.14, 0.025, '#A45D3D', 6);
+  }
+  for (const u of [-0.28, 0, 0.28]) {
+    const window = offset(center, u * width, depth * 0.431, angle);
+    surface.box(window, 0.23 + level * 0.031, 0.030, top * 0.73, top * 0.88, '#604D3C', angle);
+  }
+  if (level >= 5) {
+    const ridge = top + depth * 0.85 * 0.37;
+    const lantern = offset(center, -width * 0.16, 0.07, angle);
+    const radius = 0.32 + level * 0.035;
+    surface.tower(lantern, ridge - 0.49, ridge + 0.34, radius, radius * 0.86, '#C7AD85', 6);
+    surface.tower(lantern, ridge + 0.32, ridge + 0.75, radius * 1.17, 0.034, '#AD673D', 6);
+    surface.tower(lantern, ridge + 0.73, ridge + 0.90, 0.084, 0.025, '#E2B873', 5);
+  }
+}
+
+function campaignDistrict(surface: Surface, center: Point, angle: number, district: Exclude<DistrictType, 'walls'> | 'market',
+  rank: number, available = 1) {
+  const size = (0.88 + rank * 0.11) * available;
+  const at = (x: number, depth: number) => offset(center, x * size, depth * size, angle);
+  surface.box(center, 3.9 * size, 2.70 * size, 0.061, 0.096, district === 'stables' ? '#AE975F' : '#B5A384', angle);
+  if (district === 'market') {
+    stripedTent(surface, at(-0.88, 0.18), 1.64 * size, 1.48 * size, angle, '#AE6247', '#EDC79A');
+    stripedTent(surface, at(0.94, 0.17), 1.59 * size, 1.46 * size, angle, '#578785', '#EBD19D');
+  } else if (district === 'works') {
+    farmhouse(surface, at(-0.62, 0.10), 1.82 * size, 1.56 * size, 1.47, angle, '#98713F');
+    for (const y of [-0.56, 0.60]) surface.tower(at(1.02, y), 0.11, 1.56 + rank * 0.18, 0.43 * size, 0.14, '#C7A064', 6);
+  } else if (district === 'barracks') {
+    farmhouse(surface, at(-0.83, 0.18), 1.53 * size, 1.74 * size, 1.65 + rank * 0.20, angle, '#995447');
+    farmhouse(surface, at(0.90, 0.20), 1.50 * size, 1.62 * size, 1.37 + rank * 0.20, angle, '#AD6B50');
+  } else if (district === 'forge') {
+    farmhouse(surface, at(-0.37, 0.05), 2.45 * size, 1.76 * size, 1.65 + rank * 0.15, angle, '#615B61');
+    surface.tower(at(0.52, -0.36), 0.12, 2.56 + rank * 0.23, 0.29 * size, 0.21, '#76695D', 5);
+    surface.disc(at(0.52, -0.36), 0.13, 2.566 + rank * 0.23, '#453B34', 5);
+  } else if (district === 'stables') {
+    farmhouse(surface, at(-0.84, 0.18), 1.88 * size, 2.14 * size, 1.56 + rank * 0.16, angle, '#AA844E');
+    const pen = at(0.99, 0.26);
+    surface.box(pen, 1.48 * size, 1.59 * size, 0.10, 0.13, '#927C4F', angle);
+    for (const y of [-0.43, 0.93]) surface.box(at(0.99, y), 1.45 * size, 0.14, 0.20, 0.55, '#876346', angle);
+    surface.box(at(1.59, 0.25), 0.13, 1.43 * size, 0.22, 0.55, '#866347', angle);
+  } else {
+    farmhouse(surface, at(-0.65, 0.08), 2.15 * size, 1.86 * size, 1.68 + rank * 0.18, angle, '#56817E');
+    for (const y of [-0.52, 0.13, 0.71]) surface.box(at(1.14, y), 0.80 * size, 0.41, 0.10, 0.57, '#8C633B', angle);
+  }
+}
+
+export function drawCampaignCities(scene: Scene, material: StandardMaterial, bounds: BoardBounds,
+  profiles: readonly CampaignCityProfile[] = []): Mesh {
+  const surface = new Surface(bounds);
+  const known = new Map(profiles.map((profile) => [profile.id, profile]));
+  for (const city of atlas.provinces) {
+    if (!isWithin(city.gate, bounds, 32)) continue;
+    const profile = known.get(city.id);
+    const imperial = city.id === imperialCapitalId;
+    const fort = profile?.districts.walls ?? 0;
+    const finish = imperial || fort >= 2 ? imperialFortification : palisade;
+    const court = cityCourtyard(city);
+    const [left, right, backRight, backLeft] = court;
+    const angle = Math.atan2(right[1] - left[1], right[0] - left[0]);
+    const rear: Point = [(backLeft[0] + backRight[0]) / 2, (backLeft[1] + backRight[1]) / 2];
+    const inside = Math.sign((rear[0] - city.gate[0]) * -Math.sin(angle) + (rear[1] - city.gate[1]) * Math.cos(angle));
+    const at = (x: number, depth: number) => offset(city.gate, x, depth * inside, angle);
+    surface.polygon(court, 0.065, palette.gravel);
+    const walls: readonly (readonly [Point, Point])[] = [[left, at(-0.95, 0)], [at(0.95, 0), right],
+      [right, backRight], [backRight, backLeft], [backLeft, left]];
+    for (const [start, end] of walls) {
+      if (fort >= 2) curtainWall(surface, start, end, finish, 1.66 + fort * 0.36, fort);
+      else wall(surface, start, end, finish, 0.84 + fort * 0.16);
+    }
+    if (fort >= 2) for (const point of court) bastion(surface, point, 0.54 + fort * 0.17, 2.65 + fort * 0.39, finish);
+    surface.box(city.gate, 1.9, 0.50, 0.09, 1.47 + fort * 0.22, finish.gate, angle);
+    if (city.dock) dockScene(surface, city.gate, city.dock, !!profile);
+    if (imperial) palaceScene(surface, city.gate, angle, inside);
+    else if (!profile) settlementScene(surface, city.type, city.gate, angle, inside);
+    else campaignKeep(surface, at(0, 5.79), angle, profile.level);
+    if (!profile) continue;
+
+    const districts = (['barracks', 'forge', 'stables', 'workshop', 'works'] as const).flatMap((district) => {
+      const rank = profile.districts[district];
+      return rank ? [{ district, rank }] : [];
+    });
+    const market = city.type === 'marketTown' || !!city.dock;
+    const layout = market ? [...districts, { district: 'market' as const, rank: Math.min(3, Math.ceil(profile.level / 2)) }] : districts;
+    const occupied: Point[] = [];
+    for (const { district, rank } of layout) {
+      const lots = district === 'market' ? [[-6.8, 2.9], [6.8, 2.9], [-7.3, 5.7], [7.3, 5.7]]
+        : [[-6.8, 7.5], [6.8, 7.5], [-2.45, 10.64], [2.45, 10.64], [-7.5, 3.24], [7.5, 3.24]];
+      const spare = [[-7.5, 11.6], [7.5, 11.6], [-3.45, 14.0], [3.45, 14.0], [-9.0, -0.95], [9.0, -0.95]];
+      for (const available of [1, 0.75]) {
+        const clearance = (district === 'market' ? 1.60 : 1.50) * available;
+        const closer = available < 1 ? [[-3.1, 2.2], [3.1, 2.2], [-3.5, 8.6], [3.5, 8.6]] : [];
+        const location = [...lots, ...spare, ...closer].map(([x, y]) => at(x, y)).find((point) => {
+          if (occupied.some((neighbor) => distance(neighbor, point) < 3.78) ||
+            atlas.provinces.some((neighbor) => neighbor.id !== city.id && distance(neighbor.gate, point) < 5.6)) return false;
+          return [-1, 0, 1].every((x) => [-1, 0, 1].every((y) => {
+            const sample = offset(point, x * 1.38 * clearance, y * clearance, angle);
+            const cost = landCost(sample);
+            return Number.isFinite(cost) && (x !== 0 || y !== 0 || cost !== 0.7);
+          }));
+        });
+        if (!location) continue;
+        campaignDistrict(surface, location, angle, district, rank, available);
+        occupied.push(location);
+        break;
+      }
+    }
+  }
+  const mesh = surface.mesh('Campaign city models', scene, material);
+  mesh.freezeWorldMatrix();
+  return mesh;
 }
 
 function tree(surface: Surface, point: Point, type: 'pine' | 'mixed' | 'wetland', canopy: number, height: number, shade: string) {
@@ -951,14 +1185,14 @@ function cityGround(surface: Surface, bounds: BoardBounds, plan: SettlementPlan,
 
 function builtArea(plan: SettlementPlan) {
   const clearAreas = [...plan.citadel.terraces, ...plan.districts.map(({ outline }) => outline),
-    ...(plan.markets ?? []).map(({ outline }) => outline)];
+    ...(plan.markets ?? []).map(({ outline }) => outline), ...(plan.neighborhoods ?? []).map(({ outline }) => outline)];
   const yards = clearAreas.map((ring) => ({ ring, bounds: extents(ring) }));
   return (point: Point) => settlementLaneAt(plan, point) || settlementObstructs(plan, point)
     || yards.some(({ ring, bounds }) => isWithin(point, bounds) && contains(point, ring));
 }
 
 export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,
-  arena?: BoardBounds, settlement?: SettlementPlan) {
+  arena?: BoardBounds, settlement?: SettlementPlan, dynamicCampaignCities = false) {
   const surface = new Surface(bounds);
   const elevation = settlement ? (point: Point) => settlementElevation(settlement, point) : undefined;
   const raised = elevation ? new Surface(bounds, elevation) : surface;
@@ -981,7 +1215,7 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline.slice(0, -1), tributaryWidth / 2);
   for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
   drawCrossings(surface, bounds);
-  const gates = cityModels(surface, scene, material, bounds, campaign, settlement, raised, elevation);
+  const gates = campaign && dynamicCampaignCities ? [] : cityModels(surface, scene, material, bounds, campaign, settlement, raised, elevation);
   if (arena) tacticalPerimeter(raised, arena);
   surface.mesh('Crownmere atlas terrain', scene, material).freezeWorldMatrix();
   if (raised !== surface) raised.mesh('Settlement terrain and roads', scene, material).freezeWorldMatrix();

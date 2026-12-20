@@ -66,13 +66,13 @@ function matches<T>(actual: T, expected: T): boolean {
 }
 
 function landMatches({ state, ending }: LandReplay): boolean {
+  const units = (battle: BattleState) => battle.units.map(({ id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal }) =>
+    [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal]);
   return matches(state.result, ending.result) && state.gateStrength === ending.gateStrength && state.courtyardTicks === ending.courtyardTicks
+    && matches(state.gateStrengths ?? {}, ending.gateStrengths ?? {})
     && matches(state.structures ?? [], ending.structures ?? [])
     && matches(state.logs.filter(({ type }) => type === 'gate-open'), ending.logs.filter(({ type }) => type === 'gate-open'))
-    && matches(
-      state.units.map(({ id, strength, morale, shield, position, routed, supplies, construction }) => [id, strength, morale, shield, position, routed, supplies, construction]),
-      ending.units.map(({ id, strength, morale, shield, position, routed, supplies, construction }) => [id, strength, morale, shield, position, routed, supplies, construction]),
-    );
+    && matches(units(state), units(ending));
 }
 
 function navalMatches({ state, ending }: NavalReplay): boolean {

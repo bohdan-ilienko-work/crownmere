@@ -2,7 +2,7 @@ import { atlas, battleWindow, cityCourtyard, findLandRoute, findTerrainRoute, la
 import type { LandRoute, Point, Province } from './atlas';
 import { BATTLE_COMMANDER_GUARD, createBattle, LAND_UNITS } from './battle';
 import type { BattleSpec, BattleTerrain, BattleUnitSpec } from './battle';
-import { findBattleRoute } from './battle-navigation';
+import { BATTLE_FRONT_GATE, findBattleRoute } from './battle-navigation';
 import { footprintFits } from './battle-placement';
 import { canEnterLand, diplomaticStatus } from './diplomacy';
 import { heroBattleEffects, heroForGroup } from './heroes';
@@ -356,11 +356,29 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     };
     if (mode === 'assault' && city) {
       const scale = atlas.coordinates.tacticalUnitsPerStep;
+      const resistance = cityFortification(city).gateProtection;
       battle.gate = { position: meeting, courtyard: settlement ? worldToTactical(settlement.objective, field) : add(meeting, courtAxis, 28),
         strength: city.gate, openingWidth: settlement ? settlement.openingWidth * scale : 8,
         wallWidth: settlement ? distance(settlement.court[0], settlement.court[1]) * scale : 44,
         depth: settlement ? distance(settlement.court[1], settlement.court[2]) * scale : 36,
-        damageResistance: cityFortification(city).gateProtection };
+        damageResistance: resistance };
+      if (settlement?.siege) {
+        const tactical = (point: Point) => worldToTactical(point, field);
+        battle.siege = {
+          entries: settlement.siege.entries.map(({ position, outside, inside, openingWidth, approach, strengthFactor, ...entry }) => {
+            const factor = strengthFactor ?? 1;
+            const capacity = Math.ceil(100 * factor);
+            const strength = entry.id === BATTLE_FRONT_GATE ? city.gate
+              : Math.max(0, capacity - (city.flankGateDamage?.[entry.id] ?? 0));
+            return { ...entry, position: tactical(position), outside: tactical(outside), inside: tactical(inside), openingWidth: openingWidth * scale,
+              approach: approach.map(tactical),
+              ...(entry.kind === 'gate' ? { strength, capacity, damageResistance: resistance * factor } : {}) };
+          }),
+          wallPositions: settlement.siege.wallPositions.map(({ position, access, ...station }) => ({
+            ...station, position: tactical(position), access: tactical(access),
+          })),
+        };
+      }
     }
     const encounter: RealmLandEncounter = {
       kind: 'land', phase: 'choice', mode, id, attackerId: attacker.id, defenderId: defender?.id ?? null,
