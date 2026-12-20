@@ -5,8 +5,8 @@ import {
 import type { Point } from "./atlas";
 import { createBattle } from "./battle";
 import type { BattleSpec, BattleState, BattleTerrain, BattleUnitSpec } from "./battle";
+import { realmRecruitOptions } from "./realm-model";
 
-type UnitKind = BattleUnitSpec["kind"];
 type TurnUnit = Pick<BattleUnitSpec, "id" | "kind" | "strength">;
 type Route = NonNullable<ReturnType<typeof findLandRoute>>;
 export type Field = ReturnType<typeof battleWindow>;
@@ -27,7 +27,6 @@ const cityIncome = {
   marketTown: [55, 4],
   hamlet: [15, 22],
 } as const;
-const upkeep: Record<UnitKind, number> = { L: 4, P: 5, H: 8, B: 6, R: 9, S: 10 };
 
 export const homeCity = atlas.provinces.find(({ id }) => id === HOME)!;
 export const willowTown = atlas.provinces.find(({ id }) => id === WILLOW_TOWN)!;
@@ -289,7 +288,7 @@ export function turnIncome(campaign: Campaign) {
     if (city.type === "capital") sum.trade += 25;
     return sum;
   }, { gold: 0, reserves: 0, trade: 0 });
-  const maintenance = 8 + campaign.units.reduce((sum, unit) => sum + upkeep[unit.kind], 0);
+  const maintenance = 8 + campaign.units.reduce((sum, unit) => sum + realmRecruitOptions[unit.kind].upkeep, 0);
   return { ...totals, maintenance, net: totals.gold + totals.trade - maintenance };
 }
 

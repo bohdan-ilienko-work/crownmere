@@ -1,8 +1,12 @@
 import type { SVGProps } from "react";
 
-type IconName = "brand" | "flag" | "coin" | "reserves" | "city" | "bridge" | "map" | "arrow" | "sword" | "spear" | "bow" | "boot" | "book" | "menu" | "check" | "crosshair" | "guard" | "back" | "play" | "pause" | "gate" | "close" | "inspect";
+type IconName = "brand" | "flag" | "coin" | "reserves" | "city" | "bridge" | "map" | "arrow" |
+  "sword" | "spear" | "bow" | "cavalry" | "cavalry-spear" | "cavalry-bow" | "cavalry-sword" |
+  "engineer" | "ram" | "ballista" | "stakes" | "earthwork" | "boot" | "book" | "menu" | "check" |
+  "crosshair" | "guard" | "back" | "play" | "pause" | "gate" | "close" | "inspect";
 
 export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {
+  const beetle = <path d="M3 16c1-3 3-4 6-4s5 1 7 4l2 1m-15-1c2 4 9 5 13 0M5 18l-2 3m6-2v3m5-4 3 3" />;
   const paths: Record<IconName, React.ReactNode> = {
     brand: <><path d="M4 13a8 8 0 0 1 11-7L12 12l7-1a8 8 0 1 1-15 2Z" /><path d="M17 3v4m-2-2h4M7 16h6" /></>,
     flag: <><path d="M5 21V4m1 1c5-4 8 3 14-1v11c-6 4-9-3-14 1" /></>,
@@ -16,6 +20,15 @@ export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGEle
     sword: <><path d="m6 18 2-2m-5 5 3-3m0-4 4 4m-2-3L17 4l4-1-1 5-10 9" /></>,
     spear: <><path d="M4 20 17 7m-4 3 1-5 6-2-2 6-5 1Z" /></>,
     bow: <><path d="M15 3c5 4 5 13 0 18M15 3 5 12l10 9M3 12h18m-3-3 3 3-3 3" /></>,
+    cavalry: <>{beetle}<circle cx="8" cy="7" r="2" /><path d="m9 10 5 3" /></>,
+    "cavalry-spear": <>{beetle}<path d="m6 11 11-5m0 0 1-3 4 1-2 3-3-1Z" /></>,
+    "cavalry-bow": <>{beetle}<path d="M14 3c4 1 6 4 5 8M14 3l-2 5 7 3m-9-3 11-3" /></>,
+    "cavalry-sword": <>{beetle}<path d="m12 8 4 3m-2-2L19 3l3-1-1 4-5 5" /></>,
+    engineer: <><path d="m4 20 9-9m-4-5 5-4 6 6-4 5-7-7Zm6 8 5 5m-2 2 3-3" /></>,
+    ram: <><path d="M3 9 8 4h8l5 5H3Zm2 0v7m11-7v7M3 16h18m-1-3h2v3m-3-7v6" /><circle cx="7" cy="19" r="2.1" /><circle cx="16" cy="19" r="2.1" /></>,
+    ballista: <><path d="M3 9 7 5l5 3 5-3 4 4-9 5-9-5Zm9 6V3m-2 2 2-2 2 2m-5 9-3 6m9-6 3 6M4 20h16" /></>,
+    stakes: <><path d="M3 18h18M5 17 8 5l1 5-1 7m3 0 3-12 1 5-1 7m3 0 3-12 1 5-1 7" /></>,
+    earthwork: <><path d="M2 19h20M3 17l4-7h10l4 7M7 10V7m5 3V7m5 3V7M6 17h12" /></>,
     boot: <><path d="M8 4h6v9l6 3v4H4v-5l4-2V4Z" /></>,
     book: <><path d="M4 4h15v16H6a2 2 0 0 1 0-4h13M6 4a2 2 0 0 0-2 2v12m4-9h7m-7 3h7" /></>,
     menu: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
@@ -32,7 +45,17 @@ export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGEle
 }
 
 export function unitIcon(kind: string): IconName {
-  if (kind === "P") return "spear";
-  if (kind === "B") return "bow";
-  return "sword";
+  switch (kind) {
+    case "P": return "spear";
+    case "B": return "bow";
+    case "R": return "cavalry";
+    case "RS": return "cavalry-spear";
+    case "RB": return "cavalry-bow";
+    case "RW": return "cavalry-sword";
+    case "ENG": return "engineer";
+    case "S":
+    case "RAM": return "ram";
+    case "BAL": return "ballista";
+    default: return "sword";
+  }
 }

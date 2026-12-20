@@ -6,11 +6,11 @@ import { autoResolveBattle } from './battle';
 import { getDiplomaticPair } from './diplomacy';
 import { commodityTradeQuote } from './realm-commerce';
 import {
-  cityDevelopment, cityFortification, cityGateCapacity, cityProduction, cityProjectQuote, cityRecruitmentRequirement,
+  cityDevelopment, cityFortification, cityGateCapacity, cityProduction, cityProjectQuote, cityRecruitQuote, cityRecruitmentRequirement,
   developmentIncome, migrateRealmDevelopment, provinceStock,
 } from './realm-development';
 import { prepareRealmLandBattle, province, realmBattleTerrain, refreshRealmSight } from './realm-land';
-import { actRealm, createRealm } from './realm';
+import { actRealm, createRealm, realmIncome, realmRecruitKinds } from './realm';
 import type { RealmAction, RealmState } from './realm';
 
 function act(state: RealmState, action: RealmAction) {
@@ -64,6 +64,78 @@ it('queues one upgrade, deducts materials immediately, and unlocks elite recruit
   expect(cityDevelopment(city())).toMatchObject({ districts: { forge: 1 }, project: null });
   state = act(state, { type: 'recruit', cityId: 'P01', kind: 'H' });
   expect(state.armies.find(({ id }) => id === city().armyId)?.units.some(({ kind }) => kind === 'H')).toBe(true);
+});
+
+it.each([
+  ['RS', 4, { stables: 1 }, 'Конюшни', 105, 15, 9],
+  ['RW', 4, { stables: 1, forge: 1 }, 'Конюшни', 115, 16, 10],
+  ['RB', 5, { stables: 2 }, 'Конюшни ур. 2', 115, 17, 10],
+  ['ENG', 3, { forge: 1 }, 'Оружейная', 90, 14, 7],
+  ['RAM', 5, { forge: 1, workshop: 1 }, 'Осадный двор', 110, 18, 10],
+  ['BAL', 6, { forge: 1, workshop: 2 }, 'Осадный двор ур. 2', 143, 22, 12],
+] as const)('unlocks %s at the right district rank, charging the quoted recruitment and upkeep', (kind, level, districts, requirement, gold, reserves, upkeep) => {
+  const state = createRealm({ player: 1, opponents: [4] });
+  const city = state.cities.find(({ id }) => id === 'P01')!;
+  const army = state.armies.find(({ id }) => id === city.armyId)!;
+  const owner = state.factions.find(({ id }) => id === 1)!;
+  const action = { type: 'recruit', cityId: city.id, kind } as const;
+  const denied = actRealm(state, action);
+  expect(denied.state).toBe(state);
+  expect(denied.error).toContain(requirement);
+  if (kind === 'RW') {
+    city.development!.districts.stables = 1;
+    expect(actRealm(state, action).error).toContain('Оружейная');
+  }
+  city.development!.level = level;
+  Object.assign(city.development!.districts, districts);
+  expect(cityRecruitmentRequirement(city, kind)).toBeUndefined();
+  expect(cityRecruitQuote(city, kind)).toEqual({ gold, reserves, upkeep });
+  const trained = act(state, action);
+  const paying = trained.factions.find(({ id }) => id === owner.id)!;
+  expect(paying).toMatchObject({ gold: owner.gold - gold, reserves: owner.reserves - reserves });
+  expect(trained.armies.find(({ id }) => id === army.id)).toMatchObject({
+    movement: 0, units: [...army.units, expect.objectContaining({ kind, strength: 100 })],
+  });
+  expect(realmIncome(trained, 1).landUpkeep - realmIncome(state, 1).landUpkeep).toBe(upkeep);
+});
+
+it('keeps First Bell and the upkeep of saved legacy units while recruiting specialists in the full campaign', () => {
+  const regular = createRealm({ player: 1, opponents: [4] });
+  const city = regular.cities.find(({ id }) => id === 'P01')!;
+  const starting = regular.armies.find(({ id }) => id === city.armyId)!;
+  expect(starting.units.map(({ kind }) => kind)).toEqual(['L', 'L', 'P', 'B']);
+  expect(realmRecruitKinds()).toEqual(['L', 'P', 'H', 'B', 'RS', 'RW', 'RB', 'ENG', 'RAM', 'BAL']);
+  city.development!.districts = { ...city.development!.districts, stables: 1, workshop: 1 };
+  for (const kind of ['R', 'S'] as const) {
+    expect(actRealm(regular, { type: 'recruit', cityId: city.id, kind }).state).toBe(regular);
+  }
+  starting.units[2].kind = 'R';
+  starting.units[3].kind = 'S';
+  const saved = JSON.parse(JSON.stringify(regular)) as RealmState;
+  expect(realmIncome(saved, 1).landUpkeep).toBe(27);
+  expect(nextOwnTurn(saved, 1).armies.find(({ id }) => id === starting.id)?.units).toEqual(starting.units);
+
+  const tutorial = createRealm({ player: 1, tutorial: true });
+  expect(realmRecruitKinds(true)).toEqual(['L', 'P', 'H', 'B', 'R', 'S']);
+  expect(actRealm(tutorial, { type: 'recruit', cityId: city.id, kind: 'RAM' }).state).toBe(tutorial);
+  const trained = act(tutorial, { type: 'recruit', cityId: city.id, kind: 'S' });
+  expect(trained.armies[0].units.at(-1)?.kind).toBe('S');
+});
+
+it('lets a standalone ram march but requires a fighting escort to begin a siege', () => {
+  let state = createRealm({ player: 1, opponents: [4] });
+  const army = state.armies[0];
+  const leftBehind = army.units[1];
+  army.units = [{ ...army.units[0], kind: 'RAM' }];
+  const target = province('P03');
+  state = act(state, { type: 'march', armyId: army.id, target: target.gate });
+  const siege = { type: 'siege', armyId: army.id, cityId: target.id } as const;
+  expect(actRealm(state, siege).state).toBe(state);
+  const arrived = state.armies.find(({ id }) => id === army.id)!;
+  expect(arrived.position).not.toEqual(army.position);
+  arrived.units.push(leftBehind);
+  state = act(state, siege);
+  expect(state.cities.find(({ id }) => id === target.id)?.siegeArmyId).toBe(army.id);
 });
 
 it('uses two working ports for commodities and requires an overseas treaty', () => {

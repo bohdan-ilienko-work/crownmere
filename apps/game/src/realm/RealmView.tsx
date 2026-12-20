@@ -88,7 +88,8 @@ function outcome(combat: Combat, location: CombatLocation) {
   }));
   return {
     won, title: result.winner === null ? "Обе стороны потеряли флот" : won ? "Победа" : "Поле осталось за противником",
-    reason: battleReasons[result.reason] ?? result.reason,
+    reason: result.reason === "courtyard" && combat.kind === "land" && combat.state.spec.settlement
+      ? "Цитадель удержана 10 секунд" : battleReasons[result.reason] ?? result.reason,
     elapsed: remainingTime(result.tick),
     units: units.map((unit) => ({ ...unit, remaining: remaining[unit.id] ?? 0 })),
   };
@@ -732,7 +733,11 @@ export function RealmView({ realm, session, settings, toggle }: {
     {match && location && !combat && !approachingBattle && <Dialog title={location.label} blocked>
       <p><Crest id={location.attacker} /> {factionName(location.attacker)} · <Crest id={location.defender} /> {factionName(location.defender)}</p>
       <p>{match.kind === "naval" ? "Удержите перевес в круге 20 секунд или выведите из строя флот противника."
-        : match.mode === "assault" ? "Ворота отделяют двор от поля. После входа удерживайте двор 10 секунд." : "Поле получает сторона, у которой остались боеспособные отряды."}</p>
+        : match.mode === "assault" ? match.battle.settlement
+          ? location.playerSide === "attacker" ? "Пробейте ворота и удерживайте площадку у цитадели 10 секунд."
+            : "Защищайте ворота и площадку у цитадели."
+          : "Ворота отделяют двор от поля. После входа удерживайте двор 10 секунд."
+          : "Поле получает сторона, у которой остались боеспособные отряды."}</p>
       {session.notice && <p role="status">{session.notice}</p>}
       <div className="action-stack">
         <Button primary onClick={() => openBattle("manual")}>Ручной бой <Icon name="sword" /></Button>

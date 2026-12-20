@@ -66,7 +66,7 @@ export class Surface {
   private indices: number[] = [];
   private translucent = false;
 
-  constructor(private readonly bounds?: BoardBounds) {}
+  constructor(private readonly bounds?: BoardBounds, private readonly elevation?: (point: Point) => number) {}
 
   triangle(a: Vertex, b: Vertex, c: Vertex, shade: Color, opacity = 1) {
     const { bounds } = this;
@@ -83,7 +83,7 @@ export class Surface {
     const { r, g, b: blue } = color(shade);
     this.translucent ||= opacity < 1;
     for (const [x, y, height] of vertices) {
-      this.positions.push(x, height, -y);
+      this.positions.push(x, height + (this.elevation?.([x, y]) ?? 0), -y);
       this.colors.push(r, g, blue, opacity);
     }
     for (let index = 1; index < vertices.length - 1; index += 1) {

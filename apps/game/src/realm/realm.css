@@ -172,8 +172,13 @@
 .combat-tools .realm-button { min-width: 44px; width: auto; padding-inline: 7px; }
 .battle-clock-digits { padding: 4px 7px; color: var(--gold); font-variant-numeric: tabular-nums; font-size: clamp(12px, 2vw, 20px); font-weight: 700; }
 .combat-touch { position: absolute; z-index: 2; bottom: max(4px, env(safe-area-inset-bottom)); left: max(7px, env(safe-area-inset-left)); right: max(7px, env(safe-area-inset-right)); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
-.combat-touch > .orders, .combat-touch > .unit-cards { pointer-events: auto; }
+.combat-touch > .combat-order-rail, .combat-touch > .unit-cards { pointer-events: auto; }
+.combat-order-rail { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; }
 .combat-orders, .combat-cards { max-width: 100%; }
+.combat-order-rail > .combat-engineering { flex-wrap: wrap; align-items: center; padding: 3px; }
+.combat-engineering button:disabled { opacity: .58; }
+.combat-construction-state { display: grid; gap: 2px; padding: 2px 6px; font-size: var(--realm-label); }
+.combat-construction-state span { color: var(--gold); font-variant-numeric: tabular-nums; }
 .combat-cards .unit-card { min-width: 63px; }
 .combat-cards .unit-card > span { flex: 1 1 0; min-width: 0; }
 .combat-cards .unit-card b { max-width: 100px; overflow: hidden; text-overflow: ellipsis; }
@@ -181,6 +186,35 @@
 .combat-morale-message { color: #ffcdac; }
 .combat-cards .unit-commander svg { color: var(--gold); }
 .combat-cards .unit-rout { color: #ffc0a2; border-color: #AB806E; }
+.combat-cards .combat-card-portrait {
+  display: grid;
+  place-items: center;
+  grid-template-rows: 36px auto;
+  gap: 2px;
+  padding: 3px 4px 4px;
+  background: linear-gradient(160deg, #342c20f5, #171a18f5 66%);
+  border-color: #887452;
+  border-radius: 4px;
+}
+.combat-cards .combat-card-portrait.active { border-color: #f0cd89; box-shadow: inset 0 0 0 1px #e8c384, 0 2px 6px #15110c88; }
+.combat-cards .combat-card-portrait:hover:enabled { background: linear-gradient(160deg, #4a3b25, #222622 66%); }
+.combat-cards .combat-card-portrait.unit-rout { border-color: #ab806e; }
+.combat-card-portrait .combat-card-readout { width: 100%; min-width: 0; }
+.combat-card-portrait .combat-card-readout b { margin-block: 0 2px; text-align: center; }
+.combat-cards .tactical-unit-avatar {
+  display: block;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 3px;
+  object-fit: cover;
+  aspect-ratio: 1;
+}
+.tactical-unit-sprite {
+  background-image: url('../assets/tactical-unit-portraits.webp');
+  background-repeat: no-repeat;
+  background-size: 400% 400%;
+}
 .outcome-columns { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
 .outcome-columns h3 { display: flex; gap: 6px; align-items: center; }
 
@@ -205,6 +239,7 @@
 .realm-buy-list h3, .realm-buy-list p { grid-column: 1 / -1; color: var(--hint); }
 .realm-buy-list > button, .realm-roster > button { text-align: left; justify-content: flex-start; }
 .realm-buy-list small, .council-nations small, .treaty-row small, .hero-header small { display: block; color: var(--hint); margin-top: 2px; }
+.realm-buy-list .recruit-unit-role { line-height: 1.3; font-weight: 500; }
 .realm-roster button > span { flex: 1; }
 .realm-roster b { display: block; }
 .realm-roster progress { display: block; width: 100%; height: 4px; margin-block: 3px; }
@@ -265,6 +300,10 @@
   .start-setup .faction-picks { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .start-setup .faction-picks .realm-button { display: flex; flex-direction: column; gap: 2px; padding: 2px; font-size: 9px; }
 }
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 720px) {
+  .combat-cards .unit-card { flex-basis: 74px; width: 74px; }
+  .combat-cards .unit-card b { font-size: 9px; }
+}
 @media (max-width: 620px) {
   .round-order, .realm-stat span { display: none; }
   .realm-hud-faction { min-width: 65px; }
@@ -283,7 +322,8 @@
   box-shadow: 0 4px 18px #12272494;
 }
 .realm-map-bottom.under-route { visibility: hidden; }
-.combat-cards { touch-action: none; user-select: none; -webkit-user-select: none; }
+.combat-cards { touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+.combat-cards[data-grouping] { touch-action: none; }
 .combat-selection { color: var(--leaf); font-size: 10px; text-align: center; background: #132d29; padding-inline: 5px; border-radius: 4px; }
 .camera-command { width: 44px; }
 

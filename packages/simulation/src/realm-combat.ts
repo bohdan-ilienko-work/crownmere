@@ -1,5 +1,5 @@
 import type { Point } from './atlas';
-import { autoResolveBattle } from './battle';
+import { autoResolveBattle, landUnitCanFight } from './battle';
 import type { BattleState } from './battle';
 import { advanceDiplomacy, recordCapture } from './diplomacy';
 import { awardBattleExperience, heroBattleEffects, heroForGroup } from './heroes';
@@ -162,7 +162,7 @@ function botRetreats(state: RealmState, pending: RealmLandEncounter): boolean {
     const protectsCity = state.cities.some((city) => city.owner === army.faction && distance(province(city.id).gate, army.position) <= 24);
     if (protectsCity) return false;
   }
-  const combatStrength = (side: 'attacker' | 'defender') => pending.battle.units.filter((unit) => unit.side === side && unit.kind !== 'S')
+  const combatStrength = (side: 'attacker' | 'defender') => pending.battle.units.filter((unit) => unit.side === side && landUnitCanFight(unit.kind))
     .reduce((sum, unit) => sum + unit.strength, 0);
   if (combatStrength('defender') >= 0.75 * combatStrength('attacker')) return false;
   army.position = pending.canRetreat[0];

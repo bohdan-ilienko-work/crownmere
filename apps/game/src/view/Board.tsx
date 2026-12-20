@@ -7,7 +7,8 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
-import { atlas, LAND_UNITS, NAVAL_SHIPS, landCost, waterCost, type LandUnitKind, type Point } from '@crownmere/simulation';
+import { atlas, LAND_UNITS, NAVAL_SHIPS, landCost, settlementElevation, settlementObstructs, waterCost,
+  type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
@@ -33,6 +34,7 @@ export interface BoardProps {
   center?: Point;
   bounds?: BoardBounds;
   markers: readonly BoardMarker[];
+  settlement?: SettlementPlan;
   route?: readonly Point[];
   ownership?: readonly ProvinceColor[];
   tradeRoute?: readonly Point[];
@@ -95,7 +97,7 @@ interface PointerDrag {
 }
 
 function labelPriority(marker: BoardMarker) {
-  const priority = { city: 50, gate: 45, army: 40, fleet: 30, agent: 29, landmark: 20, unit: 0 }[marker.kind];
+  const priority = { city: 50, gate: 45, army: 40, fleet: 30, agent: 29, landmark: 20, unit: 0, structure: 0 }[marker.kind];
   // The main crossing should stay legible if two landmarks share a row.
   return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : marker.prominent ? 9 : 0) + (marker.id === 'bridge' ? 2 : 0);
 }
@@ -171,6 +173,7 @@ class BoardView {
   private camera: FreeCamera;
   private actors: Actors;
   private gates: ReturnType<typeof drawTerrain>;
+  private readonly groundHeight: (point: Point) => number;
   private ownershipOverlay?: ReturnType<typeof drawOwnership>;
   private ownershipMaterial?: ReturnType<typeof boardMaterial>;
   private ownershipKey?: string;
@@ -219,6 +222,7 @@ class BoardView {
     private readonly showChoices: (choices: BoardChoices | null) => void,
     reportError: (message: string | null) => void,
     profile: RenderProfile,
+    private readonly settlement?: SettlementPlan,
   ) {
     this.profile = profile;
     this.meter = new RenderMeter(profile, false, performance.now());
@@ -237,11 +241,12 @@ class BoardView {
     this.camera.maxZ = 1500;
     this.scene.activeCamera = this.camera;
     const material = boardMaterial(this.scene);
-    this.actors = new Actors(this.scene, material);
+    this.groundHeight = settlement ? (point) => boardSurfaceHeight(point) + settlementElevation(settlement, point) : boardSurfaceHeight;
+    this.actors = new Actors(this.scene, material, this.groundHeight);
     const tactical = mode === 'battle';
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
-    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined);
+    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement);
 
     this.resize = new ResizeObserver(this.onResize);
     this.resize.observe(canvas);
@@ -305,7 +310,7 @@ class BoardView {
     }
     this.markers = markers;
     this.paused = paused;
-    this.actors.setMarkers(markers);
+    this.actors.setMarkers(markers.filter(({ annotation }) => !annotation));
     this.actors.setRoute(route, this.mode === 'campaign');
     this.actors.setTradeRoute(this.mode === 'campaign' ? tradeRoute : undefined, tradeRouteOpen);
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);
@@ -592,16 +597,22 @@ class BoardView {
       this.height / 2 + ((point[1] - this.center[1]) * sin - elevation * cos) * scale];
   }
 
-  private worldAt(point: Point): Point {
+  private worldAt(point: Point, onGround = false): Point {
     const scale = this.worldWidth / this.width;
-    return [this.center[0] + (point[0] - this.width / 2) * scale,
-      this.center[1] + (point[1] - this.height / 2) * scale / sin];
+    const x = this.center[0] + (point[0] - this.width / 2) * scale;
+    const planeY = this.center[1] + (point[1] - this.height / 2) * scale / sin;
+    let y = planeY;
+    if (onGround && this.settlement) {
+      for (let pass = 0; pass < 5; pass++) y = planeY + this.groundHeight([x, y]) * cos / sin;
+    }
+    return [x, y];
   }
 
   private labelPosition(marker: BoardMarker): Point {
     const position = this.actors.positionOf(marker);
-    const ground = marker.kind === 'fleet' ? 0 : boardSurfaceHeight(position);
-    const point = this.pixelAt(position, ground + (marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : 0));
+    const ground = marker.kind === 'fleet' ? 0 : this.groundHeight(position);
+    const height = marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : marker.annotation && marker.prominent ? 5 : 0;
+    const point = this.pixelAt(position, ground + height);
     if (marker.kind === 'army' || marker.kind === 'gate') return [point[0], point[1] - 9];
     if (marker.imperial) return [point[0] - Math.min(48, this.width * 17 / this.worldWidth), point[1] + 14];
     return [point[0], point[1] + 8];
@@ -616,7 +627,8 @@ class BoardView {
     for (const { marker, label, width, height } of labels) {
       const [x, y] = this.labelPosition(marker);
       const type = marker.kind === 'city' ? cityTypes.get(marker.id) : undefined;
-      const hasDetail = this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.prominent || marker.selected;
+      const hasDetail = marker.annotation ? this.worldWidth < 158 || marker.prominent
+        : this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.prominent || marker.selected;
       const inFrame = x >= 0 && x <= this.width && y >= -6 && y < this.height;
       const box = inFrame && hasDetail ? this.placeLabel(x, y, width, height, marker.kind) : undefined;
       label.style.visibility = box ? 'visible' : 'hidden';
@@ -644,9 +656,9 @@ class BoardView {
     const hits: MarkerHit[] = [];
     const scale = this.width / this.worldWidth;
     for (const marker of this.markers) {
-      if (marker.kind === 'unit' && marker.strength === 0) continue;
+      if (marker.annotation || marker.kind === 'structure' || (marker.kind === 'unit' && marker.strength === 0)) continue;
       const position = this.actors.positionOf(marker);
-      const ground = marker.kind === 'fleet' ? 0 : boardSurfaceHeight(position);
+      const ground = marker.kind === 'fleet' ? 0 : this.groundHeight(position);
       const base = this.pixelAt(position, ground + (marker.kind === 'unit' ? 0.9 : 0.3));
       const box = this.placedLabels.get(marker.id);
       const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
@@ -663,7 +675,7 @@ class BoardView {
   private tap(pixel: Point) {
     const mode = this.pickMode();
     if (mode === 'none') return;
-    const point = this.worldAt(pixel);
+    const point = this.worldAt(pixel, true);
     const [closest, ...remaining] = mode === 'point' ? [] : this.markerHits(pixel);
     if (closest) {
       const overlap = closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
@@ -782,9 +794,10 @@ class BoardView {
     if (distance(this.drag.start, point) > dragThreshold) this.drag.moved = true;
     if (!this.drag.moved) return;
     if (this.drag.formation) {
-      const world = this.worldAt(point);
+      const world = this.worldAt(point, true);
       const naval = this.markers.find(({ id }) => id === this.drag?.formation)?.kind === 'fleet';
-      this.actors.setDeploymentGhost(world, isWithin(world, this.bounds) && Number.isFinite(naval ? waterCost(world) : landCost(world)));
+      this.actors.setDeploymentGhost(world, isWithin(world, this.bounds) && Number.isFinite(naval ? waterCost(world) : landCost(world))
+        && (!this.settlement || !settlementObstructs(this.settlement, world)));
       this.invalidate();
       return;
     }
@@ -802,7 +815,7 @@ class BoardView {
         else if (this.drag.firstTap && this.canDoubleTapZoom(this.drag.firstTap, point)) this.zoom(doubleTapScale, point);
         else this.tap(point);
       } else if (this.drag.formation) {
-        const world = this.worldAt(point);
+        const world = this.worldAt(point, true);
         if (isWithin(world, this.bounds)) this.deploy({ point: world, markerId: this.drag.formation });
       }
     }
@@ -908,7 +921,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, ownership, tradeRoute, tradeRouteOpen, fog,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, route, ownership, tradeRoute, tradeRouteOpen, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
   pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
@@ -956,7 +969,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
           if (!dragDeploymentRef.current) return false;
           if (selection) onDeployRef.current?.(selection);
           return Boolean(onDeployRef.current);
-        }, () => pickModeRef.current, setChoices, setMessage, 'basic');
+        }, () => pickModeRef.current, setChoices, setMessage, 'basic', settlement);
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
       setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
@@ -965,21 +978,21 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
       view.current?.dispose();
       view.current = null;
     };
-  }, [mode, minX, minY, maxX, maxY]);
+  }, [mode, minX, minY, maxX, maxY, settlement]);
 
   useLayoutEffect(() => {
     if (!approachOutline.current) view.current?.setBattleApproach();
     view.current?.configureCamera(centerX === undefined || centerY === undefined ? undefined : [centerX, centerY], overview, viewKey);
     view.current?.resetMeasurements();
-  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview]);
+  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement]);
 
   useLayoutEffect(() => {
     view.current?.setQuality(renderProfile, adaptiveQuality, continuousRender, onMetrics);
-  }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics]);
+  }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement]);
 
   useLayoutEffect(() => {
     view.current?.setData(localMarkers, route, paused, tradeRoute, tradeRouteOpen);
-  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, tradeRoute, tradeRouteOpen]);
+  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, tradeRoute, tradeRouteOpen, settlement]);
 
   useLayoutEffect(() => {
     view.current?.setOwnership(ownership);
@@ -1007,7 +1020,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, route, own
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);
           }}>
-            {marker.sign ? <span style={{ color: marker.selected ? '#334031' : marker.color }}>{marker.sign}</span>
+            {marker.annotation ? null : marker.sign ? <span style={{ color: marker.selected ? '#334031' : marker.color }}>{marker.sign}</span>
               : marker.intel === 'unknown' ? <span style={{ color: marker.selected ? '#503319' : '#cfc0a4' }}>?</span>
               : marker.imperial ? <span style={{ color: marker.selected ? '#334031' : '#F3CC79' }}>♜</span>
               : marker.kind === 'city' || marker.faction != null ? <span style={{ color: marker.selected ? '#334031' : marker.color,

@@ -12,11 +12,12 @@ export interface BoardMarker {
   point: Point;
   label?: string;
   color: string;
-  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'agent';
+  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'agent' | 'structure';
   faction?: number | null;
   imperial?: boolean;
   intel?: 'unknown' | 'remembered';
   prominent?: boolean;
+  annotation?: true;
   sign?: string;
   radius?: number;
   side?: 'friendly' | 'enemy';
@@ -31,6 +32,9 @@ export interface BoardMarker {
   routed?: boolean;
   heading?: number;
   moving?: boolean;
+  structure?: 'stakes' | 'earthwork';
+  structureWidth?: number;
+  structureDepth?: number;
 }
 
 const origin = [0, 0] as const;
@@ -75,10 +79,58 @@ function standard(surface: Surface, shade: string, scale: number, faction?: numb
   }
 }
 
+type Vertex = readonly [x: number, y: number, height: number];
+
+function timber(surface: Surface, from: Vertex, to: Vertex, width: number, shade: string) {
+  const [x, y, h] = from;
+  const [tx, ty, th] = to;
+  const length = Math.hypot(tx - x, ty - y);
+  if (!length) return;
+  const nx = (y - ty) * width / (2 * length);
+  const ny = (tx - x) * width / (2 * length);
+  surface.quad([x + nx, y + ny, h], [tx + nx, ty + ny, th], [tx - nx, ty - ny, th], [x - nx, y - ny, h], shade);
+  surface.quad([x - nx, y - ny, h - width], [tx - nx, ty - ny, th - width], [tx - nx, ty - ny, th], [x - nx, y - ny, h], tint(shade, 0.73));
+}
+
+function fieldwork(surface: Surface, marker: BoardMarker) {
+  const earthwork = marker.structure === 'earthwork';
+  const width = marker.structureWidth ?? (earthwork ? 3.5 : 3);
+  const depth = marker.structureDepth ?? width;
+  const footprint = ring(1, 12).map(([x, y]): Point => [x * width / 2, y * depth / 2]);
+  surface.polygon(footprint, 0.045, earthwork ? '#785838' : '#746849');
+  if (earthwork) {
+    const crest = [[-0.44, 0.15], [-0.31, -0.17], [-0.12, -0.26], [0.12, -0.26], [0.31, -0.17], [0.44, 0.15]] as const;
+    for (let index = 1; index < crest.length; index += 1) {
+      const [[x, y], [tx, ty]] = [crest[index - 1], crest[index]];
+      const point = (side: number, height: number): Vertex => [x * width, (y + side) * depth, height];
+      const next = (side: number, height: number): Vertex => [tx * width, (ty + side) * depth, height];
+      surface.quad(point(-0.15, 0.045), next(-0.15, 0.045), next(-0.035, 0.67), point(-0.035, 0.67), '#927048');
+      surface.quad(point(-0.035, 0.67), next(-0.035, 0.67), next(0.06, 0.62), point(0.06, 0.62), '#B8925D');
+      surface.quad(point(0.06, 0.62), next(0.06, 0.62), next(0.22, 0.056), point(0.22, 0.056), '#634731');
+      const cap: Point = [((x + tx) / 2) * width, ((y + ty) / 2) * depth];
+      surface.tower(cap, 0.59, 0.81, 0.15, 0.09, '#D0AB72', 4);
+    }
+    return;
+  }
+  const spacing = width / 6;
+  const stakeWidth = Math.min(0.16, spacing * 0.34);
+  for (const row of [-1, 1]) for (let index = -2; index <= 2; index += 1) {
+    const x = (index + row * 0.24) * spacing;
+    const y = row * depth * 0.17;
+    const tip: Vertex = [x, y - depth * 0.18, 0.94 + Math.abs(index % 2) * 0.18];
+    timber(surface, [x, y, 0.09], tip, stakeWidth, '#8D6140');
+    surface.triangle([x - stakeWidth / 2, tip[1], tip[2]], [x + stakeWidth / 2, tip[1], tip[2]],
+      [x, tip[1] - depth * 0.05, tip[2] + 0.20], '#E7CA90');
+  }
+  surface.box([0, depth * 0.12], width * 0.74, depth * 0.10, 0.12, 0.27, '#5F4630');
+}
+
 function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
   const surface = new Surface();
   const { kind, color, side, selected } = marker;
-  if (kind === 'city') {
+  if (kind === 'structure') {
+    fieldwork(surface, marker);
+  } else if (kind === 'city') {
     surface.disc(origin, 1.34, 0.26, '#5D6148', 8);
     surface.disc(origin, 1.09, 0.3, color, 8);
     if (selected) surface.ribbon(joinRing(ring(2.6, 14)), 0.2, 0.32, ivory);
@@ -145,6 +197,85 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
   return surface.mesh(`${kind} ${marker.id}`, scene, material);
 }
 
+function mounted(kind: string | undefined) {
+  return kind === 'R' || kind === 'RS' || kind === 'RB' || kind === 'RW';
+}
+
+function mountedFigure(surface: Surface, kind: string | undefined, cloak: string, skin: string) {
+  const shell: Point[] = [[0, -0.68], [-0.47, -0.38], [-0.54, 0.35], [-0.31, 0.78], [0.31, 0.78], [0.54, 0.35], [0.47, -0.38]];
+  surface.prism(shell, 0.30, 0.79, '#3F4532');
+  surface.prism(shell.map(([x, y]) => [x * 0.90, y * 0.83]), 0.78, 0.87, cloak);
+  surface.tower([0, -0.63], 0.34, 0.67, 0.31, 0.26, '#54583B', 5);
+  surface.ribbon([[0, -0.45], [0, 0.64]], 0.08, 0.875, '#C7B178');
+  for (const side of [-1, 1]) {
+    for (const z of [-0.38, 0.08, 0.53]) {
+      const knee: Vertex = [side * 0.64, z - 0.08, 0.36];
+      timber(surface, [side * 0.29, z, 0.55], knee, 0.11, '#6F6747');
+      timber(surface, knee, [side * 0.73, z + 0.12, 0.12], 0.10, '#414135');
+    }
+    surface.ribbon([[side * 0.15, -0.69], [side * 0.20, -0.89], [side * 0.10, -1.02]], 0.065, 0.64, ivory);
+  }
+  surface.tower([0, 0.14], 0.83, 1.31, 0.27, 0.20, tint(cloak, 0.83), 5);
+  surface.tower([0, 0.08], 1.29, 1.67, 0.22, 0.18, skin, 6);
+  surface.tower([0, 0.12], 1.58, 1.76, 0.23, 0.11, cloak, 5);
+
+  if (kind === 'RS') {
+    timber(surface, [0.35, 0.62, 1.29], [0.35, -1.25, 1.41], 0.095, '#B18956');
+    surface.triangle([0.24, -1.21, 1.40], [0.46, -1.21, 1.40], [0.35, -1.58, 1.49], '#E5DEC8');
+  } else if (kind === 'RB') {
+    surface.ribbon([[-0.51, -0.25], [-0.26, -0.56], [0, -0.75], [0.26, -0.56], [0.49, -0.25]], 0.11, 1.35, ivory);
+    surface.ribbon([[-0.51, -0.25], [0.49, -0.25]], 0.04, 1.36, '#E2D6AF');
+    surface.box([0.27, 0.35], 0.17, 0.56, 1.02, 1.19, '#825839', -0.19);
+  } else {
+    timber(surface, [0.31, -0.05, 1.23], [0.59, -0.77, 1.63], 0.15, '#E7DEC2');
+    surface.tower([-0.38, -0.16], 1.02, 1.18, 0.26, 0.20, '#856548', 6);
+    surface.disc([-0.38, -0.16], 0.14, 1.19, cloak, 6);
+  }
+}
+
+function siegeWheel(surface: Surface, x: number, y: number) {
+  const face = (width: number, radius: number): Vertex[] => ring(radius, 8)
+    .map(([a, b]) => [x + width, y + a, 0.48 + b]);
+  const inside = face(-0.13, 0.43);
+  const outside = face(0.13, 0.43);
+  const center: Vertex = [x + 0.13, y, 0.48];
+  for (let index = 0; index < outside.length; index += 1) {
+    const next = (index + 1) % outside.length;
+    surface.quad(inside[index], outside[index], outside[next], inside[next], index < 3 ? '#605140' : '#42392F');
+    surface.triangle(center, outside[index], outside[next], index % 2 === 0 ? '#946F4F' : '#75553B');
+    surface.triangle([x - 0.13, y, 0.48], inside[index], inside[next], '#795B40');
+  }
+}
+
+function siegeEngine(surface: Surface, kind: 'RAM' | 'BAL', cloak: string) {
+  const ram = kind === 'RAM';
+  const ends = ram ? 0.81 : 0.64;
+  surface.box(origin, ram ? 1.48 : 1.25, ram ? 2.45 : 1.74, 0.34, 0.64, '#775438');
+  for (const x of [-0.77, 0.77]) for (const y of [-ends, ends]) siegeWheel(surface, x, y);
+  if (ram) {
+    for (const x of [-0.61, 0.61]) for (const y of [-0.88, 0.88]) {
+      surface.box([x, y], 0.18, 0.18, 0.48, 1.49, '#684931');
+    }
+    surface.box([0, -0.25], 0.51, 2.75, 0.70, 1.11, '#AD8558');
+    surface.box([0, -1.63], 0.60, 0.43, 0.68, 1.14, '#756D5D');
+    const left: Vertex = [-0.91, -1.15, 1.38];
+    const right: Vertex = [0.91, -1.15, 1.38];
+    const ridge: Vertex = [0, -1.15, 1.89];
+    surface.quad(left, ridge, [0, 1.16, 1.89], [-0.91, 1.16, 1.38], '#9D734B');
+    surface.quad(ridge, right, [0.91, 1.16, 1.38], [0, 1.16, 1.89], '#B08754');
+    surface.triangle(left, right, ridge, cloak);
+    surface.triangle([-0.91, 1.16, 1.38], [0.91, 1.16, 1.38], [0, 1.16, 1.89], tint(cloak, 0.83));
+    surface.ribbon([[0, -1.17], [0, 1.18]], 0.15, 1.915, '#DFB987');
+  } else {
+    surface.box(origin, 0.65, 1.18, 0.58, 0.85, cloak);
+    surface.box([0, -0.07], 0.36, 2.35, 0.76, 1.12, '#AF8050');
+    surface.ribbon([[-1.43, -0.01], [-0.85, -0.69], [0, -0.96], [0.85, -0.69], [1.43, -0.01]], 0.24, 1.17, '#C3945D');
+    surface.ribbon([[-1.43, -0.01], [0, 0.60], [1.43, -0.01]], 0.095, 1.18, '#E1C796');
+    surface.ribbon([[0, 0.60], [0, -1.44]], 0.10, 1.20, '#DFD9BE');
+    surface.triangle([-0.14, -1.31, 1.20], [0.14, -1.31, 1.20], [0, -1.57, 1.20], '#E5DFCB');
+  }
+}
+
 function model(marker: BoardMarker, scene: Scene, material: StandardMaterial, detailed: boolean) {
   const surface = new Surface();
   const species = marker.faction ?? (marker.side === 'enemy' ? 2 : 1);
@@ -152,20 +283,17 @@ function model(marker: BoardMarker, scene: Scene, material: StandardMaterial, de
   const cloak = marker.color;
   const isSpear = marker.unitType === 'P';
   const isArcher = marker.unitType === 'B';
-  if (marker.unitType === 'S') {
+  const isEngineer = marker.unitType === 'ENG';
+  if (marker.unitType === 'RAM' || marker.unitType === 'BAL') {
+    siegeEngine(surface, marker.unitType, cloak);
+  } else if (marker.unitType === 'S') {
     surface.box(origin, 1.18, 1.37, 0.34, 0.86, '#89694E');
     surface.box([0, 0.19], 1.09, 0.93, 0.88, 1.39, cloak);
     for (const x of [-0.69, 0.69]) for (const z of [-0.46, 0.49]) {
       surface.tower([x, z], 0.1, 0.37, 0.31, 0.29, '#59493A', 8);
     }
-  } else if (marker.unitType === 'R') {
-    surface.tower([0, 0.08], 0.19, 0.75, 0.45, 0.29, '#514E3C', 9);
-    surface.tower([0, -0.02], 0.69, 1.16, 0.27, 0.21, cloak, 6);
-    surface.tower([0, -0.05], 1.12, 1.49, 0.19, 0.16, skin, 7);
-    for (const x of [-0.37, 0.37]) for (const z of [-0.44, 0, 0.45]) {
-      surface.box([x, z], 0.35, 0.10, 0.18, 0.32, '#3F4035');
-    }
-    surface.ribbon([[0.38, 0.35], [0.37, -0.52]], 0.09, 1.12, '#DCCE9F');
+  } else if (mounted(marker.unitType)) {
+    mountedFigure(surface, marker.unitType, cloak, skin);
   } else {
     if (detailed) {
       surface.box([-0.16, 0], 0.14, 0.28, 0.03, 0.43, '#574632');
@@ -182,7 +310,13 @@ function model(marker: BoardMarker, scene: Scene, material: StandardMaterial, de
     } else if (species === 6 || species === 3) {
       for (const x of [-0.22, 0.22]) surface.tower([x, 0.10], 1.17, 1.38, 0.115, 0.09, skin, detailed ? 7 : 4);
     }
-    if (isArcher) {
+    if (isEngineer) {
+      surface.tower([0, -0.07], 1.19, 1.43, 0.32, 0.20, '#BD985E', 6);
+      surface.box([0, 0.31], 0.53, 0.31, 0.55, 1.09, '#8C6644');
+      surface.ribbon([[-0.33, 0.28], [0.33, 0.28]], 0.15, 1.10, ivory);
+      timber(surface, [0.38, 0.31, 0.63], [0.36, -0.38, 1.29], 0.09, '#BD985E');
+      surface.box([0.37, -0.40], 0.40, 0.13, 1.23, 1.42, '#D3CEBA', 0.19);
+    } else if (isArcher) {
       surface.tower([0, -0.05], 1.14, 1.40, 0.31, 0.11, tint(cloak, 0.78), detailed ? 6 : 4);
       surface.ribbon([[0.3, -0.42], [0.47, 0], [0.30, 0.33]], 0.038, 0.94, '#DEC08A');
     } else {
@@ -192,7 +326,7 @@ function model(marker: BoardMarker, scene: Scene, material: StandardMaterial, de
       surface.box([0.37, -0.12], width, 0.06, 0.42, height, isSpear ? '#795B40' : '#D9CA9D');
       if (isSpear) surface.tower([0.37, -0.12], 1.70, 1.99, 0.106, 0.009, '#D4CEB7', 4);
     }
-    if (detailed) surface.box([-0.30, -0.10], 0.18, isSpear ? 0.18 : 0.28, 0.53, 0.89, tint(cloak, 0.77));
+    if (detailed && !isEngineer) surface.box([-0.30, -0.10], 0.18, isSpear ? 0.18 : 0.28, 0.53, 0.89, tint(cloak, 0.77));
   }
   const mesh = surface.mesh(`figurines ${marker.id}`, scene, material);
   mesh.alwaysSelectAsActiveMesh = true;
@@ -219,6 +353,7 @@ interface Actor {
 }
 
 function glyphKey(marker: BoardMarker) {
+  if (marker.kind === 'structure') return `${marker.kind}/${marker.structure}/${marker.structureWidth}/${marker.structureDepth}`;
   return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.count === 1}/${marker.commander}/${marker.routed}`;
 }
 
@@ -308,7 +443,8 @@ export class Actors {
   private readonly position = new Vector3();
   private readonly scale = new Vector3(1, 1, 1);
 
-  constructor(private readonly scene: Scene, private readonly material: StandardMaterial) {}
+  constructor(private readonly scene: Scene, private readonly material: StandardMaterial,
+    private readonly heightAt: (point: Point) => number = boardSurfaceHeight) {}
 
   positionOf(marker: BoardMarker) { return this.items.get(marker.id)?.point ?? markerPoint(marker); }
 
@@ -361,7 +497,7 @@ export class Actors {
     const { preview, blocked } = this.deploymentGhost;
     preview.setEnabled(!!point && allowed);
     blocked.setEnabled(!!point && !allowed);
-    if (point) (allowed ? preview : blocked).position.set(point[0], boardSurfaceHeight(point), -point[1]);
+    if (point) (allowed ? preview : blocked).position.set(point[0], this.heightAt(point), -point[1]);
   }
 
   setRoute(points: readonly Point[] | undefined, campaign: boolean) {
@@ -380,13 +516,13 @@ export class Actors {
       for (let dot = 0; dot < skips; dot += 1) {
         const fraction = dot / skips;
         const point: Point = [from[0] + (to[0] - from[0]) * fraction, from[1] + (to[1] - from[1]) * fraction];
-        const elevation = boardSurfaceHeight(point);
+        const elevation = this.heightAt(point);
         surface.disc(point, radius * 1.28, elevation + 0.48, '#665436', 6);
         surface.disc(point, radius, elevation + 0.49, ivory, 6);
       }
     }
     const target = points[points.length - 1];
-    const height = boardSurfaceHeight(target) + 0.51;
+    const height = this.heightAt(target) + 0.51;
     const marker = ring(radius * 3.5, 4).map(([x, y]) => offset(target, x, y));
     surface.ribbon(joinRing(marker), radius * 0.46, height, ivory);
     surface.disc(target, radius, height, '#E2B161', 6);
@@ -425,7 +561,8 @@ export class Actors {
   }
 
   private updateDetail(actor: Actor, pixels: number) {
-    if (!actor.model || !actor.matrices || actor.marker.unitType === 'R' || actor.marker.unitType === 'S') return;
+    const kind = actor.marker.unitType;
+    if (!actor.model || !actor.matrices || mounted(kind) || kind === 'S' || kind === 'RAM' || kind === 'BAL') return;
     const isNear = actor.model === actor.nearModel;
     const near = isNear ? pixels >= 24 : pixels > 32;
     if (isNear === near) return;
@@ -450,9 +587,9 @@ export class Actors {
       const heading = marker.heading ?? actor.heading;
       const turn = Math.atan2(Math.sin(heading - actor.heading), Math.cos(heading - actor.heading));
       actor.heading += turn * blend;
-      const elevation = marker.kind === 'fleet' ? 0 : boardSurfaceHeight(actor.point);
+      const elevation = marker.kind === 'fleet' ? 0 : this.heightAt(actor.point);
       badge.position.set(actor.point[0], elevation, -actor.point[1]);
-      if (marker.kind === 'fleet' && marker.heading !== undefined) badge.rotation.y = actor.heading;
+      if ((marker.kind === 'fleet' || marker.kind === 'structure') && marker.heading !== undefined) badge.rotation.y = actor.heading;
       const alive = (marker.strength ?? 100) > 0 || (!actor.model && !wake);
       const visible = alive && ((!actor.model && !wake) || inView(actor.point));
       badge.setEnabled(visible);
@@ -478,19 +615,24 @@ export class Actors {
       const pose = [actor.point[0], actor.point[1], actor.heading, actor.phase, count, !!marker.moving];
       if (actor.lastPose?.every((value, index) => value === pose[index])) continue;
       actor.lastPose = pose;
-      const columns = Math.min(capacity, marker.unitType === 'P' ? 6 : 5);
+      const cavalry = mounted(marker.unitType);
+      const heavyEngine = marker.unitType === 'RAM' || marker.unitType === 'BAL';
+      const columns = Math.min(capacity, marker.unitType === 'P' ? 6 : cavalry ? 4 : 5);
       const rows = Math.ceil(capacity / columns);
-      const spacing = marker.unitType === 'P' ? 0.87 : 0.94;
+      const spacing = marker.unitType === 'P' ? 0.87 : cavalry ? 1.53 : 0.94;
+      const rankGap = cavalry ? 1.62 : 0.79;
       const cos = Math.cos(actor.heading);
       const sin = Math.sin(actor.heading);
       const [x, y] = actor.point;
       for (let index = 0; index < count; index += 1) {
         const column = (index % columns - (columns - 1) / 2) * spacing;
-        const row = (Math.floor(index / columns) - (rows - 1) / 2) * 0.79;
+        const row = (Math.floor(index / columns) - (rows - 1) / 2) * rankGap;
         const wave = Math.sin(actor.phase + index * 2.39);
-        const pitch = marker.moving ? wave * 0.09 : 0.02;
-        const height = 0.18 + (marker.moving ? Math.abs(wave) * 0.14 : 0);
-        this.position.set(x + column * cos - row * sin, height + elevation, -y - column * sin - row * cos);
+        const pitch = moving ? wave * (heavyEngine ? 0.035 : 0.09) : 0.02;
+        const height = 0.18 + (moving ? Math.abs(wave) * (heavyEngine ? 0.035 : 0.14) : 0);
+        const figure: Point = [x + column * cos - row * sin, y + column * sin + row * cos];
+        const base = this.heightAt === boardSurfaceHeight ? elevation : this.heightAt(figure);
+        this.position.set(figure[0], height + base, -figure[1]);
         Quaternion.RotationYawPitchRollToRef(actor.heading, pitch, 0, this.rotation);
         Matrix.ComposeToRef(this.scale, this.rotation, this.position, this.matrix);
         this.matrix.copyToArray(matrices, index * 16);

@@ -2,14 +2,14 @@ import { useState } from "react";
 import {
   atlas, canAffordCityProject, cityCommodityQuotes, cityDevelopment, cityFieldCapacity, cityFortification, cityProduction,
   cityProjectName, cityProjectQuote, cityRecruitQuote, cityRecruitmentRequirement, commodityNames, districtTypes, fleetDockedAt,
-  heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, provinceCommodities, provinceStock, realmRecruitOptions,
+  heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, provinceCommodities, provinceStock, realmRecruitKinds, realmRecruitOptions,
 } from "@crownmere/simulation";
-import type { CityProjectRequest, Fleet, LandUnitKind, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState, ShipKind, TradeDirection } from "@crownmere/simulation";
+import type { CityProjectRequest, Fleet, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState, ShipKind, TradeDirection } from "@crownmere/simulation";
 import { Icon, unitIcon } from "../icons";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
+import { landUnitRole } from "./landUnitRoles";
 import type { RealmSession } from "./useRealm";
 
-const kinds = Object.keys(realmRecruitOptions) as LandUnitKind[];
 const ships = Object.keys(NAVAL_SHIPS) as ShipKind[];
 const dist = (a: readonly [number, number], b: readonly [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -28,7 +28,7 @@ function ConstructionServices({ city, owner, session, blocked }: {
   const fort = cityFortification(city);
   return <>
     <dl className="realm-data compact">
-      <div><dt>Уровень города</dt><dd>{development.level} / 6</dd></div>
+      <div><dt>Город и цитадель</dt><dd>{development.level} / 6</dd></div>
       <div><dt>{production.landmark}</dt><dd>+{production.amount} · {commodityNames[production.commodity]}</dd></div>
       <div><dt>Гарнизон</dt><dd>{city.garrison.length} отр.{fort.garrisonShield ? ` · защита +${fort.garrisonShield} каждому` : ""}</dd></div>
       {fort.gateProtection > 0 && <div><dt>Стены</dt><dd>−{fort.siegeResistance} урона за ход осады · −{Math.round(fort.gateProtection * 100)}% урона воротам при штурме</dd></div>}
@@ -42,7 +42,7 @@ function ConstructionServices({ city, owner, session, blocked }: {
       {cityProjects.map((request) => {
         const key = request.kind === "level" ? request.kind : request.district;
         const level = request.kind === "level" ? development.level : development.districts[request.district] ?? 0;
-        const name = cityProjectName(city.id, request);
+        const name = request.kind === "level" ? "Город и цитадель" : cityProjectName(city.id, request);
         const quote = cityProjectQuote(city, request);
         const missing = quote && owner && !canAffordCityProject(owner, quote);
         return <Button key={key} disabled={!quote || !!quote.reason || !!missing || blocked || !owner || !!project}
@@ -50,6 +50,7 @@ function ConstructionServices({ city, owner, session, blocked }: {
           <Icon name={key === "walls" ? "guard" : "city"} />
           <span><b>{name} · {quote ? (level ? `${level} → ${quote.target}` : `ур. ${quote.target}`) : `ур. ${level}`}</b>
             <small>{quote ? quote.reason ?? `${quote.gold} золота · ${quote.turns} ход. · ${supplyLine(quote.supplies)}` : "Достигнут максимальный уровень."}</small>
+            {request.kind === "level" && !!quote && <small>Расширяет цитадель и открывает новые кварталы.</small>}
             {missing && !quote?.reason && <small>Недостаточно золота или материалов.</small>}
           </span>
         </Button>;
@@ -113,13 +114,15 @@ export function CityServices({ realm, city, session, close }: {
     {tab === "construction" && <ConstructionServices city={city} owner={owner} session={session} blocked={blocked} />}
     {tab === "market" && <MarketServices city={city} realm={realm} session={session} />}
     <div className="realm-buy-list">
-      {tab === "army" && kinds.map((kind) => {
+      {tab === "army" && realmRecruitKinds(realm.tutorial).map((kind) => {
         const price = cityRecruitQuote(city, kind, realm.tutorial);
         const requirement = cityRecruitmentRequirement(city, kind, realm.tutorial);
+        const role = landUnitRole(kind);
         const full = !!ownArmy && ownArmy.units.length >= cityFieldCapacity(city);
         const unavailable = recruitClosed || full || !!requirement || !owner || owner.gold < price.gold || owner.reserves < price.reserves;
         return <Button key={kind} disabled={unavailable} onClick={() => session.send({ type: "recruit", cityId: city.id, kind })}>
           <Icon name={unitIcon(kind)} /><span><b>{LAND_UNITS[kind].name}</b>
+            {role && <small className="recruit-unit-role">{role.detail}</small>}
             <small>{requirement ? `Нужен квартал «${requirement}».` : full ? "Нет свободного места для полевого отряда."
               : `${price.gold} золота · ${price.reserves} рез. · содержание ${price.upkeep}`}</small></span></Button>;
       })}

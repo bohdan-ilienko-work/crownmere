@@ -1,7 +1,7 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
+  actRealm, advanceRealmBot, battleConstructionQuote, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit,
   deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
   stepBattle, stepNavalBattle, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
@@ -248,6 +248,7 @@ export function useRealm() {
     if (!state?.combat || state.combat.auto || kind !== state.combat.kind || arena?.kind !== kind) return 0;
     let accepted = 0;
     if (state.combat.kind === "land" && arena.kind === "land") {
+      if (order.type === "build" && state.combat.stage !== "active") return 0;
       const terrain = realmBattleTerrain(arena);
       if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, ids, order.to, terrain);
       else for (const id of ids) accepted += Number(issueBattleOrder(state.combat.state, id, order as BattleOrder, terrain));
@@ -298,6 +299,12 @@ export function useRealm() {
           ? deployNavalShip(state.combat.state, id, point, navalTerrain(arena.spec)) : false;
       if (placed) publish(state);
       return placed;
+    },
+    constructionQuote(id, structure, point) {
+      const state = current.current;
+      const arena = state?.realm.pending;
+      if (state?.combat?.kind !== "land" || state.combat.stage !== "active" || arena?.kind !== "land") return;
+      return battleConstructionQuote(state.combat.state, id, structure, point, realmBattleTerrain(arena));
     },
     landOrder: (ids, order) => changeOrders("land", ids, order),
     navalOrder: (ids, order) => changeOrders("naval", ids, order),

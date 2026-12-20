@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
-  atlas, battleUnitFigureLimit, BATTLE_TICK_MS, createBattleReplay, landCost, NAVAL_CIRCLE_RADIUS, stepBattleReplay, tacticalToWorld,
-  terrainBlocksSight, worldForestAt,
+  atlas, battleUnitFigureLimit, BATTLE_TICK_MS, createBattleReplay, NAVAL_CIRCLE_RADIUS, stepBattleReplay,
+  tacticalSettlementTerrain, tacticalToWorld,
 } from "@crownmere/simulation";
 import type { BattleSide, Point, ReplayCombat } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { Board } from "../view/Board";
 import type { BoardMarker } from "../view/Board";
+import { battleSettlementMarkers, battleStructureMarkers } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { Button, Dialog, factionColor, factionName } from "./ui";
 import "./Replay.css";
@@ -48,6 +49,7 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
     figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed,
   }));
+  markers.push(...battleStructureMarkers(combat.state, location), ...battleSettlementMarkers(combat.state.spec.settlement, combat.state.gateStrength === 0));
   if (location.gate) markers.push({
     id: "replay-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: combat.state.gateStrength,
   });
@@ -61,18 +63,12 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const field = location.field;
   const gate = location.gate?.point;
+  const settlement = opening.kind === "land" ? opening.state.spec.settlement : undefined;
   const cursor = useMemo(() => {
-    const city = gate && atlas.provinces.find(({ gate: point }) => Math.hypot(point[0] - gate[0], point[1] - gate[1]) < 0.0001);
-    const terrain = opening.kind === "land" ? {
-      forestAt: (point: Point) => worldForestAt(tacticalToWorld(point, field)),
-      blocksSight: (from: readonly [number, number], to: readonly [number, number]) =>
-        terrainBlocksSight(tacticalToWorld(from, field), tacticalToWorld(to, field)),
-      costAt: (point: readonly [number, number]) => landCost(tacticalToWorld(point, field), {
-        window: field, cityId: city?.id, gateOpen: Boolean(opening.state.spec.gate),
-      }),
-    } : undefined;
+    const cityId = settlement?.cityId ?? (gate && atlas.provinces.find(({ gate: point }) => Math.hypot(point[0] - gate[0], point[1] - gate[1]) < 0.0001)?.id);
+    const terrain = opening.kind === "land" ? tacticalSettlementTerrain(field, { cityId, settlement, gateOpen: Boolean(opening.state.spec.gate) }) : undefined;
     return createBattleReplay(opening, ending, terrain);
-  }, [opening, ending, field, gate, restart]);
+  }, [opening, ending, field, gate, settlement, restart]);
 
   useEffect(() => {
     const pauseOnBackground = () => { if (document.visibilityState === "hidden") setPlaying(false); };
@@ -121,7 +117,8 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
       <div className="battle-replay-board">
         <Board mode="battle" center={tacticalToWorld(center, field)}
           bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
-          markers={replayMarkers(current, location)} paused={!playing || reducedMotion} showZoomControls onSelect={ignoreBoardSelection} />
+          markers={replayMarkers(current, location)} settlement={settlement} paused={!playing || reducedMotion}
+          showZoomControls onSelect={ignoreBoardSelection} />
       </div>
       <progress aria-label="Время повтора" value={finished ? Math.max(1, result.tick) : current.state.tick} max={Math.max(1, result.tick)} />
       <div className="battle-replay-controls">

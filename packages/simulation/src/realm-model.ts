@@ -280,4 +280,15 @@ export const realmRecruitOptions: Record<LandUnitKind, { gold: number; reserves:
   L: { gold: 55, reserves: 12, upkeep: 4 }, P: { gold: 65, reserves: 12, upkeep: 5 },
   H: { gold: 95, reserves: 16, upkeep: 8 }, B: { gold: 75, reserves: 12, upkeep: 6 },
   R: { gold: 105, reserves: 15, upkeep: 9 }, S: { gold: 110, reserves: 18, upkeep: 10 },
+  RS: { gold: 105, reserves: 15, upkeep: 9 }, RW: { gold: 115, reserves: 16, upkeep: 10 },
+  RB: { gold: 125, reserves: 17, upkeep: 10 }, ENG: { gold: 90, reserves: 14, upkeep: 7 },
+  RAM: { gold: 110, reserves: 18, upkeep: 10 }, BAL: { gold: 155, reserves: 22, upkeep: 12 },
 };
+
+const coreRecruits = ['L', 'P', 'H', 'B'] as const;
+const campaignRecruits = [...coreRecruits, 'RS', 'RW', 'RB', 'ENG', 'RAM', 'BAL'] as const;
+const tutorialRecruits = [...coreRecruits, 'R', 'S'] as const;
+
+export function realmRecruitKinds(tutorial = false): readonly LandUnitKind[] {
+  return tutorial ? tutorialRecruits : campaignRecruits;
+}

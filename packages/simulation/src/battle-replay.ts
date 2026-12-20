@@ -67,10 +67,11 @@ function matches<T>(actual: T, expected: T): boolean {
 
 function landMatches({ state, ending }: LandReplay): boolean {
   return matches(state.result, ending.result) && state.gateStrength === ending.gateStrength && state.courtyardTicks === ending.courtyardTicks
+    && matches(state.structures ?? [], ending.structures ?? [])
     && matches(state.logs.filter(({ type }) => type === 'gate-open'), ending.logs.filter(({ type }) => type === 'gate-open'))
     && matches(
-      state.units.map(({ id, strength, morale, shield, position, routed }) => [id, strength, morale, shield, position, routed]),
-      ending.units.map(({ id, strength, morale, shield, position, routed }) => [id, strength, morale, shield, position, routed]),
+      state.units.map(({ id, strength, morale, shield, position, routed, supplies, construction }) => [id, strength, morale, shield, position, routed, supplies, construction]),
+      ending.units.map(({ id, strength, morale, shield, position, routed, supplies, construction }) => [id, strength, morale, shield, position, routed, supplies, construction]),
     );
 }
 

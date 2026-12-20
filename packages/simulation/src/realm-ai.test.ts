@@ -101,3 +101,39 @@ it('starts one affordable core-city project while preserving gold for the army',
   expect(result.state.factions.find(({ id }) => id === state.turn)!.gold).toBeGreaterThanOrEqual(140);
   expect(chooseRealmBotAction(result.state).type).not.toBe('build-city');
 });
+
+it('starts the stables before more expensive siege workshops when the capital can afford it', () => {
+  const state = createRealm({ player: 2 });
+  const capital = state.cities.find(({ id }) => id === 'P01')!;
+  const faction = state.factions.find(({ id }) => id === state.turn)!;
+  faction.gold = 800;
+  faction.stock = { food: 80, timber: 80, stone: 80, iron: 80 };
+  capital.development!.level = 4;
+  capital.development!.districts.forge = 1;
+  state.round = 4;
+  const action = chooseRealmBotAction(state);
+  expect(action).toEqual({ type: 'build-city', cityId: capital.id, project: { kind: 'district', district: 'stables' } });
+  expect(actRealm(state, action).error).toBeUndefined();
+});
+
+it.each([
+  ['ENG', { forge: 1 }],
+  ['RS', { stables: 1 }],
+  ['RW', { forge: 1, stables: 1 }],
+  ['RB', { forge: 1, stables: 2 }],
+  ['RAM', { forge: 1, stables: 2, workshop: 1 }],
+  ['BAL', { forge: 1, stables: 2, workshop: 2 }],
+] as const)('recruits %s when a developed wartime capital can support the cost', (kind, districts) => {
+  const state = createRealm({ player: 2 });
+  const capital = state.cities.find(({ id }) => id === 'P01')!;
+  const faction = state.factions.find(({ id }) => id === state.turn)!;
+  faction.gold = 800;
+  Object.assign(capital.development!.districts, districts);
+  capital.development!.level = 6;
+  state.firstOrder = true;
+  state.botActions = 1;
+  expect(declareWar(state.diplomacy, state.turn, 2).ok).toBe(true);
+  const action = chooseRealmBotAction(state);
+  expect(action).toEqual({ type: 'recruit', cityId: capital.id, kind });
+  expect(actRealm(state, action).error).toBeUndefined();
+});

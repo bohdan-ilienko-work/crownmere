@@ -138,18 +138,27 @@ export function syncCityGarrison(city: RealmCity, armySize: number, strength = 2
   }
 }
 
+const recruitDistricts: Partial<Record<LandUnitKind, readonly (readonly [DistrictType, number])[]>> = {
+  B: [['barracks', 1]], H: [['forge', 1]], R: [['stables', 1]], S: [['workshop', 1]],
+  RS: [['stables', 1]], RW: [['stables', 1], ['forge', 1]], RB: [['stables', 2]],
+  ENG: [['forge', 1]], RAM: [['workshop', 1]], BAL: [['workshop', 2]],
+};
+
 export function cityRecruitmentRequirement(city: Pick<RealmCity, 'id' | 'development'>, kind: LandUnitKind, tutorial = false) {
-  if (tutorial || kind === 'L' || kind === 'P') return undefined;
-  const requirement = { B: 'barracks', H: 'forge', R: 'stables', S: 'workshop' } as const;
-  const district = requirement[kind];
-  return (cityDevelopment(city).districts[district] ?? 0) < 1 ? districtNames[district] : undefined;
+  if (tutorial) return undefined;
+  const { districts } = cityDevelopment(city);
+  const missing = recruitDistricts[kind]?.find(([district, tier]) => (districts[district] ?? 0) < tier);
+  if (!missing) return undefined;
+  const [district, tier] = missing;
+  return tier > 1 ? `${districtNames[district]} ур. ${tier}` : districtNames[district];
 }
 
 export function cityRecruitQuote(city: Pick<RealmCity, 'id' | 'development'>, kind: LandUnitKind, tutorial = false) {
   const price = realmRecruitOptions[kind];
   if (tutorial) return price;
   const ranks = cityDevelopment(city).districts;
-  const specialtyTier = kind === 'H' ? ranks.forge : kind === 'R' ? ranks.stables : kind === 'S' ? ranks.workshop : 0;
+  const specialty = recruitDistricts[kind]?.[0]?.[0];
+  const specialtyTier = specialty && specialty !== 'barracks' ? ranks[specialty] : 0;
   const reduction = Math.max(0, (ranks.barracks ?? 0) - 2) * 0.06 + Math.max(0, (specialtyTier ?? 0) - 1) * 0.08;
   return { ...price, gold: Math.round(price.gold * (1 - reduction)) };
 }

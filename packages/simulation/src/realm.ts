@@ -1,5 +1,6 @@
 import { landCost } from './atlas';
 import type { Point } from './atlas';
+import { landUnitCanFight } from './battle';
 import {
   answerAllianceCall, declareWar, evaluateAgreement, evaluateAllianceCall, notifyTreatyTermination, offerAgreement, respondToAgreement,
 } from './diplomacy';
@@ -8,7 +9,7 @@ import { canBlockade, clearInvalidBlockades, NAVAL_SHIPS, navalContact, waterLin
 import type { Fleet } from './naval';
 import { answerRealmBattle, applyRealmLandResult, enterRealmLandBattle, enterRealmNavalBattle, finishRealmNavalResult } from './realm-combat';
 import { atWar, CONTACT_COST, CONTACT_RANGE, directLegal, distance, planRealmMarch, province, realmArmyInContact, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
-import { realmArmyOnLand, realmRecruitOptions } from './realm-model';
+import { realmArmyOnLand, realmRecruitKinds, realmRecruitOptions } from './realm-model';
 import { beginCityProject, cityFieldCapacity, cityProjectName, cityRecruitQuote, cityRecruitmentRequirement } from './realm-development';
 import { commodityOrderText, tradeProvinceCommodity } from './realm-commerce';
 import { applyRealmAgentAction, regroupRealmAgents, synchronizeRealmAgentAttachments } from './realm-agents';
@@ -72,6 +73,7 @@ function recruitService(state: RealmState, cityId: string, sea = false): RealmCi
 function recruitLand(state: RealmState, cityId: string, kind: RealmUnit['kind']): string | undefined {
   const city = recruitService(state, cityId);
   if (!city || city.recruitUsed) return 'Заказ в городе недоступен.';
+  if (!realmRecruitKinds(state.tutorial).includes(kind)) return 'Этот отряд недоступен для набора в кампании.';
   const faction = realmFaction(state, state.turn)!;
   const requirement = cityRecruitmentRequirement(city, kind, state.tutorial);
   if (requirement) return `Для набора нужен квартал «${requirement}».`;
@@ -142,7 +144,7 @@ export function planRealmUnitMarch(state: RealmState, armyId: string, unitId: st
   const plan = planRealmMarch(state, armyId, target, visibleOnly);
   if (!plan || plan.route.cost <= 0.000001) return null;
   if (!detaches) return { ...plan, detaches, parentMovement: null };
-  const movement = plan.contact && unit.kind !== 'S' && plan.movement + 0.000001 >= CONTACT_COST ? CONTACT_COST : 0;
+  const movement = plan.contact && landUnitCanFight(unit.kind) && plan.movement + 0.000001 >= CONTACT_COST ? CONTACT_COST : 0;
   return { ...plan, movement, detaches, parentMovement: Math.max(0, plan.movement - movement) };
 }
 
@@ -162,7 +164,8 @@ function marchUnit(state: RealmState, action: Extract<RealmAction, { type: 'marc
 }
 
 function armyCanFight(army: RealmArmy | undefined): army is RealmArmy {
-  return Boolean(army && realmArmyOnLand(army) && army.movement + 0.00001 >= CONTACT_COST && army.units.some(({ kind }) => kind !== 'S'));
+  return Boolean(army && realmArmyOnLand(army) && army.movement + 0.00001 >= CONTACT_COST
+    && army.units.some(({ kind, strength }) => strength > 0 && landUnitCanFight(kind)));
 }
 
 function siegeOrAssault(state: RealmState, armyId: string, cityId: string, assault: boolean): string | undefined {
