@@ -185,6 +185,10 @@
 .combat-message { display: block; font-size: var(--realm-label); padding: 4px 8px; border-radius: 6px; background: #142e2bee; color: var(--gold); text-align: center; }
 .combat-morale-message { color: #ffcdac; }
 .combat-cards .unit-commander svg { color: var(--gold); }
+.siege-overview.combat-objective { border-color: #9c8060; }
+.siege-overview-track { display: flex; gap: 3px; align-items: center; }
+.siege-overview-track progress { flex: 1 1 0; min-width: 0; }
+.siege-overview-track progress[data-breached] { background: #a4bd87; }
 .combat-cards .unit-rout { color: #ffc0a2; border-color: #AB806E; }
 .combat-cards .combat-card-portrait {
   position: relative;
@@ -322,6 +326,9 @@
   .realm-hud-faction { min-width: 65px; }
 }
 @media (orientation: portrait) and (max-width: 620px) {
+  .combat-top:has(.siege-overview) { flex-wrap: wrap; }
+  .combat-top:has(.siege-overview) .combat-objective:first-child { flex: 1 1 60%; }
+  .combat-top:has(.siege-overview) .combat-tools { margin-left: 0; }
   .realm-context { width: min(55vw, 256px); }
   .realm-footer .save-status { font-size: 9px; }
   .realm-hud { gap: 2px; }

@@ -12,8 +12,8 @@ import { Board } from "../view/Board";
 import type { BoardMarker, BoardSelection } from "../view/Board";
 import { Button, Crest, Dialog, factionColor, factionName, GulkaPortrait } from "./ui";
 import { landUnitRole } from "./landUnitRoles";
-import { battleSiegeSites, battleUnitWallView, siegeActionFor, siegeMarkerId, siegeSiteMarkers, SiegeOrders } from "./SiegeOrders";
-import type { SiegePanelSelection, SiegeTab } from "./SiegeOrders";
+import { battleSiegeSites, battleUnitWallView, siegeActionFor, siegeMarkerId, siegeSiteMarkers } from "./battleSiege";
+import type { SiegeSite } from "./battleSiege";
 import { cue } from "./audio";
 
 export type Combat =
@@ -196,8 +196,6 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const [grouping, setGrouping] = useState(remembered.grouping);
   const [tool, setTool] = useState<OrderTool | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [siegePanel, setSiegePanel] = useState<SiegePanelSelection | null>(null);
-  const [targetFocus, setTargetFocus] = useState<Point>();
   const cardGesture = useRef<{ pointer: number; x: number; y: number; ids: Set<string>; moved: boolean } | null>(null);
   const suppressCardClick = useRef(false);
   const units = unitList(combat, location);
@@ -212,22 +210,17 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const settlement = landBattle?.spec.settlement;
   const siegeSites = landBattle ? battleSiegeSites(landBattle) : [];
   const ownDefender = location.playerSide === "defender";
-  const availableSites = siegeSites.filter(({ kind }) => kind !== "wall" || ownDefender);
+  const selectedLandUnits = landBattle?.units.filter(({ id }) => selection.includes(id)) ?? [];
+  const wallArcherSelected = ownDefender && selectedLandUnits.some(({ kind }) => landUnitCanUseWall(kind));
+  const availableSites = siegeSites.filter(({ kind }) => kind === "gate" || (ownDefender ? wallArcherSelected : kind === "ladder"));
   const gateSites = siegeSites.filter((site) => site.kind === "gate");
   const gatesBreached = gateSites.filter(({ strength }) => !strength).length;
-  const siegeTitle = ownDefender ? "Оборона крепости" : "Направления штурма";
-  const panelSite = siegePanel && (availableSites.find((site) => site.id === siegePanel.id && site.kind === siegePanel.tab)
-    ?? availableSites.find(({ kind }) => kind === siegePanel.tab));
-  const selectedLandUnits = landBattle?.units.filter(({ id }) => selection.includes(id)) ?? [];
-  const siegeAction = panelSite ? siegeActionFor(panelSite, selectedLandUnits, location.playerSide, deploying) : undefined;
   const objectiveName = settlement ? "Цитадель" : "Двор";
   const engineer = deploying ? undefined : landBattle?.units.find((unit) => unit.kind === "ENG" && selection.includes(unit.id));
   const supplies = engineer?.supplies ?? BATTLE_ENGINEER_SUPPLIES;
   const buildTool = tool === "stakes" || tool === "earthwork" ? tool : undefined;
   const buildOrder = engineer && landBattle?.pending.find(({ unitId }) => unitId === engineer.id)?.order;
   const construction = engineer?.construction;
-  const canBreach = !deploying && !ownDefender && (gateSites.length ? gatesBreached < gateSites.length : Boolean(landBattle?.gateStrength))
-    && (selected?.type === "RAM" || selected?.type === "BAL");
   const duration = water ? 3000 : combat.state.spec.kind === "assault" ? 4800 : 3600;
   const stage = combat.auto ? "Авторасчёт" : deploying ? "Расстановка" : controls.playing ? "Бой" : "Пауза";
   const gateStrength = combat.kind === "land" && location.gate ? combat.state.gateStrength : null;
@@ -288,22 +281,20 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
     return accepted;
   }
 
-  function openSiege(tab?: SiegeTab) {
-    if (combat.auto || !availableSites.length) return;
-    setTool(null);
-    setSiegePanel({ tab: tab ?? (ownDefender && availableSites.some(({ kind }) => kind === "wall") ? "wall" : "gate") });
-  }
-
-  function issueSiegeOrder() {
-    if (!siegeAction?.enabled || !panelSite) return;
-    if ("deployUnitId" in siegeAction) {
-      const { deployUnitId } = siegeAction;
-      const placed = !!deployUnitId && controls.deployWall(deployUnitId, panelSite.id);
-      if (placed) { setPicked([deployUnitId]); setSiegePanel(null); }
-      controls.message(placed ? "Лучники заняли пост на стене." : "Этот пост сейчас недоступен.", placed);
-    } else if (order(siegeAction.order, siegeAction.unitId ? [siegeAction.unitId] : selection)) {
-      setSiegePanel(null);
+  function orderAtSiegeSite(site: SiegeSite) {
+    const action = siegeActionFor(site, selectedLandUnits, location.playerSide, deploying);
+    if (!action) return false;
+    if (!action.enabled) {
+      controls.message(action.reason ?? "Приказ недоступен.", false);
+      return true;
     }
+    if ("deployUnitId" in action) {
+      const { deployUnitId } = action;
+      const placed = !!deployUnitId && controls.deployWall(deployUnitId, site.id);
+      if (placed) { setPicked([deployUnitId]); setTool(null); }
+      controls.message(placed ? "Лучники заняли пост на стене." : "Этот пост сейчас недоступен.", placed);
+    } else order(action.order, action.unitId ? [action.unitId] : selection);
+    return true;
   }
 
   function mapSelect({ point, markerId }: BoardSelection) {
@@ -317,24 +308,24 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       const accepted = controls.landOrder([engineer.id], { type: "build", structure: buildTool, to: tactical });
       controls.message(accepted ? "Позиция отмечена." : "Здесь нельзя поставить заграждение.", accepted > 0);
       if (accepted) setTool(null);
-    } else if (deploying && tool === "deploy" && selected) {
+    } else if (site && orderAtSiegeSite(site)) {
+      return;
+    } else if (deploying && selected && (tool === "deploy" || !water && !markerId)) {
       const accepted = controls.deploy(selected.id, tactical);
       controls.message(accepted ? "Расстановка подтверждена." : "Не хватает места или нет прохода к этой точке.", accepted);
       if (accepted) setTool(null);
     } else if (tool === "move") {
       order({ type: "move", to: tactical });
-    } else if (tool === "attack" && (site && site.kind === "gate" || markerId === "combat-gate") && !water) {
-      if (!site || site.kind === "gate" && site.strength) order({ type: "gate", gateId: site ? site.id : undefined });
-      else if (site.kind === "gate") order({ type: "move", to: site.inside });
-    } else if (site) {
-      setTool(null);
-      setSiegePanel({ tab: site.kind, id: site.id });
-    } else if (tool === "attack" && target && target.side !== location.playerSide) {
+    } else if (!deploying && !ownDefender && markerId === "combat-gate" && gateStrength !== 0) {
+      order({ type: "gate" });
+    } else if (!deploying && target && target.side !== location.playerSide && (!water || tool === "attack")) {
       order({ type: water ? "contest" : "attack", targetId: target.id });
     } else if (target?.side === location.playerSide) {
       choose(target.id);
     } else if (tool === "attack") {
       controls.message(water ? "Укажите вражеское судно." : "Укажите вражеский отряд или ворота.", false);
+    } else if (!water && !deploying && selected) {
+      order({ type: "move", to: tactical });
     }
   }
 
@@ -357,8 +348,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   markers.push(...battleSettlementMarkers(settlement, !!gateSites.length || gateStrength === 0));
   if (landBattle && siegeSites.length) {
     const terrain = tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: true });
-    markers.push(...siegeSiteMarkers(siegeSites, field, { showLadders: !ownDefender || siegePanel?.tab === "ladder",
-      showWalls: ownDefender && siegePanel?.tab === "wall", selectedId: panelSite ? panelSite.id : undefined, groundElevation: terrain.elevationAt }));
+    markers.push(...siegeSiteMarkers(availableSites, field, terrain.elevationAt));
   } else if (location.gate) markers.push({ id: "combat-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: gateStrength ?? 0 });
   if (water) markers.push({
     id: "combat-circle", kind: "landmark", point: tacticalToWorld(combat.state.spec.meeting, field), label: "Контроль круга", color: "#E6CF9B", radius: 6,
@@ -369,11 +359,12 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
 
   return <section className={`realm-combat${reducedMotion && !combat.state.result ? " realm-combat-dissolve" : ""}`} aria-label="Поле сражения">
     <div className="realm-combat-board">
-      <Board mode="battle" viewKey={`realm/battle/${selectionKey}`} targetFocus={targetFocus}
+      <Board mode="battle" viewKey={`realm/battle/${selectionKey}`}
         bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
         markers={markers} settlement={settlement} route={planned} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
         renderProfile={highQuality ? "high" : "basic"} adaptiveQuality
-        pickMode={tool === "move" || tool === "deploy" || (buildTool && engineer) ? "point" : tool === "attack" ? "target" : "markers"}
+        pickMode={combat.auto ? "none" : tool === "move" || tool === "deploy" || (buildTool && engineer) ? "point"
+          : !water ? "direct" : tool === "attack" ? "target" : "markers"}
         dragDeployment={deploying && tool === "deploy"}
         onDeploy={deploying && tool === "deploy" && !combat.auto ? ({ markerId, point }) => {
           if (!markerId || !living.some(({ id }) => id === markerId)) return;
@@ -393,18 +384,17 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       {water ? <div className="combat-objective"><b>Круг {(Math.max(combat.state.holdTicks.attacker, combat.state.holdTicks.defender) / 20).toFixed(1)} / 20 с</b>
         <span>Вес {combat.state.weight.attacker} : {combat.state.weight.defender}</span>
         {!controls.playing && !deploying && <span>Обмен через {((20 - combat.state.tick % 20) / 20).toFixed(1)} с</span>}</div>
-        : gateSites.length ? <button type="button" className="combat-objective siege-overview" aria-label={siegeTitle}
-          disabled={combat.auto} aria-expanded={!!siegePanel} onClick={() => siegePanel ? setSiegePanel(null) : openSiege()}>
+        : gateSites.length ? <div className="combat-objective siege-overview">
           <b>{courtTicks ? `${objectiveName} ${Math.floor(courtTicks / 20)}/10 с` : `Проломы ${gatesBreached}/${gateSites.length}`}</b>
           <span className="siege-overview-track" aria-hidden="true">{gateSites.map((gate) => <progress key={gate.id}
             data-breached={!gate.strength || undefined} value={gate.strength} max={gate.capacity} />)}</span>
-        </button>
+        </div>
         : gateStrength !== null && <div className="combat-objective"><b>{gateStrength > 0 ? `Ворота ${gateStrength}/100` : `${objectiveName} ${Math.floor(courtTicks / 20)}/10 с`}</b>
           <progress aria-label={gateStrength > 0 ? "Прочность ворот" : settlement ? "Удержание цитадели" : "Удержание двора"}
             value={gateStrength || courtTicks / 2} max={100} /></div>}
       <div className="combat-tools">
         <span className="battle-clock-digits">{remainingTime(duration - combat.state.tick)}</span>
-        {deploying ? <Button primary aria-label="Начать бой" onClick={() => { setTool(null); setSiegePanel(null); controls.start(); }}><Icon name="play" /><span>Начать</span></Button> : <>
+        {deploying ? <Button primary aria-label="Начать бой" onClick={() => { setTool(null); controls.start(); }}><Icon name="play" /><span>Начать</span></Button> : <>
           {!combat.auto && <Button aria-label="Скорость боя" onClick={controls.tempo}>{controls.speed}×</Button>}
           <Button primary onClick={controls.pause} aria-label={controls.playing ? "Пауза" : "Продолжить"}>
             <Icon name={controls.playing ? "pause" : "play"} /><span>{controls.playing ? "Пауза" : "Дальше"}</span>
@@ -416,10 +406,6 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
         }}><Icon name="menu" /></Button>}
       </div>
     </div>
-    {siegePanel && panelSite && !combat.auto && <SiegeOrders sites={availableSites} selection={siegePanel} selected={panelSite}
-      title={siegeTitle} action={siegeAction} onTab={(tab) => setSiegePanel({ tab })}
-      onSelect={(id) => setSiegePanel({ tab: siegePanel.tab, id })} onOrder={issueSiegeOrder} onClose={() => setSiegePanel(null)}
-      onFocus={() => setTargetFocus(tacticalToWorld(panelSite.point, field))} />}
     {!combat.auto && <div className="combat-touch">
       {notice && <span className="combat-message" role="status">{notice}</span>}
       {moraleNotice && <span className="combat-message combat-morale-message" role="status">{moraleNotice}</span>}
@@ -436,12 +422,6 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
             disabled={!!construction || buildOrder?.type === "build" || supplies < BATTLE_CONSTRUCTIONS[kind].cost}
             onClick={() => arm(kind)}><Icon name={kind} /> {BATTLE_CONSTRUCTIONS[kind].name}</button>)}
         </div>}
-        {canBreach && <div className="orders combat-engineering">
-          <button onClick={() => gateSites.length ? openSiege("gate") : order({ type: "gate" })}><Icon name="gate" />
-            {gateSites.length ? "Выбрать ворота" : selected.type === "RAM" ? "Таранить ворота" : "Обстрелять ворота"}</button>
-        </div>}
-        {ownDefender && availableSites.some(({ kind }) => kind === "wall") && selectedLandUnits.some(({ kind }) => landUnitCanUseWall(kind))
-          && <div className="orders combat-engineering"><button onClick={() => openSiege("wall")}><Icon name="bow" /> На стену</button></div>}
         <div className="orders combat-orders" aria-label="Приказы">
           <button className={tool === null ? "active camera-command" : "camera-command"} aria-label="Камера" title="Перетащите поле, чтобы двигать камеру"
             onClick={() => { setTool(null); controls.message("Перетащите поле, чтобы двигать камеру."); }}><Icon name="map" /></button>

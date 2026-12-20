@@ -48,13 +48,12 @@ export interface BoardProps {
   continuousRender?: boolean;
   onMetrics?: (metrics: RenderMetrics) => void;
   cameraKey?: string | number;
-  targetFocus?: Point;
   viewKey?: string;
   overview?: boolean;
   battleApproach?: BattleApproach;
   showZoomControls?: boolean;
   zoomSide?: 'left' | 'right';
-  pickMode?: 'markers' | 'point' | 'target' | 'none';
+  pickMode?: 'markers' | 'point' | 'target' | 'direct' | 'none';
   onSelect: (selection: BoardSelection) => void;
   onDeploy?: (selection: BoardSelection) => void;
   dragDeployment?: boolean;
@@ -102,7 +101,8 @@ interface PointerDrag {
 function labelPriority(marker: BoardMarker) {
   const priority = { city: 50, gate: 45, army: 40, fleet: 30, agent: 29, landmark: 20, unit: 0, structure: 0 }[marker.kind];
   // The main crossing should stay legible if two landmarks share a row.
-  return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : marker.prominent ? 9 : 0) + (marker.id === 'bridge' ? 2 : 0);
+  return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : marker.prominent ? 9 : 0)
+    + (marker.id.startsWith('siege/') ? 25 : marker.id === 'bridge' ? 2 : 0);
 }
 
 function overlap(a: LabelBox, b: LabelBox) {
@@ -557,15 +557,6 @@ class BoardView {
     this.moveCamera(anchor, anchor, factor);
   }
 
-  focusBattlePoint(point: Point) {
-    if (this.mode !== 'battle') return;
-    this.interruptGesture();
-    this.center = point;
-    this.worldWidth = Math.max(this.minWidth(), Math.min(this.worldWidth, this.maxWidth() * 0.7));
-    this.applyCamera();
-    this.rememberCamera();
-  }
-
   private onResize = () => {
     const rect = this.canvas.getBoundingClientRect();
     const fittedBefore = this.worldWidth >= this.maxWidth() * 0.98;
@@ -705,7 +696,7 @@ class BoardView {
     const point = this.worldAt(pixel, true);
     const [closest, ...remaining] = mode === 'point' ? [] : this.markerHits(pixel);
     if (closest) {
-      const overlap = closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
+      const overlap = mode === 'direct' || closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
         distance(hit.point, closest.point) <= 23);
       if (overlap.length) this.showChoices({ point: pixel, options: [closest.marker, ...overlap.map(({ marker }) => marker)] });
       else this.confirmSelection({ markerId: closest.marker.id, point: closest.marker.point });
@@ -949,7 +940,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
 }
 
 export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, cityProfiles, route, ownership, tradeRoute, tradeRouteOpen, fog,
-  paused = false, cameraKey, targetFocus, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
+  paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
   pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -1014,10 +1005,6 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement]);
 
   useLayoutEffect(() => {
-    if (targetFocus) view.current?.focusBattlePoint(targetFocus);
-  }, [targetFocus]);
-
-  useLayoutEffect(() => {
     view.current?.setQuality(renderProfile, adaptiveQuality, continuousRender, onMetrics);
   }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement]);
 
@@ -1051,7 +1038,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
           border: '2px dashed #F0DBA8', boxShadow: '0 0 0 1px #423b2a7f, inset 0 0 52px #f0dbab29' }} />}
       <div style={labelsStyle} aria-hidden="true">
         {localMarkers.filter((marker) => (marker.label || marker.count !== undefined) && marker.kind !== 'unit').map((marker) => (
-          <span key={marker.id} style={markerStyle(marker)} ref={(element) => {
+          <span key={marker.id} data-marker-id={marker.id} style={markerStyle(marker)} ref={(element) => {
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);
           }}>
