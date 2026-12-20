@@ -114,6 +114,9 @@ export interface RealmLedger {
   net: number;
   levelIncome?: number;
   production?: ProvinceStock;
+  foodUse?: number;
+  foodShortage?: number;
+  tributePaid?: number;
   supportGold?: number;
   supportReserves?: number;
   voyages?: TradeVoyage[];
@@ -209,6 +212,7 @@ export interface RealmState {
   freeBlockade?: Blockade;
   diplomacy: DiplomacyState;
   heroes: HeroRoster;
+  dynasties?: import('./realm-dynasty').RealmDynasty[];
   agents?: RealmAgent[];
   agentNetworks?: RealmAgentNetwork[];
   pending: RealmLandEncounter | RealmNavalEncounter | null;
@@ -253,6 +257,8 @@ export type RealmAction = RealmAgentAction
   | { type: 'transfer-ships'; fleetId: string; shipIds: string[]; targetFleetId?: string; target?: Point; replacementCommander?: string }
   | { type: 'offer'; target: number; treaty: Agreement }
   | { type: 'answer-offer'; id: string; accept: boolean }
+  | { type: 'negotiate'; target: number; terms: import('./realm-negotiation').RealmNegotiationTerms; intent?: import('./diplomacy').NegotiationIntent }
+  | { type: 'answer-negotiation'; id: string; response: import('./realm-negotiation').NegotiationResponse }
   | { type: 'war'; target: number; confirmBreach?: boolean }
   | { type: 'answer-call'; id: string; accept: boolean; confirmBreach?: boolean }
   | { type: 'terminate-treaty'; target: number; treaty: PeaceTreaty }

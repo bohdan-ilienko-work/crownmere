@@ -1,0 +1,35 @@
+.negotiation-editor { display: grid; gap: 8px; }
+.negotiation-term {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  align-items: end;
+  gap: 6px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 6px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #101c20a8;
+}
+.negotiation-term > legend { padding-inline: 5px; color: var(--gold); font-weight: 700; }
+.negotiation-term label { display: grid; gap: 3px; min-width: 0; font-size: 11px; }
+.negotiation-term select, .negotiation-term input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 7px;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  background: #182b2d;
+  border: 1px solid #6b7158;
+  border-radius: 4px;
+}
+.negotiation-add { display: flex; flex-wrap: wrap; gap: 5px; }
+.negotiation-add > button { flex: 1 1 100px; }
+.remove-negotiation-term { justify-self: end; }
+.negotiation-term-list { display: grid; gap: 4px; margin-block: 4px 9px; padding-inline-start: 18px; }
+.negotiation-notice { margin-block: 4px; color: #eacc99; }
+.dynasty-header { display: grid; gap: 4px; }
+.dynasty-members { margin-block: 0; }
+.dynasty-members small { display: block; opacity: .8; }

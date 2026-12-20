@@ -8,7 +8,8 @@ import { chooseRealmAgentOrder } from './realm-agents';
 import { canBlockade, findWaterRoute, fleetDockedAt, NAVAL_SHIPS, navalContact, planFleetApproach } from './naval';
 import type { Fleet, NavalPort } from './naval';
 import { atWar, cityCount, CONTACT_RANGE, directLegal, distance, planRealmMarch, province, realmArmyInContact, realmFaction } from './realm-land';
-import { canAffordCityProject, cityDevelopment, cityFieldCapacity, cityProjectQuote, cityRecruitQuote, cityRecruitmentRequirement } from './realm-development';
+import { canAffordCityProject, cityDevelopment, cityFieldCapacity, cityPortCapacity, cityProjectQuote, cityProvision, cityRecruitQuote,
+  cityRecruitmentRequirement, developmentIncome, provinceStock } from './realm-development';
 import type { CityProjectRequest } from './realm-development';
 import { allowsRealmDock, realmArmyOnLand, realmRecruitKinds, realmRecruitOptions } from './realm-model';
 import { HOSTILE_LANDING_COST, planRealmDisembark, planRealmSeaPassage, realmEmbarkProblem, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad } from './realm-transport';
@@ -16,6 +17,8 @@ import type { RealmAction, RealmArmy, RealmCity, RealmState, RealmUnit } from '.
 import { fleetAtPort, realmAgreementForecast, realmPorts } from './realm-turn';
 import { realmCitiesIntel, realmCityIntel } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
+import { realmRulerProfile } from './realm-dynasty';
+import { realmNegotiationPressure } from './realm-negotiation';
 
 const END: RealmAction = { type: 'end-turn' };
 const values = { capital: 50, marketTown: 40, settlement: 35, hamlet: 30 };
@@ -79,15 +82,28 @@ function councilOrder(state: RealmState, intel: CityIntel): RealmAction | undefi
     if (projected) return projected;
   }
   if (state.botActions === 0 && (state.round + state.turn) % 3 === 0) {
+    const ruler = realmRulerProfile(state, state.turn);
+    if (!state.tutorial && state.round >= 5 && (ruler?.temperament === 'hotheaded' || ruler?.temperament === 'deceitful')) {
+      const target = neighbors.find(({ id }) => {
+        const pair = getDiplomaticPair(state.diplomacy, state.turn, id);
+        return pair?.status === 'peace' && pair.offeredRound !== state.round && !pair.treaties.length
+          && !state.diplomacy.compacts?.some(({ parties, status }) => status === 'active' && parties.includes(id) && parties.includes(state.turn))
+          && realmNegotiationPressure(state, state.turn, id) === 'ours';
+      });
+      if (target) return { type: 'negotiate', target: target.id, intent: 'demand',
+        terms: [{ kind: 'tribute', from: target.id, to: state.turn, gold: 25, turns: 2 }] };
+    }
     let best: { score: number; action: RealmAction } | undefined;
     for (const treaty of AGREEMENTS) {
       for (const neighbor of neighbors) {
         if (!agreementAvailability(state.diplomacy, state.turn, neighbor.id, treaty).ok) continue;
         const forecast = realmAgreementForecast(state, state.turn, neighbor.id, treaty);
         const decision = evaluateAgreement(state.diplomacy, state.turn, neighbor.id, treaty, forecast);
-        if (decision.accepted && (!best || decision.score > best.score)) {
-          best = { score: decision.score, action: { type: 'offer', target: neighbor.id, treaty } };
-        }
+        if (!decision.accepted || best && decision.score <= best.score) continue;
+        const action: RealmAction = state.tutorial ? { type: 'offer', target: neighbor.id, treaty }
+          : { type: 'negotiate', target: neighbor.id, terms: [{ kind: 'treaty', treaty, duration: treaty === 'peace' ? 1 : 4,
+            ...(treaty === 'passage' ? { grantor: neighbor.id } : {}) }] };
+        best = { score: decision.score, action };
       }
     }
     return best?.action;
@@ -365,6 +381,8 @@ function constructionOrder(state: RealmState, cities: RealmCity[]): RealmAction 
   const faction = realmFaction(state, state.turn)!;
   const reserve = Math.max(140, (faction.ledger?.landUpkeep ?? 0) + (faction.ledger?.fleetUpkeep ?? 0) + 90);
   const threats = observedLandThreats(state);
+  const { production, foodUse } = developmentIncome(state, faction.id);
+  const needsFood = production.food < foodUse && provinceStock(faction).food < foodUse * 2;
   const projects = cities.flatMap((city) => {
     if (city.servicesBlocked || city.siegeArmyId || city.servicesTurn !== state.turnSerial) return [];
     const developments = cityDevelopment(city);
@@ -372,7 +390,11 @@ function constructionOrder(state: RealmState, cities: RealmCity[]): RealmAction 
     const place = province(city.id);
     const threatened = threats.some(({ position }) => distance(position, place.gate) <= 52);
     const { level, districts } = developments;
-    const request: CityProjectRequest | undefined = threatened && (districts.walls ?? 0) < 2
+    const repair = Boolean(place.dock) && cityPortCapacity(city) < 1;
+    const irrigation = needsFood && cityProvision(city).irrigation < 2;
+    const request: CityProjectRequest | undefined = repair ? { kind: 'repair-port' }
+      : irrigation ? { kind: 'irrigation' }
+      : threatened && (districts.walls ?? 0) < 2
       ? { kind: 'district', district: 'walls' }
       : place.type === 'capital' && (districts.barracks ?? 0) < 2 ? { kind: 'district', district: 'barracks' }
       : place.type === 'capital' && (districts.forge ?? 0) === 0 ? { kind: 'district', district: 'forge' }
@@ -382,7 +404,7 @@ function constructionOrder(state: RealmState, cities: RealmCity[]): RealmAction 
     const project: CityProjectRequest = preferred?.reason && level < 3 ? { kind: 'level' } : request;
     const quote = cityProjectQuote(city, project);
     if (!quote || quote.reason || faction.gold - quote.gold < reserve || !canAffordCityProject(faction, quote)) return [];
-    return [{ cityId: city.id, project, priority: threatened ? 2 : 1 }];
+    return [{ cityId: city.id, project, priority: repair ? 4 : irrigation ? 3 : threatened ? 2 : 1 }];
   }).sort((a, b) => b.priority - a.priority || a.cityId.localeCompare(b.cityId));
   const first = projects[0];
   return first ? { type: 'build-city', cityId: first.cityId, project: first.project } : undefined;

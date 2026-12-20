@@ -6,6 +6,7 @@ import { calculateTrade, fleetDockedAt, fleetTransportCapacity, FLEET_CONTACT_RA
 import type { Fleet, TradeVoyage, WaterRouteOptions } from './naval-navigation';
 import { atWar, directLegal, distance, province, realmArmyInContact, realmCanEnter, realmFaction } from './realm-land';
 import { realmCitiesIntel, realmEventWitnesses } from './realm-intel';
+import { cityPortCapacity } from './realm-development';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
 import type { RealmAction, RealmArmy, RealmState } from './realm-model';
 import { clearRealmSiege, forecastRealmTrade, leaveRealmCity, noteRealm, realmPorts, removeRealmArmy } from './realm-turn';
@@ -71,6 +72,7 @@ export function realmEmbarkProblem(state: RealmState, armyId: string, fleetId: s
   if (state.phase !== 'orders' || state.report || !army || !realmArmyOnLand(army) || !fleet || !port) return 'Выберите свою армию, флот и порт.';
   if (!fleetDockedAt(fleet, port.dock) || distance(army.position, port.port.gate) > 0.1) return 'Армия должна быть у ворот, а флот у причала одного порта.';
   if (!allowsRealmDock(state, army.faction, port.city.owner)) return 'Для посадки нужен свой порт или договор о проходе.';
+  if ((!visibleOnly || port.city.owner === army.faction) && cityPortCapacity(port.city) === 0) return 'Причал закрыт до ремонта.';
   if (army.movement <= 0) return 'У армии закончились очки пути.';
   if (army.siegeCityId || port.city.siegeArmyId || realmArmyInContact(state, army, visibleOnly)) return 'Посадка недоступна во время осады или контакта.';
   if (state.blockades.some(({ portId }) => portId === port.city.id) || navalThreat(state, fleet, fleet.position, visibleOnly)) return 'Сначала освободите причал от противника.';
@@ -132,6 +134,7 @@ function disembark(state: RealmState, armyId: string, fleetId: string, portId: s
   if (distance(fleet.position, port.dock) > FLEET_CONTACT_RANGE + EPSILON) return { error: 'Подведите флот к месту высадки.' };
   const hostile = !allowsRealmDock(state, army.faction, port.city.owner);
   if (hostile && !atWar(state, army.faction, port.city.owner)) return { error: 'Высадка требует права прохода либо войны с владельцем порта.' };
+  if (!hostile && (!visibleOnly || port.city.owner === army.faction) && cityPortCapacity(port.city) === 0) return { error: 'Причал закрыт до ремонта.' };
   const reachable = hostile
     ? distance(fleet.position, port.dock) <= FLEET_CONTACT_RANGE + EPSILON && Number.isFinite(waterLineCost(fleet.position, port.dock))
     : fleetDockedAt(fleet, port.dock);

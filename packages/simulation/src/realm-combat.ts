@@ -4,6 +4,7 @@ import type { BattleState } from './battle';
 import { BATTLE_FRONT_GATE } from './battle-navigation';
 import { advanceDiplomacy, recordCapture } from './diplomacy';
 import { awardBattleExperience, heroBattleEffects, heroForGroup } from './heroes';
+import { recordRulerBattleDeath } from './realm-dynasty';
 import { applyNavalResult, autoResolveNavalBattle, canBlockade, fleetRetreat, fleetRetreatOptions, prepareNavalEncounter } from './naval';
 import type { Fleet, NavalBattleResult, Ship } from './naval';
 import { atWar, cityCount, distance, landRetreatOptions, prepareRealmLandBattle, province, realmBattleTerrain, realmFaction } from './realm-land';
@@ -144,6 +145,12 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
         groupSurvived: defenderSurvives, units: defenders.map((unit) => ({ before: unit.strength, after: after(unit) })) },
     },
   });
+  for (const { id, side, commander } of pending.battle.units) {
+    if (commander && result.units[id] === 0) recordRulerBattleDeath(state, {
+      battleId: pending.id, factionId: side === 'attacker' ? pending.attackerFaction : pending.defenderFaction,
+      heroId: commander.id, remaining: 0,
+    });
+  }
   if (pending.mode === 'assault' && city && won && attacker && attackerSurvives) captureRealmCity(state, city, attacker, pending.id);
   if (pending.mode === 'sortie' && won && city) city.siegeArmyId = null;
   const winner = won ? pending.attackerFaction : pending.defenderFaction;

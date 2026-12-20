@@ -18,7 +18,8 @@ export const districtNames: Record<DistrictType, string> = {
   works: 'Производство', barracks: 'Казармы', forge: 'Оружейная', stables: 'Конюшни', workshop: 'Осадный двор', walls: 'Фортификации',
 };
 
-export type CityProjectRequest = { kind: 'level' } | { kind: 'district'; district: DistrictType };
+export type CityProjectRequest = { kind: 'level' } | { kind: 'district'; district: DistrictType }
+  | { kind: 'irrigation' } | { kind: 'repair-port' };
 export interface CityProject {
   request: CityProjectRequest;
   target: number;
@@ -30,6 +31,19 @@ export interface CityDevelopment {
   districts: Partial<Record<DistrictType, number>>;
   project: CityProject | null;
   tradedTurn?: number;
+  provision?: CityProvision;
+}
+
+export type CityWeather = 'drought' | 'rain' | 'illness' | 'storm';
+
+export interface CityProvision {
+  growth: number;
+  irrigation: number;
+  hunger: number;
+  dockCondition?: number;
+  weather?: CityWeather;
+  weatherRound?: number;
+  provisionRound?: number;
 }
 
 export interface ProvinceSpecialty {
@@ -89,11 +103,54 @@ export function cityDevelopment(city: Pick<RealmCity, 'id' | 'development'>): Ci
   return city.development ?? initialCityDevelopment(city.id);
 }
 
-export function cityProduction(city: Pick<RealmCity, 'id' | 'development'> & { siegeArmyId?: string | null }) {
-  const { base, commodity, districtName, landmark } = provinceSpecialty(city.id);
+export function cityProvision(city: Pick<RealmCity, 'development'>): Readonly<CityProvision> {
+  return city.development?.provision ?? { growth: 0, irrigation: 0, hunger: 0 };
+}
+
+export function ensureCityProvision(city: RealmCity): CityProvision {
+  const development = city.development ??= initialCityDevelopment(city.id);
+  return development.provision ??= { growth: 0, irrigation: 0, hunger: 0 };
+}
+
+export function cityPortCondition(city: Pick<RealmCity, 'development'>): number {
+  return cityProvision(city).dockCondition ?? 100;
+}
+
+export function cityPortCapacity(city: Pick<RealmCity, 'development'>): 0 | 0.5 | 1 {
+  const condition = cityPortCondition(city);
+  return condition < 45 ? 0 : condition < 80 ? 0.5 : 1;
+}
+
+export function cityFoodUpkeep(city: Pick<RealmCity, 'id' | 'development' | 'garrison'>): number {
   const { level, districts } = cityDevelopment(city);
-  const total = base + level - 1 + [0, 3, 7, 12][districts.works ?? 0];
-  return { commodity, amount: city.siegeArmyId ? Math.floor(total / 2) : total, landmark, districtName };
+  const otherDistricts = districtTypes.filter((district) => district !== 'walls').reduce((total, key) => total + (districts[key] ?? 0), 0);
+  return Math.ceil(level / 2) + (districts.walls ?? 0) + Math.floor(otherDistricts / 3)
+    + Math.floor(Math.max(0, city.garrison.length - 2) / 2);
+}
+
+type ProducingCity = Pick<RealmCity, 'id' | 'development'> & { siegeArmyId?: string | null };
+
+function provinceOutput(city: ProducingCity, base: number): number {
+  const { level, districts } = cityDevelopment(city);
+  return base + level - 1 + [0, 3, 7, 12][districts.works ?? 0];
+}
+
+export function cityHarvest(city: ProducingCity): number {
+  const specialty = provinceSpecialty(city.id);
+  const { irrigation, weather } = cityProvision(city);
+  const dedicated = specialty.commodity === 'food' ? provinceOutput(city, specialty.base) : 0;
+  let harvest = dedicated + irrigation * (dedicated ? 2 : 3);
+  if (weather === 'drought') harvest = Math.floor(harvest * (0.50 + irrigation * 0.22));
+  if (weather === 'rain') harvest += dedicated ? 3 + irrigation : 2;
+  if (weather === 'storm') harvest += 2;
+  return city.siegeArmyId ? Math.floor(harvest / 2) : harvest;
+}
+
+export function cityProduction(city: ProducingCity) {
+  const { base, commodity, districtName, landmark } = provinceSpecialty(city.id);
+  const total = provinceOutput(city, base);
+  const amount = commodity === 'food' ? cityHarvest(city) : city.siegeArmyId ? Math.floor(total / 2) : total;
+  return { commodity, amount, landmark, districtName };
 }
 
 export function cityGateCapacity(_city: Pick<RealmCity, 'id'>): number {
@@ -188,7 +245,13 @@ const districtCosts: Record<DistrictType, ProjectCost & { cityLevel: number; req
 
 export function cityProjectName(cityId: string, request: CityProjectRequest) {
   if (request.kind === 'level') return 'Развитие города';
+  if (request.kind === 'irrigation') return 'Орошение';
+  if (request.kind === 'repair-port') return 'Ремонт причала';
   return request.district === 'works' ? provinceSpecialty(cityId).districtName : districtNames[request.district];
+}
+
+export function cityProjectResultLabel(request: CityProjectRequest, target: number): string {
+  return request.kind === 'repair-port' ? `${target}%` : `ур. ${target}`;
 }
 
 export function cityProjectQuote(city: Pick<RealmCity, 'id' | 'development'>, request: CityProjectRequest) {
@@ -196,6 +259,22 @@ export function cityProjectQuote(city: Pick<RealmCity, 'id' | 'development'>, re
   if (request.kind === 'level') {
     const cost = levelCosts[level + 1];
     return cost ? { ...cost, target: level + 1, reason: undefined } : undefined;
+  }
+  if (request.kind === 'irrigation') {
+    const target = cityProvision(city).irrigation + 1;
+    if (target > 2) return undefined;
+    return {
+      target, gold: target === 1 ? 60 : 100, supplies: { timber: 5 + target * 4, stone: 3 + target * 4 },
+      turns: target, reason: target === 2 && level < 2 ? 'Нужен уровень города 2.' : undefined,
+    };
+  }
+  if (request.kind === 'repair-port') {
+    const damage = 100 - cityPortCondition(city);
+    if (!provinces.get(city.id)?.dock || damage <= 0) return undefined;
+    return {
+      target: 100, gold: Math.max(25, Math.ceil(damage * 0.69)),
+      supplies: { timber: Math.ceil(damage / 5), stone: Math.ceil(damage / 8) }, turns: damage >= 56 ? 2 : 1, reason: undefined,
+    };
   }
   const district = districtCosts[request.district];
   const tier = (districts[request.district] ?? 0) + 1;
@@ -241,26 +320,35 @@ export function advanceCityProject(city: RealmCity): CityProject | undefined {
   if (!development || !project || city.siegeArmyId) return undefined;
   project.remainingTurns -= 1;
   if (project.remainingTurns > 0) return undefined;
-  if (project.request.kind === 'level') development.level = project.target;
-  else development.districts[project.request.district] = project.target;
+  if (project.request.kind === 'level') {
+    development.level = project.target;
+    if (development.provision) development.provision.growth = 0;
+  } else if (project.request.kind === 'district') development.districts[project.request.district] = project.target;
+  else if (project.request.kind === 'irrigation') ensureCityProvision(city).irrigation = project.target;
+  else ensureCityProvision(city).dockCondition = project.target;
   development.project = null;
   return project;
 }
 
 export function developmentIncome(state: RealmState, faction: number) {
   const production = emptyProvinceStock();
-  if (state.tutorial) return { production, supportGold: 0, supportReserves: 0, levelIncome: 0 };
+  if (state.tutorial) return { production, supportGold: 0, supportReserves: 0, levelIncome: 0, foodUse: 0, foodShortage: 0 };
   const holdings = state.cities.filter(({ owner }) => owner === faction);
   let levelIncome = 0;
+  let foodUse = 0;
   for (const city of holdings) {
     const { commodity, amount } = cityProduction(city);
     production[commodity] += amount;
+    if (commodity !== 'food') production.food += cityHarvest(city);
+    foodUse += cityFoodUpkeep(city);
     if (!city.siegeArmyId) levelIncome += Math.max(0, cityDevelopment(city).level - 2) * 4;
   }
   const largest = Math.max(holdings.length, ...state.factions.filter(({ eliminated }) => !eliminated)
     .map(({ id }) => state.cities.filter(({ owner }) => owner === id).length));
   const gap = Math.min(3, largest - holdings.length);
-  return { production, supportGold: gap * 14, supportReserves: gap * 3, levelIncome };
+  const owner = state.factions.find(({ id }) => id === faction);
+  const foodShortage = Math.max(0, foodUse - (owner?.stock?.food ?? 0) - production.food);
+  return { production, supportGold: gap * 14, supportReserves: gap * 3, levelIncome, foodUse, foodShortage };
 }
 
 export function migrateRealmDevelopment(realm: RealmState): RealmState {

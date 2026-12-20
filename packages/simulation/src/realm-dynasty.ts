@@ -1,0 +1,433 @@
+import { assignHero } from './heroes';
+import type { Hero, HeroTrait } from './heroes';
+import type { RealmState } from './realm-model';
+
+export type RulerTemperament = 'friendly' | 'deceitful' | 'honorable' | 'hotheaded';
+export type RealmDynastyRole = 'founder' | 'spouse' | 'son' | 'kin' | 'general';
+export const DYNASTY_ADULT_AGE = 18;
+
+export const rulerTemperamentNames: Readonly<Record<RulerTemperament, string>> = {
+  friendly: 'Дружелюбный', deceitful: 'Хитрый', honorable: 'Благородный', hotheaded: 'Вспыльчивый',
+};
+
+const temperamentHonor: Readonly<Record<RulerTemperament, number>> = {
+  friendly: 65, deceitful: 44, honorable: 76, hotheaded: 50,
+};
+
+const temperamentTraits: Readonly<Record<RulerTemperament, HeroTrait>> = {
+  friendly: 'protector', deceitful: 'careful', honorable: 'underdog', hotheaded: 'initiative',
+};
+
+interface HouseNames {
+  ruler: string;
+  temperament: RulerTemperament;
+  names: readonly [spouse: string, heir: string, brother: string, kin: string];
+  heirAge: number;
+  rulerAge: number;
+}
+
+const houses: Readonly<Record<number, HouseNames>> = {
+  1: { ruler: 'Гулка', temperament: 'honorable', names: ['Кувшинка', 'Тинник', 'Прыг', 'Лягуш'], heirAge: 18, rulerAge: 48 },
+  2: { ruler: 'Багрец', temperament: 'hotheaded', names: ['Золотинка', 'Чешуй', 'Мелковод', 'Карасик'], heirAge: 14, rulerAge: 43 },
+  3: { ruler: 'Клёпа', temperament: 'friendly', names: ['Ольха', 'Прут', 'Лозин', 'Сучок'], heirAge: 20, rulerAge: 50 },
+  4: { ruler: 'Сивер', temperament: 'deceitful', names: ['Веяна', 'Дымок', 'Клин', 'Камыш'], heirAge: 12, rulerAge: 42 },
+  5: { ruler: 'Завиток', temperament: 'deceitful', names: ['Водоросль', 'Моховик', 'Ключик', 'Струй'], heirAge: 17, rulerAge: 45 },
+  6: { ruler: 'Ласка', temperament: 'friendly', names: ['Речица', 'Галечник', 'Угорёк', 'Вёрткий'], heirAge: 21, rulerAge: 49 },
+};
+
+export interface RealmHostageCustody {
+  holder: number;
+  sinceRound: number;
+  releaseRound: number;
+}
+
+export interface RealmDynastyMember {
+  id: string;
+  name: string;
+  age: number;
+  lifespan: number;
+  role: RealmDynastyRole;
+  temperament: RulerTemperament;
+  parentId?: string;
+  partnerId?: string;
+  commanderId?: string;
+  death?: { cause: 'age' | 'battle'; round: number; battleId?: string };
+  hostage?: RealmHostageCustody;
+}
+
+export interface RealmSuccession {
+  round: number;
+  from: string;
+  to: string;
+  reason: 'son' | 'spouse-regent' | 'majority' | 'general';
+}
+
+export interface RealmDynasty {
+  factionId: number;
+  rulerId: string;
+  honor: number;
+  members: RealmDynastyMember[];
+  lastAgedOwnTurn: number;
+  nextMember: number;
+  regency?: { heirId: string; round: number };
+  succession: RealmSuccession[];
+}
+
+export interface RealmRulerProfile {
+  id: string;
+  name: string;
+  age: number;
+  temperament: RulerTemperament;
+  honor: number;
+  regent: boolean;
+}
+
+export interface RealmDynastyMemberView {
+  id: string;
+  name: string;
+  age: number;
+  role: RealmDynastyRole;
+  temperament: RulerTemperament;
+  parentId?: string;
+  partnerId?: string;
+  commanderId?: string;
+  death?: RealmDynastyMember['death'];
+  hostage?: RealmHostageCustody;
+}
+
+export interface RealmDynastyView {
+  ruler: RealmRulerProfile;
+  heir?: Pick<RealmDynastyMemberView, 'id' | 'name' | 'age' | 'role'>;
+  members?: RealmDynastyMemberView[];
+  succession?: RealmSuccession[];
+}
+
+export interface RealmRulerBattleLoss {
+  battleId: string;
+  factionId: number | null;
+  heroId: string;
+  remaining: number;
+}
+
+const temperaments = Object.keys(temperamentHonor) as RulerTemperament[];
+const livingFaction = (state: RealmState, factionId: number) => state.factions.find((faction) =>
+  faction.id === factionId && !faction.eliminated);
+const dynastyFor = (state: RealmState, factionId: number) => state.dynasties?.find((dynasty) => dynasty.factionId === factionId);
+const memberById = (dynasty: RealmDynasty, id?: string) => dynasty.members.find((member) => member.id === id);
+const isAlive = (member: RealmDynastyMember | undefined): member is RealmDynastyMember => Boolean(member && !member.death);
+const isAdult = (member: RealmDynastyMember) => member.age >= DYNASTY_ADULT_AGE;
+
+function isHeld(member: RealmDynastyMember, round: number): boolean {
+  return Boolean(member.hostage && member.hostage.releaseRound > round);
+}
+
+function stableIndex(value: string) {
+  let total = 0;
+  for (const char of value) total = (Math.imul(total, 31) + char.charCodeAt(0)) >>> 0;
+  return total;
+}
+
+function addMember(dynasty: RealmDynasty, name: string, age: number, role: RealmDynastyRole, temperament?: RulerTemperament): RealmDynastyMember {
+  const id = `house-${dynasty.factionId}-${dynasty.nextMember++}`;
+  const seed = stableIndex(id);
+  const member: RealmDynastyMember = { id, name, age, role, lifespan: 70 + seed % 13, temperament: temperament ?? temperaments[seed % temperaments.length] };
+  dynasty.members.push(member);
+  return member;
+}
+
+function note(state: RealmState, factionId: number, text: string, privateEvent = false) {
+  state.log.push({ sequence: state.log.length + 1, round: state.round, faction: factionId, type: 'diplomacy', text,
+    ...(privateEvent ? { visibleTo: [factionId] } : {}) });
+}
+
+function seedDynasty(state: RealmState, factionId: number): RealmDynasty | undefined {
+  const house = houses[factionId];
+  const faction = livingFaction(state, factionId);
+  if (!house || !faction || state.tutorial) return undefined;
+  const initialGeneral = state.heroes.heroes.find(({ id }) => id === `${factionId}/general/0`)
+    ?? state.heroes.heroes.find((hero) => hero.factionId === factionId && hero.profession === 'general');
+  const dynasty: RealmDynasty = { factionId, rulerId: '', honor: temperamentHonor[house.temperament],
+    members: [], lastAgedOwnTurn: Math.max(1, faction.turns), nextMember: 0, succession: [] };
+  const ruler = addMember(dynasty, initialGeneral?.name ?? house.ruler, house.rulerAge, 'founder', house.temperament);
+  dynasty.rulerId = ruler.id;
+  if (initialGeneral) ruler.commanderId = initialGeneral.id;
+  const [partner, heir, brother, kin] = house.names;
+  const spouse = addMember(dynasty, partner, house.rulerAge - 4, 'spouse');
+  ruler.partnerId = spouse.id;
+  spouse.partnerId = ruler.id;
+  addMember(dynasty, heir, house.heirAge, 'son').parentId = ruler.id;
+  addMember(dynasty, brother, house.heirAge - 3, 'son').parentId = ruler.id;
+  addMember(dynasty, kin, house.rulerAge - 9, 'kin');
+  return dynasty;
+}
+
+export function initializeRealmDynasties(state: RealmState): void {
+  if (state.tutorial) return;
+  const dynasties = state.dynasties ??= [];
+  for (const faction of state.factions) {
+    if (faction.eliminated || dynasties.some(({ factionId }) => factionId === faction.id)) continue;
+    const dynasty = seedDynasty(state, faction.id);
+    if (dynasty) dynasties.push(dynasty);
+  }
+}
+
+function readDynasty(state: RealmState, factionId: number) {
+  return livingFaction(state, factionId) && !state.tutorial ? dynastyFor(state, factionId) ?? seedDynasty(state, factionId) : undefined;
+}
+
+function sonsOf(dynasty: RealmDynasty, parentId: string): RealmDynastyMember[] {
+  return dynasty.members.filter((member) => member.role === 'son' && member.parentId === parentId && !member.death)
+    .sort((a, b) => b.age - a.age || a.id.localeCompare(b.id, 'en', { numeric: true }));
+}
+
+function designatedHeir(dynasty: RealmDynasty): RealmDynastyMember | undefined {
+  const regentHeir = memberById(dynasty, dynasty.regency?.heirId);
+  return isAlive(regentHeir) ? regentHeir : sonsOf(dynasty, dynasty.rulerId)[0];
+}
+
+function publicRuler(dynasty: RealmDynasty | undefined): RealmRulerProfile | undefined {
+  if (!dynasty) return undefined;
+  const ruler = memberById(dynasty, dynasty.rulerId);
+  if (!isAlive(ruler)) return undefined;
+  const { id, name, age, temperament } = ruler;
+  return { id, name, age, temperament, honor: dynasty.honor, regent: Boolean(dynasty.regency) };
+}
+
+export function realmRulerProfile(state: RealmState, factionId: number): RealmRulerProfile | undefined {
+  return publicRuler(readDynasty(state, factionId));
+}
+
+function titledMember({ id, name, age, role }: RealmDynastyMember) {
+  return { id, name, age, role };
+}
+
+export function realmDynastyView(state: RealmState, viewer: number, factionId: number): RealmDynastyView | undefined {
+  const dynasty = readDynasty(state, factionId);
+  const ruler = publicRuler(dynasty);
+  if (!dynasty || !ruler) return undefined;
+  const heir = designatedHeir(dynasty);
+  const publicView = { ruler, ...(heir ? { heir: titledMember(heir) } : {}) };
+  if (viewer !== factionId) return publicView;
+  const members: RealmDynastyMemberView[] = dynasty.members.map(({ lifespan: _lifespan, hostage, death, ...member }) => ({
+    ...member,
+    ...(hostage && hostage.releaseRound > state.round ? { hostage: { ...hostage } } : {}),
+    ...(death ? { death: { ...death } } : {}),
+  }));
+  return { ...publicView, members, succession: dynasty.succession.map((entry) => ({ ...entry })) };
+}
+
+export function changeRealmHonor(state: RealmState, factionId: number, delta: number, reason?: string): number | undefined {
+  if (!Number.isFinite(delta) || state.tutorial || !livingFaction(state, factionId)) return undefined;
+  initializeRealmDynasties(state);
+  const dynasty = dynastyFor(state, factionId);
+  if (!dynasty) return undefined;
+  const previous = dynasty.honor;
+  dynasty.honor = Math.max(0, Math.min(100, previous + Math.trunc(delta)));
+  const change = dynasty.honor - previous;
+  if (reason && change) note(state, factionId, `${reason} · честь ${change > 0 ? '+' : ''}${change}.`, true);
+  return dynasty.honor;
+}
+
+export function realmHostageCandidates(state: RealmState, factionId: number): Pick<RealmDynastyMember, 'id' | 'name' | 'age' | 'role'>[] {
+  const dynasty = readDynasty(state, factionId);
+  if (!dynasty) return [];
+  const heir = designatedHeir(dynasty);
+  return dynasty.members.filter((member) => isAlive(member) && isAdult(member)
+    && member.id !== dynasty.rulerId && member.id !== heir?.id && !isHeld(member, state.round))
+    .map(titledMember);
+}
+
+export function isRealmHostageEligible(state: RealmState, factionId: number, memberId: string): boolean {
+  return realmHostageCandidates(state, factionId).some(({ id }) => id === memberId);
+}
+
+export function quoteRealmHostage(state: RealmState, offeredByFaction: number, recipientFaction: number, memberId: string): string | null {
+  if (offeredByFaction === recipientFaction || !livingFaction(state, offeredByFaction) || !livingFaction(state, recipientFaction)) {
+    return 'Для обмена нужны две действующие державы.';
+  }
+  return isRealmHostageEligible(state, offeredByFaction, memberId) ? null : 'Этот родственник недоступен для передачи.';
+}
+
+export function takeRealmHostage(state: RealmState, offeredByFaction: number, recipientFaction: number, memberId: string, releaseRound: number): boolean {
+  if (!Number.isInteger(releaseRound) || releaseRound <= state.round || quoteRealmHostage(state, offeredByFaction, recipientFaction, memberId)) return false;
+  initializeRealmDynasties(state);
+  const dynasty = dynastyFor(state, offeredByFaction)!;
+  const member = memberById(dynasty, memberId)!;
+  member.hostage = { holder: recipientFaction, sinceRound: state.round, releaseRound };
+  return true;
+}
+
+export function releaseRealmHostage(state: RealmState, memberId: string, holder?: number): boolean {
+  for (const dynasty of state.dynasties ?? []) {
+    const member = memberById(dynasty, memberId);
+    if (!member?.hostage || (holder !== undefined && member.hostage.holder !== holder)) continue;
+    delete member.hostage;
+    return true;
+  }
+  return false;
+}
+
+export function realmReleaseExpiredHostages(state: RealmState): void {
+  for (const dynasty of state.dynasties ?? []) {
+    for (const member of dynasty.members) {
+      if (member.hostage && (member.hostage.releaseRound <= state.round || member.death
+        || !livingFaction(state, member.hostage.holder) || !livingFaction(state, dynasty.factionId))) delete member.hostage;
+    }
+  }
+}
+
+export function realmHostages(state: RealmState, viewer: number) {
+  return (state.dynasties ?? []).flatMap((dynasty) => dynasty.members.flatMap((member) => {
+    const custody = member.hostage;
+    if (!isAlive(member) || !custody || custody.releaseRound <= state.round
+      || (viewer !== dynasty.factionId && viewer !== custody.holder)) return [];
+    return [{ ...titledMember(member), factionId: dynasty.factionId, ...custody }];
+  }));
+}
+
+function createRulerEscort(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMember) {
+  if (ruler.commanderId) return;
+  const id = `${ruler.id}/command`;
+  const ownTurn = livingFaction(state, dynasty.factionId)?.turns ?? 0;
+  const hero: Hero = { id, factionId: dynasty.factionId, profession: 'general', name: ruler.name,
+    trait: temperamentTraits[ruler.temperament], traitCompleted: false, groupId: null, experience: 0,
+    skills: { profession: 0, logistics: 0 }, availableTurn: ownTurn, factionCredit: {}, neutralCredit: 0 };
+  state.heroes.heroes.push(hero);
+  ruler.commanderId = hero.id;
+}
+
+function fillVacancy(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMember, vacancy: string | undefined) {
+  if (!vacancy) return;
+  const army = state.armies.find(({ id, faction, commanderId }) => id === vacancy && faction === dynasty.factionId && !commanderId);
+  const hero = state.heroes.heroes.find(({ id }) => id === ruler.commanderId);
+  const ownTurn = livingFaction(state, dynasty.factionId)?.turns ?? 0;
+  if (!army) return;
+  const appointment = { factionId: dynasty.factionId, groupId: army.id, profession: 'general' as const, ownTurn };
+  const assigned = (hero && assignHero(state.heroes, { ...appointment, heroId: hero.id })) ?? assignHero(state.heroes, appointment);
+  if (assigned) army.commanderId = assigned.id;
+}
+
+function unusedFamilyName(dynasty: RealmDynasty, base: string): string {
+  const taken = new Set(dynasty.members.map(({ name }) => name));
+  let name = base;
+  for (let number = 2; taken.has(name); number++) name = `${base} ${number}`;
+  return name;
+}
+
+function establishHousehold(dynasty: RealmDynasty, ruler: RealmDynastyMember) {
+  const house = houses[dynasty.factionId];
+  if (!house || ruler.role === 'founder' || ruler.role === 'spouse') return;
+  if (!ruler.partnerId) {
+    const spouse = addMember(dynasty, unusedFamilyName(dynasty, house.names[0]), Math.max(DYNASTY_ADULT_AGE, ruler.age - 4), 'spouse');
+    ruler.partnerId = spouse.id;
+    spouse.partnerId = ruler.id;
+  }
+  const children = dynasty.members.filter(({ parentId }) => parentId === ruler.id).length;
+  for (let index = children; index < 2; index++) {
+    const age = ruler.age - 23 - index * 3;
+    if (age < 0) break;
+    const name = unusedFamilyName(dynasty, house.names[index + 1]);
+    addMember(dynasty, name, Math.min(22 - index * 3, age), 'son').parentId = ruler.id;
+  }
+}
+
+function ascend(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMember, reason: RealmSuccession['reason'],
+  vacancy?: string, heir?: RealmDynastyMember) {
+  const from = dynasty.rulerId;
+  dynasty.rulerId = ruler.id;
+  if (heir) dynasty.regency = { heirId: heir.id, round: state.round };
+  else delete dynasty.regency;
+  dynasty.honor = Math.round(dynasty.honor * 0.65 + temperamentHonor[ruler.temperament] * 0.35);
+  dynasty.succession.push({ from, to: ruler.id, reason, round: state.round });
+  if (!heir) {
+    createRulerEscort(state, dynasty, ruler);
+    establishHousehold(dynasty, ruler);
+  }
+  fillVacancy(state, dynasty, ruler, vacancy);
+  note(state, dynasty.factionId, heir
+    ? `${ruler.name} принимает регентство до совершеннолетия наследника (${heir.name}).`
+    : `Правление принимает ${ruler.name}.`);
+}
+
+function generalSuccessor(state: RealmState, dynasty: RealmDynasty): RealmDynastyMember {
+  const available = state.heroes.heroes.filter((hero) => hero.factionId === dynasty.factionId && hero.profession === 'general'
+    && !dynasty.members.some((member) => member.commanderId === hero.id && (member.death || isHeld(member, state.round))))
+    .sort((a, b) => b.experience - a.experience || a.id.localeCompare(b.id, 'en', { numeric: true }));
+  const hero = available[0];
+  const previous = hero && dynasty.members.find((member) => member.commanderId === hero.id && isAlive(member));
+  if (previous) return previous;
+  const general = addMember(dynasty, hero?.name ?? `Полководец ${houses[dynasty.factionId].names[3]}`, 37, 'general');
+  if (hero) general.commanderId = hero.id;
+  return general;
+}
+
+function die(state: RealmState, dynasty: RealmDynasty, member: RealmDynastyMember, cause: 'age' | 'battle', battleId?: string) {
+  if (!isAlive(member)) return;
+  const ruling = dynasty.rulerId === member.id;
+  member.death = { cause, round: state.round, ...(battleId ? { battleId } : {}) };
+  delete member.hostage;
+  const hero = member.commanderId && state.heroes.heroes.find(({ id }) => id === member.commanderId);
+  const vacancy = hero ? hero.groupId ?? state.armies.find(({ commanderId }) => commanderId === hero.id)?.id : undefined;
+  if (hero) {
+    for (const army of state.armies) if (army.commanderId === hero.id) army.commanderId = '';
+    state.heroes.heroes = state.heroes.heroes.filter(({ id }) => id !== hero.id);
+  }
+  if (!ruling) {
+    if (dynasty.regency?.heirId === member.id) {
+      const previousParent = memberById(dynasty, member.parentId);
+      const sibling = previousParent && sonsOf(dynasty, previousParent.id).find((candidate) => !isHeld(candidate, state.round));
+      if (!sibling) ascend(state, dynasty, generalSuccessor(state, dynasty), 'general');
+      else if (isAdult(sibling)) ascend(state, dynasty, sibling, 'son');
+      else dynasty.regency.heirId = sibling.id;
+    }
+    return;
+  }
+  note(state, dynasty.factionId, cause === 'battle' ? `${member.name} погиб на поле боя.` : `Скончался правитель: ${member.name}.`);
+  const regencyHeir = memberById(dynasty, dynasty.regency?.heirId);
+  const sons = regencyHeir ? [regencyHeir] : sonsOf(dynasty, member.id);
+  const eligible = sons.filter((son) => isAlive(son) && !isHeld(son, state.round));
+  const adult = eligible.find(isAdult);
+  if (adult) {
+    ascend(state, dynasty, adult, 'son', vacancy);
+    return;
+  }
+  const heir = eligible[0];
+  const spouse = memberById(dynasty, member.partnerId);
+  if (heir && isAlive(spouse) && isAdult(spouse) && !isHeld(spouse, state.round)) {
+    ascend(state, dynasty, spouse, 'spouse-regent', vacancy, heir);
+    return;
+  }
+  ascend(state, dynasty, generalSuccessor(state, dynasty), 'general', vacancy);
+}
+
+export function prepareRealmDynastyTurn(state: RealmState, factionId: number): void {
+  if (state.tutorial) return;
+  initializeRealmDynasties(state);
+  realmReleaseExpiredHostages(state);
+  const dynasty = dynastyFor(state, factionId);
+  const faction = livingFaction(state, factionId);
+  if (!dynasty || !faction) return;
+  while (dynasty.lastAgedOwnTurn < faction.turns) {
+    dynasty.lastAgedOwnTurn++;
+    const living = dynasty.members.filter(isAlive);
+    for (const member of living) member.age++;
+    const dying = living.filter(({ age, lifespan }) => age >= lifespan);
+    const ordered = [...dying.filter(({ id }) => id !== dynasty.rulerId), ...dying.filter(({ id }) => id === dynasty.rulerId)];
+    for (const member of ordered) die(state, dynasty, member, 'age');
+    const heir = memberById(dynasty, dynasty.regency?.heirId);
+    if (isAlive(heir) && isAdult(heir) && !isHeld(heir, state.round)) ascend(state, dynasty, heir, 'majority');
+    const ruler = memberById(dynasty, dynasty.rulerId);
+    if (isAlive(ruler) && !dynasty.regency) establishHousehold(dynasty, ruler);
+  }
+}
+
+export function recordRulerBattleDeath(state: RealmState, { battleId, factionId, heroId, remaining }: RealmRulerBattleLoss): boolean {
+  if (state.tutorial || factionId == null || !livingFaction(state, factionId) || !heroId || remaining !== 0) return false;
+  initializeRealmDynasties(state);
+  const dynasty = dynastyFor(state, factionId);
+  if (!dynasty || dynasty.members.some(({ death }) => death?.battleId === battleId)) return false;
+  const ruler = memberById(dynasty, dynasty.rulerId);
+  if (!isAlive(ruler) || ruler.commanderId !== heroId) return false;
+  die(state, dynasty, ruler, 'battle', battleId);
+  return true;
+}

@@ -1,17 +1,15 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   AGREEMENTS, agreementAvailability, availableSkills, diplomaticStatus, realmCitiesIntel,
-  evaluateAgreement, getDiplomaticPair, HERO_TRAITS, heroAvailability, heroBattleEffects, heroRank, heroSight, LAND_UNITS,
-  NAVAL_SHIPS, relationship, realmAgreementForecast, warAvailability,
+  getDiplomaticPair, HERO_TRAITS, heroAvailability, heroBattleEffects, heroRank, heroSight, LAND_UNITS,
+  MAX_NEGOTIATION_COUNTERS, NAVAL_SHIPS, realmNegotiationQuote, realmRulerProfile, relationship, rulerTemperamentNames, warAvailability,
 } from "@crownmere/simulation";
-import type { Agreement, Hero, HeroBranch, RealmState } from "@crownmere/simulation";
+import type { Agreement, Hero, HeroBranch, NegotiationIntent, NegotiationOffer, NegotiationTerm, RealmState } from "@crownmere/simulation";
 import { Button, Crest, Dialog, factionName, GulkaPortrait } from "./ui";
 import type { RealmSession } from "./useRealm";
 
-const agreementNames: Record<Agreement, string> = {
-  trade: "Торговый договор", nonaggression: "Ненападение", passage: "Право прохода",
-  alliance: "Оборонительный союз", peace: "Мир", truce: "Перемирие",
-};
+import { agreementNames, pressureNames, TermsEditor, TermsList } from "./DiplomacyTerms";
+
 const statusNames = { peace: "Мир", war: "Война", truce: "Перемирие" };
 const decisionText = {
   "invalid-party": "Держава выбыла или недоступна.",
@@ -31,7 +29,8 @@ const decisionText = {
 const memoryNames: Record<string, string> = {
   trade: "Торговая выплата", peace: "Подписание мира", declaration: "Объявление войны",
   "broken-agreement": "Нарушенное обязательство", reputation: "Репутация", capture: "Утраченный город",
-  blockade: "Блокада", help: "Помощь союзника", refusal: "Отказ в помощи",
+  blockade: "Блокада", help: "Помощь союзника", refusal: "Отказ от предложения",
+  negotiation: "Договорённость", threat: "Угроза", default: "Просроченная выплата", hostage: "Династический заложник",
 };
 
 const skillEffects = {
@@ -40,49 +39,65 @@ const skillEffects = {
   logistics: ["+3 шага обзора", "Щит 3 при обороне города или причала", "Щит 3 действует во всех встречах"],
 };
 
-export function Council({ realm, send, close, target }: {
-  realm: RealmState; send: RealmSession["send"]; close: () => void; target?: number;
+function attitudeName(value: number) {
+  if (value <= -60) return "Враждебность";
+  if (value <= -20) return "Неприязнь";
+  if (value < 20) return "Нейтралитет";
+  if (value < 60) return "Расположение";
+  return "Дружба";
+}
+
+interface CouncilDraft {
+  intent: NegotiationIntent;
+  terms: NegotiationTerm[];
+}
+
+export function Council({ realm, send, close, target, notice }: {
+  realm: RealmState; send: RealmSession["send"]; close: () => void; target?: number; notice: string;
 }) {
   const others = realm.factions.filter(({ id, eliminated }) => id !== realm.player && !eliminated);
   const [picked, setPicked] = useState(target ?? others[0]?.id ?? 0);
-  const [draft, setDraft] = useState<Agreement | null>(null);
+  const [draft, setDraft] = useState<CouncilDraft | null>(null);
   const [war, setWar] = useState(false);
   const player = realm.player;
   const pair = getDiplomaticPair(realm.diplomacy, player, picked);
   const canAct = realm.turn === player && realm.phase === "orders";
-  const canOffer = canAct && !realm.firstOrder;
-  const forecast = useMemo(() => draft ? evaluateAgreement(realm.diplomacy, picked, player, draft,
-    realmAgreementForecast(realm, picked, player, draft, player)) : null, [draft, picked, player, realm]);
+  const quote = draft ? realmNegotiationQuote(realm, player, picked, draft.terms, draft.intent) : null;
   const memories = realm.diplomacy.memories.filter(({ from, to }) => from === picked && to === player);
   const warOption = warAvailability(realm.diplomacy, player, picked);
-
   const targetStatus = diplomaticStatus(realm.diplomacy, player, picked);
   const targetRealm = others.find(({ id }) => id === picked);
   const knownCities = Object.values(realmCitiesIntel(realm, player)).filter((intel) => intel.status === "live" && intel.owner === picked).length;
+  const ruler = realmRulerProfile(realm, picked);
+  const attitude = relationship(realm.diplomacy, picked, player);
+  const ownAttitude = relationship(realm.diplomacy, player, picked);
+  const compacts = (realm.diplomacy.compacts ?? []).filter(({ parties, status }) => status === "active" && parties.includes(player) && parties.includes(picked));
   const offers = AGREEMENTS.filter((agreement) => targetStatus === "war"
     ? agreement === "peace" || agreement === "truce" : agreement !== "peace" && agreement !== "truce");
   const warClosed = !canAct || (!warOption.ok && warOption.reason !== "confirm-breach");
-  const terms: Partial<Record<Agreement, string>> = {
-    trade: "Открывает сведения о городах партнёра. Доступный торговый путь даёт каждой стороне +8 золота.",
-    nonaggression: "Враждебный приказ потребует отдельного объявления войны и разрыва договора.",
-    passage: "Обе державы могут вести армии через земли друг друга и пользоваться портами для перевозки войск.",
-    alliance: "Союзники делятся обзором городов, армий и флотов. При нападении можно призвать союзника на защиту.",
-    peace: "Взаимные осады и блокады прекращаются сразу.",
-    truce: "Взаимные осады и блокады прекращаются. Перемирие защищает стороны три раунда.",
-  };
 
-  return <Dialog title={war ? "Объявление войны" : draft ? agreementNames[draft] : "Совет держав"} onClose={close} compact
-    footer={war ? <>
+  function startDraft(intent: NegotiationIntent, treaty?: Agreement) {
+    if (realm.tutorial && treaty) { if (send({ type: "offer", target: picked, treaty })) close(); return; }
+    const selected = treaty ?? (targetStatus === "war" ? "truce" : undefined);
+    const terms: NegotiationTerm[] = selected ? [{ kind: "treaty", treaty: selected, duration: selected === "peace" ? 1 : 3 }] : [];
+    if (intent === "demand") terms.push({ kind: "tribute", from: picked, to: player, gold: 30, turns: 3 });
+    setDraft({ intent, terms });
+  }
+
+  return <Dialog title={war ? "Объявление войны" : draft ? (draft.intent === "demand" ? "Ультиматум" : "Условия договора") : "Совет держав"}
+    onClose={close} compact footer={war ? <>
       <Button onClick={() => setWar(false)}>Назад</Button>
-      <Button primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) setWar(false); }}>Подтвердить войну</Button>
+      <Button primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) close(); }}>Подтвердить войну</Button>
     </> : draft ? <>
       <Button onClick={() => setDraft(null)}>Назад</Button>
-      <Button primary disabled={!canOffer} onClick={() => { if (send({ type: "offer", target: picked, treaty: draft })) setDraft(null); }}>Предложить</Button>
+      <Button primary disabled={!canAct || !quote?.ok}
+        onClick={() => { if (send({ type: "negotiate", target: picked, terms: draft.terms, intent: draft.intent })) close(); }}>
+        {draft.intent === "demand" ? "Выдвинуть ультиматум" : "Отправить предложение"}
+      </Button>
     </> : undefined}>
     {!targetRealm ? <p>Другие державы выбыли.</p> : <>
       {!draft && !war && others.length > 1 && <nav className="council-tabs" aria-label="Державы">
-        {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id}
-          onClick={() => { setPicked(other.id); setDraft(null); setWar(false); }}>
+        {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id} onClick={() => setPicked(other.id)}>
           <Crest id={other.id} /><span>{factionName(other.id)}</span>
         </Button>)}
       </nav>}
@@ -93,28 +108,28 @@ export function Council({ realm, send, close, target }: {
       </div>
       {war ? <div className="council-confirm">
         <p>Гостевые армии покинут чужие владения. Защищающаяся держава получит право призвать союзника.</p>
-        {pair?.treaties.length ? <ul>
-          {pair.treaties.map(({ kind }) => <li key={kind}>Договор «{agreementNames[kind]}» будет расторгнут.</li>)}
-        </ul> : <p>После подтверждения атака и блокада потребуют отдельных приказов.</p>}
-      </div> : draft && forecast ? <div className="council-draft">
-        <p>{terms[draft]}</p>
-        <div className="council-score" role="status" aria-label={`Оценка ответа ${forecast.score}, порог 10`}>
-          <b>{forecast.score}</b><span>{forecast.accepted ? "Вероятно согласятся" : "Вероятно откажут"}<small>Порог согласия · 10</small></span>
-        </div>
-        <dl className="council-stats">
-          <div><dt>Отношение</dt><dd>{forecast.attitude}</dd></div><div><dt>Интерес</dt><dd>{forecast.interest}</dd></div>
-          <div><dt>Поправка лидера</dt><dd>{forecast.leaderPenalty}</dd></div>
-        </dl>
-        {!canOffer && <p>Отправить предложение можно до первого приказа в свой ход.</p>}
+        {!!(pair?.treaties.length || compacts.length) && <p>Договоры и выплаты прекратятся. Нарушение обязательств ухудшит отношения и снизит честь.</p>}
+      </div> : draft ? <div className="council-draft">
+        {draft.intent === "demand" && <p>{pressureNames[quote?.pressure ?? "unknown"]}. Отказ оставляет решение о войне за вами.</p>}
+        <TermsEditor realm={realm} other={picked} intent={draft.intent} terms={draft.terms} change={(terms) => setDraft({ ...draft, terms })} />
+        {draft.terms.length > 0 && (quote?.error || quote?.warning) && <p className="negotiation-notice" role="status">{quote.error ?? quote.warning}</p>}
       </div> : <>
         <dl className="council-stats">
-          <div><dt>Отношение к нам</dt><dd>{relationship(realm.diplomacy, picked, player)}</dd></div>
-          <div><dt>Наше отношение</dt><dd>{relationship(realm.diplomacy, player, picked)}</dd></div>
+          <div><dt>Отношение к нам</dt><dd>{attitudeName(attitude)} · {attitude}</dd></div>
+          <div><dt>Наше отношение</dt><dd>{attitudeName(ownAttitude)} · {ownAttitude}</dd></div>
+          {ruler && <div><dt>{ruler.regent ? "Регент" : "Правитель"}</dt><dd>{ruler.name} · {rulerTemperamentNames[ruler.temperament]} · честь {ruler.honor}</dd></div>}
         </dl>
-        {memories.length > 0 && <details className="council-memory"><summary>Память об обещаниях</summary>
-          <ul className="journal-list">{memories.map((entry) => <li key={entry.id}>{memoryNames[entry.kind]} {entry.amount > 0 ? "+" : ""}{entry.amount} · до {entry.through}</li>)}</ul>
+        {memories.length > 0 && <details className="council-memory"><summary>Что повлияло на отношения</summary>
+          <ul className="journal-list">{memories.map((entry) => <li key={entry.id}>
+            {memoryNames[entry.kind]} {entry.amount > 0 ? "+" : ""}{entry.amount} · до раунда {entry.through}
+          </li>)}</ul>
         </details>}
-        {pair?.treaties.map((treaty) => <div className="treaty-row" key={treaty.kind}>
+        {compacts.map((compact) => <details className="council-memory" key={compact.id}>
+          <summary>Договор раунда {compact.signedRound}</summary>
+          <TermsList realm={realm} terms={compact.terms} />
+          {compact.tribute.map((payment) => <p key={payment.index}>Осталось платежей {payment.remaining}</p>)}
+        </details>)}
+        {pair?.treaties.filter((treaty) => !treaty.compactId).map((treaty) => <div className="treaty-row" key={treaty.kind}>
           <div>{agreementNames[treaty.kind]}<small>{treaty.terminatesAfter ? `Окончание после раунда ${treaty.terminatesAfter}` : `Ратифицирован в раунде ${treaty.signedRound}`}</small></div>
           <Button disabled={!canAct || treaty.terminatesAfter !== undefined}
             onClick={() => send({ type: "terminate-treaty", target: picked, treaty: treaty.kind })}>Уведомить</Button>
@@ -122,18 +137,50 @@ export function Council({ realm, send, close, target }: {
         <div className="treaty-picks" aria-label="Договоры">
           {offers.map((agreement) => {
             const available = agreementAvailability(realm.diplomacy, player, picked, agreement);
-            return <Button key={agreement} title={available.reason && decisionText[available.reason]} disabled={!available.ok}
-              onClick={() => setDraft(agreement)}>{agreementNames[agreement]}</Button>;
+            return <Button key={agreement} title={available.reason && decisionText[available.reason]} disabled={!canAct || !available.ok}
+              onClick={() => startDraft("offer", agreement)}>{agreementNames[agreement]}</Button>;
           })}
         </div>
+        {!realm.tutorial && <div className="negotiation-add">
+          <Button disabled={!canAct} onClick={() => startDraft("offer")}>Составить договор</Button>
+          <Button disabled={!canAct} onClick={() => startDraft("demand")}>Выдвинуть требования</Button>
+        </div>}
         <Button className="council-war" disabled={warClosed} title={warOption.reason && decisionText[warOption.reason]}
           onClick={() => setWar(true)}>Объявить войну</Button>
       </>}
+      {notice && <p className="negotiation-notice" role="status">{notice}</p>}
     </>}
   </Dialog>;
 }
 
+function IncomingNegotiation({ request, realm, send, notice }: {
+  request: NegotiationOffer; realm: RealmState; send: RealmSession["send"]; notice: string;
+}) {
+  const [terms, setTerms] = useState<NegotiationTerm[] | null>(null);
+  const quote = terms ? realmNegotiationQuote(realm, realm.player, request.from, terms) : null;
+  const changed = terms && (JSON.stringify(terms) !== JSON.stringify(request.terms) || request.intent === "demand");
+  const title = terms ? "Встречное предложение" : request.counterOf ? "Встречные условия"
+    : request.intent === "demand" ? "Ультиматум" : "Предложение Совета";
+  return <Dialog title={title} blocked compact footer={terms ? <>
+    <Button onClick={() => setTerms(null)}>Назад</Button>
+    <Button primary disabled={!quote?.ok || !changed} onClick={() => send({
+      type: "answer-negotiation", id: request.id, response: { kind: "counter", terms },
+    })}>Отправить встречное</Button>
+  </> : <>
+    <Button onClick={() => send({ type: "answer-negotiation", id: request.id, response: { kind: "reject" } })}>Отклонить</Button>
+    <Button disabled={request.exchange >= MAX_NEGOTIATION_COUNTERS} onClick={() => setTerms(request.terms)}>Встречное</Button>
+    <Button primary onClick={() => send({ type: "answer-negotiation", id: request.id, response: { kind: "accept" } })}>Принять</Button>
+  </>}>
+    <p>{factionName(request.from)}</p>
+    {terms ? <TermsEditor realm={realm} other={request.from} intent="offer" terms={terms} change={setTerms} />
+      : <TermsList terms={request.terms} realm={realm} />}
+    {(notice || quote?.error || quote?.warning) && <p className="negotiation-notice" role="status">{notice || quote?.error || quote?.warning}</p>}
+  </Dialog>;
+}
+
 export function IncomingCouncil({ realm, send, notice }: { realm: RealmState; send: RealmSession["send"]; notice: string }) {
+  const packageOffer = realm.diplomacy.negotiation;
+  if (packageOffer?.to === realm.player) return <IncomingNegotiation key={packageOffer.id} request={packageOffer} realm={realm} send={send} notice={notice} />;
   const request = realm.diplomacy.pending;
   if (!request) return null;
   if (request.kind === "offer" && request.to === realm.player) {

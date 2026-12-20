@@ -1,0 +1,175 @@
+import { expect, it } from 'vitest';
+import { createBattle, withdrawBattleSide } from './battle';
+import { assignHero } from './heroes';
+import { actRealm, createRealm } from './realm';
+import {
+  changeRealmHonor, initializeRealmDynasties, isRealmHostageEligible, prepareRealmDynastyTurn, quoteRealmHostage,
+  realmDynastyView, realmHostageCandidates, realmHostages, realmReleaseExpiredHostages, realmRulerProfile,
+  recordRulerBattleDeath, releaseRealmHostage, takeRealmHostage,
+} from './realm-dynasty';
+import type { RealmState } from './realm-model';
+import type { RealmAction } from './realm-model';
+import { province } from './realm-land';
+
+const faction = (state: RealmState, id: number) => state.factions.find((faction) => faction.id === id)!;
+const army = (state: RealmState, id: number) => state.armies.find(({ faction }) => faction === id)!;
+const family = (state: RealmState, id: number) => state.dynasties!.find(({ factionId }) => factionId === id)!;
+const ruler = (state: RealmState, id: number) => family(state, id).members.find((member) => member.id === family(state, id).rulerId)!;
+
+function nextYear(state: RealmState, id: number) {
+  state.round++;
+  faction(state, id).turns++;
+  prepareRealmDynastyTurn(state, id);
+}
+
+function play(state: RealmState, action: RealmAction) {
+  const result = actRealm(state, action);
+  expect(result.error).toBeUndefined();
+  return result.state;
+}
+
+it('derives deterministic public rulers for legacy saves without exposing private household records', () => {
+  const legacy = createRealm({ player: 1, opponents: [2, 4] });
+  delete legacy.dynasties;
+  const before = JSON.stringify(legacy);
+  const preview = realmRulerProfile(legacy, 4);
+  expect(preview).toMatchObject({ name: 'Сивер', temperament: 'deceitful', honor: 44, regent: false });
+  expect(realmDynastyView(legacy, 1, 4)).toMatchObject({ ruler: preview, heir: { age: 12 } });
+  expect(realmDynastyView(legacy, 1, 4)?.members).toBeUndefined();
+  expect(JSON.stringify(legacy)).toBe(before);
+  initializeRealmDynasties(legacy);
+  expect(realmRulerProfile(legacy, 4)).toEqual(preview);
+  expect(realmDynastyView(legacy, 4, 4)?.members?.some(({ role, age }) => role === 'spouse' && age >= 18)).toBe(true);
+  expect((legacy as RealmState).dynasties?.map(({ factionId }) => factionId)).toEqual([1, 2, 4]);
+  const tutorial = createRealm({ player: 1, tutorial: true });
+  initializeRealmDynasties(tutorial);
+  expect(realmRulerProfile(tutorial, 1)).toBeUndefined();
+  expect(tutorial.dynasties).toBeUndefined();
+});
+
+it('ages only on a new own turn, records natural succession, and keeps public honor bounded', () => {
+  const state = createRealm({ player: 1, opponents: [4] });
+  initializeRealmDynasties(state);
+  const king = ruler(state, 1);
+  king.age = king.lifespan - 2;
+  const heir = realmDynastyView(state, 1, 1)!.heir!;
+  nextYear(state, 1);
+  prepareRealmDynastyTurn(state, 1);
+  expect(king.age).toBe(king.lifespan - 1);
+  expect(king.death).toBeUndefined();
+  expect(changeRealmHonor(state, 1, 200, 'Выполнено обещание')).toBe(100);
+  expect(realmRulerProfile(state, 1)?.honor).toBe(100);
+  expect(state.log.at(-1)).toMatchObject({ faction: 1, text: expect.stringContaining('честь +24') });
+  expect(changeRealmHonor(state, 1, -500)).toBe(0);
+  nextYear(state, 1);
+  expect(king.death).toEqual({ cause: 'age', round: state.round });
+  expect(realmRulerProfile(state, 1)).toMatchObject({ id: heir.id, regent: false });
+  expect(family(state, 1).succession.at(-1)).toMatchObject({ from: king.id, to: heir.id, reason: 'son' });
+});
+
+it('uses actual escort destruction for succession, freeing and replacing the dead commander only once', () => {
+  const state = createRealm({ player: 1, opponents: [4] });
+  initializeRealmDynasties(state);
+  const founder = ruler(state, 1);
+  const heroId = army(state, 1).commanderId;
+  const heir = realmDynastyView(state, 1, 1)!.heir!;
+  expect(founder.commanderId).toBe(heroId);
+  expect(recordRulerBattleDeath(state, { factionId: 1, heroId, battleId: 'assault-1', remaining: 1 })).toBe(false);
+  expect(recordRulerBattleDeath(state, { factionId: 1, heroId: 'ordinary-commander', battleId: 'assault-1', remaining: 0 })).toBe(false);
+  expect(recordRulerBattleDeath(state, { factionId: 1, heroId, battleId: 'assault-1', remaining: 0 })).toBe(true);
+  expect(founder.death).toEqual({ cause: 'battle', round: state.round, battleId: 'assault-1' });
+  expect(ruler(state, 1).id).toBe(heir.id);
+  expect(state.heroes.heroes.some(({ id }) => id === heroId)).toBe(false);
+  const newHero = state.heroes.heroes.find(({ id }) => id === army(state, 1).commanderId)!;
+  expect(newHero).toMatchObject({ name: heir.name, groupId: army(state, 1).id });
+  const replayed = JSON.parse(JSON.stringify(state)) as RealmState;
+  expect(recordRulerBattleDeath(replayed, { factionId: 1, heroId, battleId: 'assault-1', remaining: 0 })).toBe(false);
+  expect(family(replayed, 1).succession).toHaveLength(1);
+});
+
+it('treats a routed ruling escort differently from a destroyed one through the real campaign battle outcome', () => {
+  let state = createRealm({ player: 1, opponents: [4] });
+  const royalArmy = army(state, 1);
+  const target = province('P03');
+  state = play(state, { type: 'march', armyId: royalArmy.id, target: target.gate });
+  state = play(state, { type: 'assault', armyId: royalArmy.id, cityId: target.id });
+  state = play(state, { type: 'answer-battle', choice: 'manual' });
+  const pending = state.pending;
+  if (pending?.kind !== 'land') throw new Error('Expected the royal assault');
+  const original = realmRulerProfile(state, 1);
+  const simulateEscort = (strength: number) => {
+    const tactical = createBattle(pending.battle);
+    const escort = tactical.units.find((unit) => unit.commander?.id === royalArmy.commanderId)!;
+    escort.strength = strength;
+    escort.routed = true;
+    withdrawBattleSide(tactical, 'attacker');
+    return play(state, { type: 'apply-land-battle', battle: tactical });
+  };
+  expect(realmRulerProfile(simulateEscort(1), 1)).toEqual(original);
+  const defeated = simulateEscort(0);
+  expect(realmRulerProfile(defeated, 1)?.id).not.toBe(original?.id);
+  expect(family(defeated, 1).members.find(({ id }) => id === original?.id)?.death?.battleId).toBe(pending.id);
+});
+
+it('appoints the spouse as regent for a younger son and passes rule on adulthood after restore', () => {
+  let state = createRealm({ player: 2, opponents: [3] });
+  initializeRealmDynasties(state);
+  const child = realmDynastyView(state, 2, 2)!.heir!;
+  expect(child.age).toBe(14);
+  expect(recordRulerBattleDeath(state, { factionId: 2, heroId: army(state, 2).commanderId, battleId: 'field-1', remaining: 0 })).toBe(true);
+  expect(realmRulerProfile(state, 2)).toMatchObject({ name: 'Золотинка', regent: true });
+  expect(realmDynastyView(state, 2, 2)?.heir?.id).toBe(child.id);
+  expect(state.heroes.heroes.find(({ id }) => id === army(state, 2).commanderId)?.groupId).toBe(army(state, 2).id);
+  state = JSON.parse(JSON.stringify(state)) as RealmState;
+  for (let year = 0; year < 3; year++) nextYear(state, 2);
+  expect(realmRulerProfile(state, 2)?.regent).toBe(true);
+  nextYear(state, 2);
+  expect(realmRulerProfile(state, 2)).toMatchObject({ id: child.id, age: 18, regent: false });
+  expect(family(state, 2).succession.map(({ reason }) => reason)).toEqual(['spouse-regent', 'majority']);
+  for (let year = 0; year < 8; year++) nextYear(state, 2);
+  const children = family(state, 2).members.filter(({ parentId }) => parentId === child.id);
+  expect(children.map(({ age }) => age)).toEqual([3, 0]);
+  expect(new Set(family(state, 2).members.map(({ name }) => name)).size).toBe(family(state, 2).members.length);
+});
+
+it('uses the best surviving general when no son can take the throne', () => {
+  const state = createRealm({ player: 1, opponents: [4] });
+  initializeRealmDynasties(state);
+  const general = assignHero(state.heroes, { profession: 'general', factionId: 1, ownTurn: 1, groupId: 'reserve-formation' })!;
+  general.experience = 7;
+  for (const member of family(state, 1).members.filter(({ role }) => role === 'son')) {
+    member.death = { cause: 'age', round: state.round };
+  }
+  const oldCommander = army(state, 1).commanderId;
+  expect(recordRulerBattleDeath(state, { factionId: 1, heroId: oldCommander, battleId: 'field-2', remaining: 0 })).toBe(true);
+  expect(ruler(state, 1)).toMatchObject({ role: 'general', commanderId: general.id, name: general.name });
+  expect(family(state, 1).succession.at(-1)?.reason).toBe('general');
+  expect(army(state, 1).commanderId).not.toBe('');
+});
+
+it('guards hostage transfers, shows custody only to the involved factions, and releases on expiry', () => {
+  const state = createRealm({ player: 1, opponents: [2, 4] });
+  initializeRealmDynasties(state);
+  const current = ruler(state, 1);
+  const heir = realmDynastyView(state, 1, 1)!.heir!;
+  const kin = realmHostageCandidates(state, 1).find(({ role }) => role === 'kin')!;
+  const minor = family(state, 1).members.find(({ age }) => age < 18)!;
+  for (const id of [current.id, heir.id, minor.id]) {
+    expect(quoteRealmHostage(state, 1, 2, id)).toBeTruthy();
+    expect(isRealmHostageEligible(state, 1, id)).toBe(false);
+  }
+  expect(quoteRealmHostage(state, 1, 1, kin.id)).toBeTruthy();
+  expect(takeRealmHostage(state, 1, 2, kin.id, state.round)).toBe(false);
+  const deadline = state.round + 2;
+  expect(takeRealmHostage(state, 1, 2, kin.id, deadline)).toBe(true);
+  expect(takeRealmHostage(state, 1, 4, kin.id, deadline)).toBe(false);
+  expect(releaseRealmHostage(state, kin.id, 4)).toBe(false);
+  expect(realmHostages(state, 1)).toEqual(realmHostages(state, 2));
+  expect(realmHostages(state, 2)).toEqual([expect.objectContaining({ id: kin.id, factionId: 1, holder: 2, releaseRound: deadline })]);
+  expect(realmHostages(state, 4)).toEqual([]);
+  expect(realmDynastyView(state, 4, 1)?.members).toBeUndefined();
+  state.round = deadline;
+  realmReleaseExpiredHostages(state);
+  expect(realmHostages(state, 2)).toEqual([]);
+  expect(isRealmHostageEligible(state, 1, kin.id)).toBe(true);
+});

@@ -10,12 +10,15 @@ import type { Fleet } from './naval';
 import { answerRealmBattle, applyRealmLandResult, enterRealmLandBattle, enterRealmNavalBattle, finishRealmNavalResult } from './realm-combat';
 import { atWar, CONTACT_COST, CONTACT_RANGE, directLegal, distance, planRealmMarch, province, realmArmyInContact, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
 import { realmArmyOnLand, realmRecruitKinds, realmRecruitOptions } from './realm-model';
-import { beginCityProject, cityFieldCapacity, cityProjectName, cityRecruitQuote, cityRecruitmentRequirement } from './realm-development';
+import { beginCityProject, cityFieldCapacity, cityPortCapacity, cityProjectName, cityRecruitQuote, cityRecruitmentRequirement } from './realm-development';
 import { commodityOrderText, tradeProvinceCommodity } from './realm-commerce';
 import { applyRealmAgentAction, regroupRealmAgents, synchronizeRealmAgentAttachments } from './realm-agents';
 import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmMarchPlan, RealmState, RealmUnit, RealmUnitMarchPlan } from './realm-model';
 import { beginRealmEmbark, finishRealmDisembark, planRealmSeaPassage, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, synchronizeRealmCargo, transferRealmCargo } from './realm-transport';
 import { chooseRealmBotAction } from './realm-ai';
+import { changeRealmHonor } from './realm-dynasty';
+import { advanceRealmNegotiations, proposeRealmNegotiation, resolveRealmBotNegotiation, respondRealmNegotiation } from './realm-negotiation';
+import type { RealmNegotiationDecision } from './realm-negotiation';
 import {
   advanceRealmTurn, buildRealmArmy, buildRealmFleet, clearRealmSiege, evictRealmGuests, finishRealmPreparation, fleetAtPort, initializeRealm, leaveRealmCity,
   nextRealmId, noteRealm, noteRealmBlockade, realmAgreementForecast, realmPorts, removeRealmArmy, removeRealmFleet,
@@ -66,7 +69,7 @@ function armyBesieged(state: RealmState, army: RealmArmy) {
 function recruitService(state: RealmState, cityId: string, sea = false): RealmCity | undefined {
   const city = state.cities.find(({ id, owner }) => id === cityId && owner === state.turn);
   if (!city || city.servicesTurn !== state.turnSerial || city.servicesBlocked || city.siegeArmyId) return undefined;
-  if (sea && (city.marineBlocked || state.blockades.some(({ portId }) => portId === city.id) || !province(city.id).dock)) return undefined;
+  if (sea && (cityPortCapacity(city) === 0 || city.marineBlocked || state.blockades.some(({ portId }) => portId === city.id) || !province(city.id).dock)) return undefined;
   return city;
 }
 
@@ -362,6 +365,7 @@ function transferShips(state: RealmState, action: Extract<RealmAction, { type: '
 }
 
 export function realmDiplomacyActor(state: RealmState): number | undefined {
+  if (state.diplomacy.negotiation) return state.diplomacy.negotiation.to;
   const pending = state.diplomacy.pending;
   if (pending?.kind === 'offer') return pending.to;
   if (pending?.kind === 'call') return pending.stage === 'invite' ? pending.defender : pending.ally;
@@ -376,11 +380,35 @@ function peaceCleanup(state: RealmState) {
   evictRealmGuests(state);
 }
 
+function finishWarDeclaration(state: RealmState, war: { from: number; to: number; broken: readonly unknown[] }) {
+  const hasCompact = state.diplomacy.compacts?.some(({ parties, status }) =>
+    status === 'active' && parties.includes(war.from) && parties.includes(war.to));
+  if (war.broken.length || hasCompact) changeRealmHonor(state, war.from, -12, 'Нарушенное обязательство');
+  advanceRealmNegotiations(state);
+  evictRealmGuests(state, war);
+}
+
+function noteNegotiation(state: RealmState, result: RealmNegotiationDecision, parties: readonly [number, number]) {
+  if (result.peace) peaceCleanup(state);
+  const message = result.outcome === 'accepted' ? 'Совет принял условия договора.'
+    : result.outcome === 'rejected' ? 'Совет отклонил условия договора.'
+      : result.outcome === 'countered' ? 'Совет выдвинул встречные условия.' : undefined;
+  if (message) noteRealm(state, 'diplomacy', message, parties[1], [...parties]);
+}
+
 function resolveBotsInCouncil(state: RealmState): void {
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 8; i++) {
     const pending = state.diplomacy.pending;
     const actor = realmDiplomacyActor(state);
-    if (!pending || !actor || actor === state.player) break;
+    if (!actor || actor === state.player) break;
+    const negotiation = state.diplomacy.negotiation;
+    if (negotiation) {
+      const decision = resolveRealmBotNegotiation(state, actor);
+      if (!decision.ok) break;
+      noteNegotiation(state, decision, [negotiation.from, negotiation.to]);
+      continue;
+    }
+    if (!pending) break;
     if (pending.kind === 'offer') {
       const forecast = realmAgreementForecast(state, actor, pending.from, pending.treaty);
       const score = evaluateAgreement(state.diplomacy, actor, pending.from, pending.treaty, forecast);
@@ -389,10 +417,10 @@ function resolveBotsInCouncil(state: RealmState): void {
     } else {
       const accept = pending.stage === 'invite' || evaluateAllianceCall(state.diplomacy, pending.ally, pending.defender, pending.aggressor).accepted;
       const decision = answerAllianceCall(state.diplomacy, actor, pending.id, accept, accept);
-      if (decision.war) evictRealmGuests(state, decision.war);
+      if (decision.war) finishWarDeclaration(state, decision.war);
     }
   }
-  state.phase = state.diplomacy.pending ? 'interruption' : 'orders';
+  state.phase = realmDiplomacyActor(state) ? 'interruption' : 'orders';
 }
 
 function perform(state: RealmState, action: RealmAction): string | undefined {
@@ -400,25 +428,40 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
   if (action.type === 'apply-land-battle') return applyRealmLandResult(state, action.battle);
   if (action.type === 'apply-naval-battle') return finishRealmNavalResult(state, action.result, action.stayAtPort);
   if (action.type === 'answer-battle') return answerRealmBattle(state, action.choice, action.target);
+  if (action.type === 'answer-negotiation') {
+    const pending = state.diplomacy.negotiation;
+    if (!pending || pending.to !== state.player) return 'Совет ждёт другую сторону.';
+    const decision = respondRealmNegotiation(state, state.player, action.id, action.response);
+    if (!decision.ok) return decision.error ?? 'Ответ недоступен.';
+    noteNegotiation(state, decision, [pending.from, pending.to]);
+    resolveBotsInCouncil(state);
+    return;
+  }
   if (action.type === 'answer-offer' || action.type === 'answer-call') {
     if (realmDiplomacyActor(state) !== state.player) return 'Совет ждёт другую сторону.';
     const result = action.type === 'answer-offer' ? respondToAgreement(state.diplomacy, state.player, action.id, action.accept)
       : answerAllianceCall(state.diplomacy, state.player, action.id, action.accept, action.confirmBreach);
     if (!result.ok) return result.reason ?? 'Совет не принял решение.';
     if (result.peace) peaceCleanup(state);
-    if (result.war) evictRealmGuests(state, result.war);
+    if (result.war) finishWarDeclaration(state, result.war);
     noteRealm(state, 'diplomacy', action.accept ? 'Совет принял предложение.' : 'Совет отклонил предложение.', state.player);
     resolveBotsInCouncil(state);
     return;
   }
   if (state.phase === 'deficit' && action.type === 'disband') return disband(state, action.unitIds);
   if (state.phase !== 'orders' || state.report) return 'Сначала завершите текущее событие.';
+  if (action.type === 'negotiate') {
+    const decision = proposeRealmNegotiation(state, state.turn, action.target, action.terms, action.intent);
+    if (!decision.ok) return decision.error ?? 'Предложение недоступно.';
+    resolveBotsInCouncil(state);
+    return;
+  }
   if (action.type === 'offer' || action.type === 'war' || action.type === 'terminate-treaty') {
     if (action.type === 'offer' && state.firstOrder) return 'Предложения доступны до первого приказа.';
     const decision = action.type === 'offer' ? offerAgreement(state.diplomacy, state.turn, action.target, action.treaty)
       : action.type === 'war' ? declareWar(state.diplomacy, state.turn, action.target, action) : notifyTreatyTermination(state.diplomacy, state.turn, action.target, action.treaty);
     if (!decision.ok) return decision.reason ?? 'Решение недоступно.';
-    if (decision.war) evictRealmGuests(state, decision.war);
+    if (decision.war) finishWarDeclaration(state, decision.war);
     noteRealm(state, 'diplomacy', action.type === 'war' ? 'Объявлена война.' : 'Совет рассмотрел договор.');
     resolveBotsInCouncil(state);
     return;
@@ -559,7 +602,7 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
 }
 
 export function advanceRealmBot(state: RealmState): RealmState {
-  if (state.turn === state.player || state.pending || state.diplomacy.pending || state.phase === 'finished' || state.report) return state;
+  if (state.turn === state.player || state.pending || realmDiplomacyActor(state) || state.phase === 'finished' || state.report) return state;
   const action = chooseRealmBotAction(state);
   const result = actRealm(state, action);
   if (result.error) {

@@ -8,6 +8,7 @@ import { atWar, authorizedRealmRoute, cityCount, directLegal, distance, realmArm
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
 import type { RealmAgent, RealmAgentAction, RealmAgentKind, RealmAgentMission, RealmArmy, RealmCity, RealmState } from './realm-model';
 import { nextRealmId, noteRealm } from './realm-turn';
+import { cityPortCapacity } from './realm-development';
 
 export const REALM_AGENT_RULES = {
   ninja: { name: 'Ниндзя', gold: 80, movement: 95 },
@@ -362,7 +363,7 @@ function portAccess(state: RealmState, faction: number, cityId: string,
   const ownOrActual = !visible || city.owner === faction;
   const owner = ownOrActual ? city.owner : intel?.owner;
   if (owner === undefined || !allowsRealmDock(state, faction, owner)) return undefined;
-  if (ownOrActual && (city.marineBlocked || city.siegeArmyId)) return undefined;
+  if (ownOrActual && (city.marineBlocked || city.siegeArmyId || cityPortCapacity(city) === 0)) return undefined;
   if (intel?.status === 'live' && intel.details?.sieged) return undefined;
   if (state.blockades.some(({ portId, fleetId }) => portId === cityId && (ownOrActual || visible?.fleets.has(fleetId)))) return undefined;
   const landing = portLandingPoint(town);

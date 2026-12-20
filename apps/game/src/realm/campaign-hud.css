@@ -312,3 +312,12 @@
     font-size: max(9px, calc(var(--realm-label) - 3px));
   }
 }
+.campaign-dynasty-button {
+  min-height: 44px;
+  padding: 0 3px;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}

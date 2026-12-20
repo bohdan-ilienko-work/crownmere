@@ -40,7 +40,8 @@ it('assigns asymmetrical starting territories, productive districts and chartere
   expect(cityProduction(state.cities.find(({ id }) => id === 'P04')!)).toMatchObject({ commodity: 'timber', amount: 5 });
   expect(developmentIncome(state, 1)).toMatchObject({ supportGold: 14, supportReserves: 3 });
   expect(developmentIncome(state, 2)).toMatchObject({ supportGold: 0, supportReserves: 0 });
-  expect(provinceStock(state.factions[0])).toMatchObject({ food: 37, timber: 29 });
+  expect(state.factions[0].ledger).toMatchObject({ production: { food: 7 }, foodUse: 6, foodShortage: 0 });
+  expect(provinceStock(state.factions[0])).toMatchObject({ food: 31, timber: 29 });
 });
 
 it('queues one upgrade, deducts materials immediately, and unlocks elite recruitment only after the new district opens', () => {

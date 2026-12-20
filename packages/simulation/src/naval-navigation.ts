@@ -49,6 +49,7 @@ export interface NavalPort {
   id: string;
   dock: Point;
   owner: number | null;
+  capacity?: 0 | 0.5 | 1;
 }
 
 export type NavalRelationship = (a: number, b: number) => boolean;
@@ -237,10 +238,10 @@ export function canBlockade(
 
 export interface TradeVoyage {
   portId: string;
-  income: 0 | 25;
+  income: 0 | 12 | 25;
   entranceId: number | null;
   route: LandRoute | null;
-  reason: 'open' | 'blockade' | 'intercepted';
+  reason: 'open' | 'blockade' | 'intercepted' | 'damaged';
 }
 
 interface TradeRoute {
@@ -289,9 +290,10 @@ export function calculateTrade(
       if (activeBlockades.some(({ portId }) => portId === port.id)) {
         return { portId: port.id, income: 0, entranceId: null, route: null, reason: 'blockade' };
       }
+      if (port.capacity === 0) return { portId: port.id, income: 0, entranceId: null, route: null, reason: 'damaged' };
       const route = marketRoute(port.dock, blocked);
       return route
-        ? { portId: port.id, income: 25, entranceId: route.id, route: route.route, reason: 'open' }
+        ? { portId: port.id, income: port.capacity === 0.5 ? 12 : 25, entranceId: route.id, route: route.route, reason: 'open' }
         : { portId: port.id, income: 0, entranceId: null, route: null, reason: 'intercepted' };
     });
   }

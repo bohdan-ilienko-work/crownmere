@@ -16,6 +16,7 @@ import type { BoardMarker, BoardSelection, CampaignCityProfile } from "../view/B
 import { CombatView, remainingTime } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { Commander, Council, IncomingCouncil } from "./Council";
+import { Dynasty } from "./Dynasty";
 import { CityServices, Deficit, GroupRoster } from "./Services";
 import type { Group } from "./Services";
 import { Forces } from "./Forces";
@@ -32,7 +33,7 @@ import "./campaign-context.css";
 
 type Focus = { kind: "city" | "friendly" | "enemy" | "bridge" | "ford" | "agent"; id: string };
 type Overlay =
-  | { kind: "menu" | "settings" | "ledger" | "journal" | "victory" | "turn" | "help" | "cities" }
+  | { kind: "menu" | "settings" | "ledger" | "journal" | "victory" | "turn" | "help" | "cities" | "dynasty" }
   | { kind: "forces"; type: Group["type"] }
   | { kind: "fleet-ports"; fleetId: string }
   | { kind: "fleet-cargo"; fleetId: string }
@@ -477,7 +478,9 @@ export function RealmView({ realm, session, settings, toggle }: {
         {gulka ? <button type="button" className="campaign-insignia" aria-label="Полководец Гулка" title="Сведения о Гулке"
           onClick={() => setOverlay({ kind: "hero", id: gulka.id })}>{insignia}</button>
           : <span className="campaign-insignia" aria-hidden="true">{insignia}</span>}
-        <span className="campaign-faction-name"><b>{factionName(realm.player)}</b><small>Раунд {realm.round}</small></span>
+        {realm.tutorial ? <span className="campaign-faction-name"><b>{factionName(realm.player)}</b><small>Раунд {realm.round}</small></span>
+          : <button type="button" className="campaign-faction-name campaign-dynasty-button" aria-label="Правящий дом"
+            onClick={() => setOverlay({ kind: "dynasty" })}><b>{factionName(realm.player)}</b><small>Раунд {realm.round}</small></button>}
       </div>
       <div className="campaign-ledger" role="group" aria-label="Положение державы">
         <button type="button" className="realm-stat realm-gold" onClick={() => { setIncomeView("forecast"); setOverlay({ kind: "ledger" }); }} aria-label={`Казна ${player.gold}`}>
@@ -569,7 +572,7 @@ export function RealmView({ realm, session, settings, toggle }: {
         </section>}
         {activeHint && <aside className="realm-hint"><b>Первый колокол</b><p>{tutorialHints[activeHint]}</p>
           <Button onClick={closeHint}>Понятно</Button><Button onClick={() => { session.disableHints(); setHint(null); }}>Без подсказок</Button></aside>}
-        {realm.turn !== realm.player && !match && !realm.diplomacy.pending && realm.phase !== "finished" && <div className="realm-map-wait" role="status"><Crest id={realm.turn} /> Ход державы «{factionName(realm.turn)}»</div>}
+        {realm.turn !== realm.player && !match && !realm.diplomacy.pending && !realm.diplomacy.negotiation && realm.phase !== "finished" && <div className="realm-map-wait" role="status"><Crest id={realm.turn} /> Ход державы «{factionName(realm.turn)}»</div>}
       </section>
 
       {!contextOpen ? <Button className="realm-show-context" aria-label="Развернуть карточку" onClick={() => setContextOpen(true)}>{detailsTitle}</Button>
@@ -788,7 +791,8 @@ export function RealmView({ realm, session, settings, toggle }: {
         <Button onClick={() => setOverlay({ kind: "journal" })}>Журнал кампании</Button></div>
     </Dialog>}
 
-    {activeOverlay?.kind === "council" && <Council realm={realm} send={session.send} close={() => setOverlay(null)} target={activeOverlay.id} />}
+    {activeOverlay?.kind === "council" && <Council realm={realm} send={session.send} close={() => setOverlay(null)} target={activeOverlay.id} notice={session.notice} />}
+    {activeOverlay?.kind === "dynasty" && <Dynasty realm={realm} close={() => setOverlay(null)} />}
     {focusedHero && <Commander hero={focusedHero} realm={realm} send={session.send} close={() => setOverlay(null)} />}
     {serviceCity && <CityServices realm={realm} city={serviceCity} session={session} close={() => setOverlay(null)} />}
     {roster && <GroupRoster group={roster} realm={realm} session={session} close={() => setOverlay(null)}
@@ -828,6 +832,7 @@ export function RealmView({ realm, session, settings, toggle }: {
         {!!treasury.supportGold && <div><dt>Поддержка малых держав</dt><dd>+{treasury.supportGold} золота · +{treasury.supportReserves ?? 0} рез.</dd></div>}
         <div><dt>Рейсы</dt><dd>+{treasury.portIncome}</dd></div>
         <div><dt>Торговый договор</dt><dd>+{treasury.treatyIncome}</dd></div><div><dt>Содержание армии</dt><dd>−{treasury.landUpkeep}</dd></div>
+        {!!treasury.tributePaid && <div><dt>Выплаты по договорам</dt><dd>−{treasury.tributePaid}</dd></div>}
         <div><dt>Содержание флота</dt><dd>−{treasury.fleetUpkeep}</dd></div><div><dt>Золото</dt><dd>{treasury.net >= 0 ? "+" : ""}{treasury.net}</dd></div>
         <div><dt>Резервы</dt><dd>+{treasury.reserves}</dd></div>
       </dl>
@@ -836,6 +841,8 @@ export function RealmView({ realm, session, settings, toggle }: {
           <dt>{commodityNames[commodity]}</dt>
           <dd>{provinceStock(player)[commodity]}{treasury.production ? ` · +${treasury.production[commodity]} за ход` : ""}</dd>
         </div>)}
+        {!!treasury.foodUse && <div><dt>Расход еды городами</dt><dd>−{treasury.foodUse}</dd></div>}
+        {!!treasury.foodShortage && <div><dt>Нехватка еды</dt><dd>{treasury.foodShortage}</dd></div>}
       </dl>}
       {incomeView === "previous" && treasury.voyages?.map((voyage) => <p key={voyage.portId}>
         {provinceName(voyage.portId)} · {voyage.income ? `+${voyage.income} золота` : "Рейс не оплачен"}
@@ -892,5 +899,6 @@ export function RealmView({ realm, session, settings, toggle }: {
 
 function dockStatus(voyage: { income: number; reason: string } | null, port: boolean) {
   if (!port) return null;
-  return <div><dt>Рейс</dt><dd>{voyage?.income ? `+${voyage.income} золота` : voyage?.reason === "blockade" ? "Блокада" : "Путь закрыт"}</dd></div>;
+  return <div><dt>Рейс</dt><dd>{voyage?.income ? `+${voyage.income} золота` : voyage?.reason === "blockade" ? "Блокада"
+    : voyage?.reason === "damaged" ? "Причал повреждён" : "Путь закрыт"}</dd></div>;
 }
