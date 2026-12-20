@@ -12,6 +12,8 @@ export interface BoardMarker {
   id: string;
   point: Point;
   label?: string;
+  /** A displaced tactical label could point to a different side of a wall. */
+  labelAnchor?: 'above' | 'center';
   color: string;
   kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'agent' | 'structure';
   faction?: number | null;

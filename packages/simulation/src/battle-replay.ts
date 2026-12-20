@@ -67,10 +67,14 @@ function matches<T>(actual: T, expected: T): boolean {
 
 function landMatches({ state, ending }: LandReplay): boolean {
   const units = (battle: BattleState) => battle.units.map(({ id, strength, morale, shield, position, routed, supplies, construction,
-    wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId }) =>
-    [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId]);
+    wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied }) =>
+    [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied]);
   const checkpoints = (battle: BattleState) => battle.logs.filter(({ type }) =>
     type === 'gate-open' || type === 'ladder-ready' || type === 'reinforcement-arrived');
+  const alliedOrders = (battle: BattleState) => {
+    const alliedIds = new Set(battle.units.filter(({ allied }) => allied).map(({ id }) => id));
+    return battle.logs.filter((event) => event.type === 'order' && alliedIds.has(event.unitId));
+  };
   return matches(state.result, ending.result) && state.gateStrength === ending.gateStrength && state.courtyardTicks === ending.courtyardTicks
     && matches(state.gateStrengths ?? {}, ending.gateStrengths ?? {})
     && matches(state.structures ?? [], ending.structures ?? [])
@@ -79,6 +83,7 @@ function landMatches({ state, ending }: LandReplay): boolean {
     && matches(state.unavailableReinforcements ?? [], ending.unavailableReinforcements ?? [])
     && matches(state.reinforcementGraceSince ?? {}, ending.reinforcementGraceSince ?? {})
     && matches(checkpoints(state), checkpoints(ending))
+    && matches(alliedOrders(state), alliedOrders(ending))
     && matches(units(state), units(ending));
 }
 
@@ -105,7 +110,7 @@ function settleReplay(replay: BattleReplaySession): void {
 function queueLandCommand(replay: LandReplay, event: LandOrderEvent): boolean {
   if (event.path) {
     replay.state.pending.push({ unitId: event.unitId, order: event.order, destination: event.destination ?? null, path: [...event.path],
-      ...(event.groupMove ? { groupMove: true } : {}) });
+      ...(event.groupMove ? { groupMove: true } : {}), ...(event.ai ? { ai: true } : {}) });
     return true;
   }
   const oldGateTransition = event.order.type === 'move' && replay.state.gateStrength === 0
@@ -130,7 +135,7 @@ export function stepBattleReplay(replay: BattleReplaySession): BattleReplaySessi
       if (!queueLandCommand(replay, replay.commands[replay.cursor])) replay.rejected = true;
       replay.cursor++;
     }
-    stepBattle(replay.state, replay.terrain, []);
+    stepBattle(replay.state, replay.terrain, [], { replay: true });
   } else {
     while (replay.commands[replay.cursor]?.tick === tick) {
       if (!queueNavalCommand(replay, replay.commands[replay.cursor])) replay.rejected = true;

@@ -200,7 +200,7 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
             <div className="diplomacy-war-report">
               <h3><Icon name="sword" /> Последствия войны</h3>
               <ul><li>Гостевые армии покинут чужие владения.</li>
-                <li>Защищающаяся держава получит право призвать союзника.</li>
+                <li>Защитник сможет призвать союзника. Если тот вступит в войну, его ближайшие армии смогут прийти на помощь.</li>
                 {!!(pair?.treaties.length || compacts.length) && <li>Договоры и выплаты прекратятся. Нарушение обязательств ухудшит отношения и снизит честь.</li>}
               </ul>
               <DiplomaticNotice warning>{notice}</DiplomaticNotice>

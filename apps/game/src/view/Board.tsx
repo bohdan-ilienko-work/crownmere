@@ -635,9 +635,13 @@ class BoardView {
     return [x, y];
   }
 
-  private labelPosition(marker: BoardMarker): Point {
+  private labelPosition(marker: BoardMarker, labelHeight: number): Point {
     const position = this.actors.positionOf(marker);
     const ground = marker.kind === 'fleet' ? 0 : this.groundHeight(position);
+    if (marker.labelAnchor) {
+      const [x, y] = this.pixelAt(position, ground + (marker.elevation ?? 0));
+      return [x, marker.labelAnchor === 'above' ? y - labelHeight - 6 : y - labelHeight / 2];
+    }
     const height = marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : marker.annotation && marker.prominent ? 5 : 0;
     const point = this.pixelAt(position, ground + height + (marker.elevation ?? 0));
     if (marker.kind === 'army' || marker.kind === 'gate') return [point[0], point[1] - 9];
@@ -652,12 +656,12 @@ class BoardView {
       return label ? [{ marker, label, width: label.offsetWidth, height: label.offsetHeight }] : [];
     }).sort((a, b) => labelPriority(b.marker) - labelPriority(a.marker));
     for (const { marker, label, width, height } of labels) {
-      const [x, y] = this.labelPosition(marker);
+      const [x, y] = this.labelPosition(marker, height);
       const type = marker.kind === 'city' ? cityTypes.get(marker.id) : undefined;
       const hasDetail = marker.annotation ? this.worldWidth < 158 || marker.prominent
         : this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.prominent || marker.selected;
       const inFrame = x >= 0 && x <= this.width && y >= -6 && y < this.height;
-      const box = inFrame && hasDetail ? this.placeLabel(x, y, width, height, marker.kind) : undefined;
+      const box = inFrame && hasDetail ? this.placeLabel(x, y, width, height, marker) : undefined;
       label.style.visibility = box ? 'visible' : 'hidden';
       if (!box) continue;
       label.style.transform = `translate(${box.x}px, ${box.y}px)`;
@@ -665,10 +669,10 @@ class BoardView {
     }
   }
 
-  private placeLabel(x: number, y: number, width: number, height: number, kind: BoardMarker['kind']) {
+  private placeLabel(x: number, y: number, width: number, height: number, marker: BoardMarker) {
     if (width > this.width - 8 || height > this.height - 8) return undefined;
     const distance = height + 5;
-    const offsets = kind === 'landmark' ? [0, distance, -distance] : [0, -distance, distance, -2 * distance];
+    const offsets = marker.labelAnchor ? [0] : marker.kind === 'landmark' ? [0, distance, -distance] : [0, -distance, distance, -2 * distance];
     const left = Math.round(Math.max(4, Math.min(this.width - width - 4, x - width / 2)));
     const placed = [...this.placedLabels.values()];
     for (const offset of offsets) {

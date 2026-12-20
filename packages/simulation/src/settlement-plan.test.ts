@@ -8,8 +8,9 @@ import { districtTypes, initialCityDevelopment } from './realm-development';
 import type { CityDevelopment, DistrictType } from './realm-development';
 import { prepareRealmLandBattle } from './realm-land';
 import { ringContains, ringDistance, wallSegmentDistance } from './settlement-fortifications';
-import { planSettlement, settlementBlocksSight, settlementElevation, settlementElevationBounds, settlementLaneAt,
-  settlementObstructs, tacticalSettlementTerrain } from './settlement-plan';
+import { planSettlement, settlementBlocksSight, settlementElevation, settlementElevationBounds, settlementHasInnerWall,
+  settlementLaneAt, settlementObstructs, settlementWallHeight, settlementWallMaterial, tacticalSettlementTerrain } from './settlement-plan';
+import type { SettlementPlan } from './settlement-plan';
 
 const mature: CityDevelopment = {
   level: 6, marketLevel: 2, districts: Object.fromEntries(districtTypes.map((district) => [district, 3])) as Record<DistrictType, number>, project: null,
@@ -31,6 +32,70 @@ function rectangleArea(ring: readonly Point[]): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1]) * Math.hypot(b[0] - c[0], b[1] - c[1]);
 }
 
+function checkKeep(plan: SettlementPlan) {
+  const { cityId, fortifications, buildings, citadel, objective } = plan;
+  const halls = buildings.filter(({ kind }) => kind === 'hall');
+  expect(halls, cityId).toHaveLength(1);
+  const corners = halls[0].footprint;
+  expect(contains(citadel.origin, corners), cityId).toBe(true);
+  expect(settlementObstructs(plan, objective), cityId).toBe(false);
+  for (const { perimeter, height, id, material } of fortifications!.layers!) {
+    expect(material, cityId).toBe(settlementWallMaterial(cityId, plan.level, fortifications!.rank, id));
+    expect(ringContains(objective, perimeter), cityId).toBe(true);
+    expect(citadel.terraces.flat().every((p) => ringContains(p, perimeter)), cityId).toBe(true);
+    for (const [i, start] of corners.entries()) {
+      for (const t of [0, 0.25, 0.5, 0.75]) {
+        const point = middle(start, corners[(i + 1) % corners.length], t);
+        expect(ringContains(point, perimeter) && ringDistance(point, perimeter) > 0.65, cityId).toBe(true);
+      }
+    }
+    const edges = plan.siege!.walls!.filter((wall) => wall.layer === id);
+    expect(edges.every((edge) => edge.height === height), cityId).toBe(true);
+    for (const station of plan.siege!.wallPositions) {
+      if (edges.some((edge) => edge.id === station.wallId)) expect(station.elevation, cityId).toBe(height);
+    }
+  }
+}
+
+it('keeps the willow port citadel behind the palisade as the court grows and the walls change material', () => {
+  for (let level = 1; level <= 6; level++) {
+    for (const walls of [0, 1, 2, 3]) {
+      const plan = planSettlement({ id: 'P03', development: { level, districts: { walls }, project: null } });
+      checkKeep(plan);
+      expect(plan.port).toBeDefined();
+      if (level <= 2 && !walls) expect(plan.fortifications!.layers![0].material).toBe('palisade');
+    }
+  }
+}, 15_000);
+
+it('shrinks a coastal ward when the angled wall grazes the water between terrain samples', () => {
+  const plan = planSettlement({ id: 'P17', development: { level: 4, districts: { walls: 1 }, project: null } });
+  checkKeep(plan);
+  expect(plan.siege?.walls?.length).toBeGreaterThan(4);
+  for (const { from, to } of plan.siege!.walls!) {
+    const steps = Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) * 3);
+    for (let i = 0; i <= steps; i++) {
+      expect(Number.isFinite(landCost(middle(from, to, i / steps), { ignoreCourtyards: true }))).toBe(true);
+    }
+  }
+});
+
+it('varies the rings independently of one another and respects the actual coastal footprint', () => {
+  const rings = (id: string, walls: number) => {
+    const city = { id, development: { ...mature, districts: { walls } } };
+    const plan = planSettlement(city);
+    checkKeep(plan);
+    expect(settlementHasInnerWall(city)).toBe(plan.fortifications!.layers!.length > 1);
+    return plan.fortifications!.layers!.map(({ material }) => material);
+  };
+  expect(rings('P10', 2)).toEqual(['timber', 'timber']);
+  expect(rings('P10', 3)).toEqual(['timber', 'stone']);
+  expect(rings('P11', 3)).toEqual(['stone', 'stone']);
+  expect(rings('P05', 2)).toEqual(['timber']);
+  expect(settlementWallHeight(2, 0, 'palisade')).toBeLessThan(settlementWallHeight(2, 0, 'timber'));
+  expect(settlementWallHeight(2, 0, 'timber')).toBeLessThan(settlementWallHeight(2, 0, 'stone'));
+});
+
 it('fits every fully developed settlement inside its local battlefield, with dry districts and open streets', () => {
   const profiles = new Set<string>();
   for (const city of atlas.provinces) {
@@ -39,7 +104,8 @@ it('fits every fully developed settlement inside its local battlefield, with dry
     profiles.add(plan.profile);
     expect(plan.districts.map(({ kind }) => kind), city.id).toEqual(districtTypes.filter((kind) => kind !== 'walls'));
     expect(plan.districts.every(({ rank }) => rank === 3), city.id).toBe(true);
-    expect(plan.buildings.some(({ kind }) => kind === 'hall'), city.id).toBe(true);
+    checkKeep(plan);
+    expect(settlementHasInnerWall({ id: city.id, development: mature }), city.id).toBe(plan.fortifications!.layers!.length > 1);
     expect(plan.buildings.some(({ kind }) => kind === 'walls'), city.id).toBe(false);
     expect(plan.markets, city.id).toHaveLength(1);
     expect(plan.markets[0].buildingIds.length, city.id).toBeGreaterThanOrEqual(5);
@@ -103,7 +169,9 @@ it('fits every fully developed settlement inside its local battlefield, with dry
 
 it('gives each initial settlement a usable ladder site on its actual wall', () => {
   for (const city of atlas.provinces) {
-    const { siege } = planSettlement(city);
+    const plan = planSettlement(city);
+    checkKeep(plan);
+    const { siege } = plan;
     const ladder = siege?.entries.find(({ kind }) => kind === 'ladder');
     expect(ladder, city.id).toBeDefined();
     const wall = siege!.walls!.find(({ id }) => id === ladder!.wallId)!;

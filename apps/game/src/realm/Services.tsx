@@ -4,6 +4,7 @@ import {
   cityMarketLevel, cityPortCapacity, cityPortCondition, cityPortLevel, cityUniqueDistrict, cityProduction, cityProjectName, cityProjectQuote, cityProjectResultLabel, cityProvision,
   cityRecruitQuote, cityRecruitmentRequirement, cityWeatherNames, commodityNames, districtTypes, fleetDockedAt,
   heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, provinceCommodities, provinceStock, realmRecruitKinds, realmRecruitOptions,
+  settlementWallMaterial, settlementWallNames,
 } from "@crownmere/simulation";
 import type { CityProjectRequest, Fleet, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState, ShipKind, TradeDirection } from "@crownmere/simulation";
 import { Icon } from "../icons";
@@ -35,6 +36,7 @@ function ProjectChoice({ city, owner, session, blocked, request }: {
   const name = request.kind === "level" ? "Город и цитадель" : cityProjectName(city.id, request);
   const quote = cityProjectQuote(city, request);
   const missing = quote && owner && !canAffordCityProject(owner, quote);
+  const nextWall = key === "walls" && quote && settlementWallMaterial(city.id, development.level, quote.target, "outer");
   const tier = request.kind === "repair-port" ? `${level}% → 100%`
     : quote && level ? `${level} → ${quote.target}` : `ур. ${quote?.target ?? level}`;
   return <Button disabled={!quote || !!quote.reason || !!missing || blocked || !owner || !!development.project}
@@ -45,6 +47,7 @@ function ProjectChoice({ city, owner, session, blocked, request }: {
         : "Достигнут максимальный уровень."}</small>
       {request.kind === "unique" && <small>Особый район · {cityUniqueDistrict(city).detail}</small>}
       {request.kind === "market" && <small>Доход и объём торговых сделок растут с уровнем рынка.</small>}
+      {nextWall && <small>После улучшения · {settlementWallNames[nextWall]}</small>}
       {request.kind === "port" && <small>Расширяет причалы и увеличивает доход от открытых рейсов.</small>}
       {request.kind === "level" && !!quote && <small>Расширяет цитадель и открывает новые кварталы.</small>}
       {request.kind === "irrigation" && !!quote && <small>Повышает урожай, ускоряет рост и смягчает засуху.</small>}
@@ -60,6 +63,7 @@ function ConstructionServices({ city, owner, session, blocked }: {
   const { project } = development;
   const production = cityProduction(city);
   const fort = cityFortification(city);
+  const outerWall = settlementWallMaterial(city.id, development.level, development.districts.walls ?? 0, "outer");
   const provision = cityProvision(city);
   const dock = atlas.provinces.find(({ id }) => id === city.id)?.dock;
   const projects = [...cityProjects];
@@ -75,7 +79,8 @@ function ConstructionServices({ city, owner, session, blocked }: {
         : <><progress aria-label="Рост города" value={provision.growth} max={100} /> {provision.growth}%</>}</dd></div>
       {dock && <div><dt>Порт · ур. {cityPortLevel(city)}</dt><dd>Причал {cityPortCondition(city)}%</dd></div>}
       <div><dt>Гарнизон</dt><dd>{city.garrison.length} отр.{fort.garrisonShield ? ` · защита +${fort.garrisonShield} каждому` : ""}</dd></div>
-      {fort.gateProtection > 0 && <div><dt>Стены</dt><dd>−{fort.siegeResistance} урона за ход осады · −{Math.round(fort.gateProtection * 100)}% урона воротам при штурме</dd></div>}
+      <div><dt>Внешние укрепления</dt><dd>{settlementWallNames[outerWall]}</dd></div>
+      {fort.gateProtection > 0 && <div><dt>Защита ворот</dt><dd>−{fort.siegeResistance} урона за ход осады · −{Math.round(fort.gateProtection * 100)}% урона воротам при штурме</dd></div>}
     </dl>
     {provision.weather && <p>{cityWeatherNames[provision.weather]}.</p>}
     {provision.hunger > 0 && <p role="status">Голод. Нужны запасы продовольствия.</p>}

@@ -4,7 +4,7 @@ import { BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, createBattle, landUnitCanFight,
 import type { BattleReinforcement, BattleSpec, BattleTerrain, BattleUnitSpec } from './battle';
 import { BATTLE_FRONT_GATE, findBattleRoute, insideBattleCourt } from './battle-navigation';
 import { footprintFits } from './battle-placement';
-import { canEnterLand, diplomaticStatus } from './diplomacy';
+import { canEnterLand, diplomaticStatus, getDiplomaticPair, treatyPartner } from './diplomacy';
 import { heroBattleEffects, heroForGroup } from './heroes';
 import { realmArmySupport } from './realm-agents';
 import { cityFortification } from './realm-development';
@@ -389,18 +389,37 @@ function reinforcementEntries(encounter: RealmLandEncounter, source: Point, coun
   return result;
 }
 
+// A defensive pact grants local relief through the beneficiary's land, not
+// general passage. An alliance must never silently break peace with a third
+// party. Unclaimed towns have no treaty obligations.
+function reliefPartner(state: RealmState, principal: number | null, enemy: number | null): number | undefined {
+  if (principal === null) return;
+  const ally = treatyPartner(state.diplomacy, principal, 'alliance');
+  if (ally === undefined || ally === enemy || realmFaction(state, ally)?.eliminated !== false
+    || !atWar(state, ally, enemy)) return;
+  const pair = getDiplomaticPair(state.diplomacy, principal, ally);
+  if (pair?.status !== 'peace' || !pair.treaties.some(({ kind, terminatesAfter }) =>
+    kind === 'alliance' && (terminatesAfter ?? Infinity) >= state.round)) return;
+  return ally;
+}
+
 function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter): BattleReinforcement[] {
   const { attackerId, defenderId, attackerFaction, defenderFaction, point, battle } = encounter;
   const occupied = battle.units.map(({ position }) => position);
+  const attackerAlly = reliefPartner(state, attackerFaction, defenderFaction);
+  const defenderAlly = reliefPartner(state, defenderFaction, attackerFaction);
   const waves: BattleReinforcement[] = [];
   for (const army of state.armies) {
     if (army.id === attackerId || army.id === defenderId || !realmArmyOnLand(army) || army.retreated
-      || army.cityId || army.siegeCityId || (army.faction !== attackerFaction && army.faction !== defenderFaction)
-      || distance(army.position, point) > REINFORCEMENT_RANGE) continue;
+      || army.cityId || army.siegeCityId || distance(army.position, point) > REINFORCEMENT_RANGE) continue;
+    const attacking = army.faction === attackerFaction || army.faction === attackerAlly;
+    if (!attacking && army.faction !== defenderFaction && army.faction !== defenderAlly) continue;
+    const principal = attacking ? attackerFaction : defenderFaction;
+    const allied = army.faction !== principal;
     const troops = army.units.filter(({ strength }) => strength > 0);
     if (!troops.some(({ kind }) => landUnitCanFight(kind))) continue;
-    const attacking = army.faction === attackerFaction;
-    const route = authorizedRealmRoute(state, army.faction, army.position, point, attacking ? defenderFaction ?? undefined : attackerFaction);
+    const passage = allied ? principal : attacking ? defenderFaction : attackerFaction;
+    const route = authorizedRealmRoute(state, army.faction, army.position, point, passage ?? undefined);
     if (!route || route.cost > MAX_RELIEF_COST) continue;
     const side = attacking ? 'attacker' : 'defender';
     const hero = heroForGroup(state.heroes, army.id);
@@ -410,7 +429,7 @@ function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter):
     occupied.push(...positions);
     const morale = realmArmySupport(state, army.id).morale;
     const effects = (strength: number, baseMorale: number) => heroBattleEffects(hero, {
-      strength, morale: baseMorale + morale, defendingHome: !attacking && encounter.mode === 'assault',
+      strength, morale: baseMorale + morale, defendingHome: !allied && !attacking && encounter.mode === 'assault',
     });
     const units: BattleUnitSpec[] = troops.map((unit, i) => ({
       ...unit, side, position: positions[i], facing: direction(positions[i], battle.meeting!),
@@ -424,7 +443,8 @@ function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter):
         ...effects(100, BATTLE_COMMANDER_GUARD.morale) });
     }
     const seconds = 6 + Math.ceil(route.cost * 0.55);
-    waves.push({ armyId: army.id, name: hero?.name ?? 'Резерв', side, arrivalTick: seconds * (1000 / BATTLE_TICK_MS), units });
+    waves.push({ armyId: army.id, name: hero?.name ?? 'Резерв', side, faction: army.faction,
+      ...(allied ? { allied: true } : {}), arrivalTick: seconds * (1000 / BATTLE_TICK_MS), units });
   }
   return waves.sort((a, b) => a.arrivalTick - b.arrivalTick || a.armyId.localeCompare(b.armyId));
 }
@@ -495,6 +515,8 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
       if (!state.tutorial) {
         const reserves = enlistReinforcements(state, encounter);
         if (reserves.length) battle.reinforcements = reserves;
+        const invitation = reserves.find(({ allied, faction }) => allied && faction === state.player);
+        if (invitation) encounter.playerReliefSide = invitation.side;
       }
       return encounter;
     }

@@ -1,5 +1,5 @@
 import type { BattleWindow, LandRoute, Point, Province } from './atlas';
-import type { BattleSpec, BattleState, LandUnitKind } from './battle';
+import type { BattleSide, BattleSpec, BattleState, LandUnitKind } from './battle';
 import { canEnterLand, diplomaticStatus } from './diplomacy';
 import type { Agreement, DiplomacyState, PeaceTreaty } from './diplomacy';
 import type { HeroBranch, HeroRoster } from './heroes';
@@ -167,6 +167,8 @@ export interface RealmLandEncounter {
   point: Point;
   field: BattleWindow;
   battle: BattleSpec;
+  /** The player's armies may assist a battle led by two other factions. */
+  playerReliefSide?: BattleSide;
   attackerPosition: Point;
   defenderPosition: Point;
   canRetreat: Point[];
@@ -256,7 +258,7 @@ export type RealmAction = RealmAgentAction
   | { type: 'refill'; cityId: string; unitId: string }
   | { type: 'disband'; unitIds: string[] }
   | { type: 'transfer'; armyId: string; unitIds: string[]; targetArmyId?: string; target?: Point; replacementCommander?: string }
-  | { type: 'answer-battle'; choice: 'manual' | 'auto' | 'retreat'; target?: Point }
+  | { type: 'answer-battle'; choice: 'manual' | 'auto' | 'retreat' | 'decline-relief'; target?: Point }
   | { type: 'apply-land-battle'; battle: BattleState }
   | { type: 'apply-naval-battle'; result: NavalBattleResult; stayAtPort?: boolean }
   | { type: 'dismiss-report' }

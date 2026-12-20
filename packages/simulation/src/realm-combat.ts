@@ -1,4 +1,4 @@
-import type { Point } from './atlas';
+import { atlas, type Point } from './atlas';
 import { autoResolveBattle, landUnitCanFight } from './battle';
 import type { BattleState } from './battle';
 import { BATTLE_FRONT_GATE } from './battle-navigation';
@@ -12,7 +12,7 @@ import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGar
   realmPorts, relocateRealmPortFleet, removeRealmArmy, removeRealmFleet } from './realm-turn';
 import { synchronizeRealmCargo } from './realm-transport';
 import { BOT_NAVAL_RETRY_TURNS } from './realm-model';
-import type { RealmArmy, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
+import type { RealmAction, RealmArmy, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective } from './realm-objective';
 import { cityFieldCapacity } from './realm-development';
 import { realmEventWitnesses } from './realm-intel';
@@ -194,17 +194,27 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
     const takeover = attackerSurvives ? attacker : reinforcements.find(({ army, side }) => side === 'attacker'
       && army.faction === pending.attackerFaction && state.armies.some(({ id }) => id === army.id))?.army;
     if (takeover) captureRealmCity(state, city, takeover, pending.id);
+    // A surviving ally can win the objective, but never becomes the new
+    // owner or gets merged into the beneficiary's garrison.
+    else if (reinforcements.some(({ side, army }) => side === 'attacker' && state.armies.includes(army))) {
+      transferRealmCity(state, city, pending.attackerFaction, pending.id);
+    }
   }
   if (pending.mode === 'sortie' && won && city) city.siegeArmyId = null;
   const winner = won ? pending.attackerFaction : pending.defenderFaction;
-  if (pending.attackerFaction === state.player || pending.defenderFaction === state.player) {
+  if (pending.attackerFaction === state.player || pending.defenderFaction === state.player || pending.playerReliefSide) {
     const reinforced = reinforcements.flatMap(({ arrived }) => arrived.filter(({ commander }) => !commander));
     const remaining = Object.fromEntries([...formations, ...reinforced].map((unit) => [unit.id, after(unit)]));
     state.report = { id: pending.id, kind: 'land', winner, reason: result.reason, ticks: result.tick, remaining, cityId: city?.id };
   }
   state.applied.push(pending.id);
-  noteRealm(state, 'battle', `Сухопутная встреча завершена${city ? ` · ${province(city.id).name}` : ''}.`, winner,
-    realmEventWitnesses(state, pending.point, pending.attackerFaction, pending.defenderFaction));
+  const helpers = new Set(reinforcements.map(({ army }) => army.faction));
+  helpers.delete(pending.attackerFaction);
+  if (pending.defenderFaction !== null) helpers.delete(pending.defenderFaction);
+  const witnesses = realmEventWitnesses(state, pending.point, pending.attackerFaction, pending.defenderFaction, ...helpers);
+  const support = [...helpers].map((id) => atlas.factions.find((faction) => faction.id === id)?.name);
+  const summary = support.length ? ` Подкрепления союзников — ${support.join(', ')}.` : '';
+  noteRealm(state, 'battle', `Сухопутная встреча завершена${city ? ` · ${province(city.id).name}` : ''}.${summary}`, winner, witnesses);
 }
 
 export function applyRealmLandResult(state: RealmState, battle: BattleState): string | undefined {
@@ -225,8 +235,8 @@ function botRetreats(state: RealmState, pending: RealmLandEncounter): boolean {
     const protectsCity = state.cities.some((city) => city.owner === army.faction && distance(province(city.id).gate, army.position) <= 24);
     if (protectsCity) return false;
   }
-  const supporting = (pending.battle.reinforcements ?? []).filter(({ armyId }) =>
-    visible.has(armyId) || state.armies.some(({ id, faction }) => id === armyId && faction === army.faction));
+  const supporting = (pending.battle.reinforcements ?? []).filter(({ armyId, side }) =>
+    side === 'defender' || visible.has(armyId));
   const combatStrength = (side: 'attacker' | 'defender') => [
     ...pending.battle.units.filter((unit) => unit.side === side),
     ...supporting.filter((group) => group.side === side).flatMap(({ units }) => units),
@@ -253,7 +263,7 @@ export function enterRealmLandBattle(state: RealmState, attacker: RealmArmy, mod
   state.serial++;
   attacker.movement -= 10;
   if (botRetreats(state, pending)) return;
-  if (pending.attackerFaction === state.player || pending.defenderFaction === state.player) {
+  if (pending.attackerFaction === state.player || pending.defenderFaction === state.player || pending.playerReliefSide) {
     if (pending.defenderFaction !== state.player) pending.canRetreat = [];
     state.pending = pending;
     state.phase = 'interruption';
@@ -373,9 +383,22 @@ function freePortAfterRetreat(state: RealmState, attackerId: string, portId?: st
   noteRealmBlockade(state, blockade, `retreat-${state.serial}`);
 }
 
-export function answerRealmBattle(state: RealmState, choice: 'manual' | 'auto' | 'retreat', target?: Point): string | undefined {
+export function answerRealmBattle(state: RealmState, choice: Extract<RealmAction, { type: 'answer-battle' }>['choice'], target?: Point): string | undefined {
   const pending = state.pending;
   if (!pending || pending.phase !== 'choice') return 'Нет встречи, ожидающей решения.';
+  if (choice === 'decline-relief') {
+    if (pending.kind !== 'land' || !pending.playerReliefSide) return 'Нет запроса о помощи.';
+    delete pending.playerReliefSide;
+    pending.battle.reinforcements = pending.battle.reinforcements?.filter(({ faction }) => faction !== state.player);
+    state.pending = null;
+    state.phase = 'orders';
+    if (!botRetreats(state, pending)) {
+      pending.phase = 'auto';
+      finishRealmLandResult(state, pending, autoResolveBattle(pending.battle, realmBattleTerrain(pending)));
+    }
+    return;
+  }
+  if (pending.kind === 'land' && pending.playerReliefSide && choice !== 'auto') return 'Помощью союзнику командует ИИ.';
   const defender = pending.kind === 'land' ? state.armies.find(({ id }) => id === pending.defenderId)
     : state.fleets.find(({ id }) => id === pending.defenderId);
   if (choice === 'retreat') {

@@ -393,12 +393,35 @@
   display: flex; gap: 10px; align-items: center; padding: 8px 10px; margin-bottom: 5px;
   color: #f3d099; background: #d3a45712; border-left: 2px solid #ba924c;
 }
-.combat-relief-row span { display: grid; flex: 1; }
+.combat-relief-row > span:not(.crest) { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .combat-relief-row small { color: var(--hint); }
-.combat-relief { pointer-events: auto; text-align: left; color: #fce1a1; border-color: #b09360; max-width: 134px; }
-.combat-relief b { display: flex; align-items: center; gap: 5px; }
-.combat-relief svg { width: 14px; height: 14px; }
-.combat-relief span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.combat-relief-row[data-allied] { color: #dce5b5; border-color: #9faf75; background: #adbe6816; }
+.combat-relief-row > b { white-space: nowrap; font-size: .88em; }
+.combat-relief-stack {
+  display: grid; gap: 4px; min-width: 0; width: min(174px, 42vw); max-height: min(36dvh, 154px);
+  overflow: auto; overscroll-behavior: contain; pointer-events: auto; scrollbar-width: thin;
+}
+.combat-relief-stack:has(.combat-relief-roster) { max-height: min(50dvh, 194px); }
+.combat-relief-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px; }
+.combat-relief {
+  grid-template-columns: 19px minmax(0, 1fr); align-items: center; width: 100%; gap: 5px;
+  text-align: left; color: #fce1a1; border-color: #b09360; padding-inline: 5px;
+}
+.combat-relief[data-allied] { color: #e6edba; border-color: #a4af75; background: #203629f5; }
+.combat-relief > .crest, .combat-relief svg { width: 17px; height: 17px; font-size: 11px; }
+.combat-relief > span:not(.crest) { display: grid; gap: 2px; min-width: 0; }
+.combat-relief b, .combat-relief small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.combat-relief-roster-toggle { min-width: 44px; min-height: 44px; padding: 3px; border: 1px solid #9fa775; border-radius: 6px; background: #203629f5; color: #e6edba; font-size: .85rem; }
+.combat-relief-roster-toggle[aria-expanded=true] { background: #48553c; }
+.combat-relief-roster { grid-column: 1 / -1; display: grid; gap: 3px; margin: 0; padding: 4px; max-height: 142px; overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #9fa775 transparent;
+  list-style: none; background: #203629f5; border: 1px solid #819164; border-radius: 5px; }
+.combat-relief-roster li { display: flex; align-items: center; min-width: 0; gap: 5px; color: #e9e9cf; font-size: .72rem; }
+.combat-relief-roster li > .tactical-unit-avatar { width: 27px; height: 27px; flex: 0 0 27px; border-radius: 3px; }
+.combat-relief-roster li > span { display: grid; gap: 2px; }
+.combat-relief-roster small { color: #c4caad; }
+.combat-relief-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.combat-outcome-faction + .combat-outcome-faction { border-top: 1px solid var(--line); padding-top: 3px; }
 @media (max-width: 760px) {
-  .combat-relief { position: absolute; top: 54px; left: 0; }
+  .combat-top .combat-relief-stack { position: absolute; top: 54px; left: 0; }
 }

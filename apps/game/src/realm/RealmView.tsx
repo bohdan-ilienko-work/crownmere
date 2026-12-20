@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  atlas, availableSkills, calculateTrade, cityDevelopment, cityGateCapacity, cityProduction, commodityNames,
+  atlas, availableSkills, BATTLE_TICK_MS, calculateTrade, cityDevelopment, cityGateCapacity, cityProduction, commodityNames,
   diplomaticStatus, forecastRealmIncome, forecastRealmTrade, heroForGroup, imperialCapitalId, LAND_UNITS,
   NAVAL_SHIPS, nextRealmOpener, planRealmFleet, planRealmMarch, planRealmUnitMarch, realmCityYield, realmDiplomacyActor,
   planRealmAgentMarch, REALM_AGENT_RULES, realmAgentList, realmArmyLoyalty, realmCityLoyalty,
@@ -8,13 +8,13 @@ import {
   provinceCommodities, provinceSpecialty, provinceStock, realmCitiesIntel, realmSightAreas, realmVisibleLog,
   realmVictoryProvinces, realmVictoryRounds, tacticalToWorld, willowBridge, willowFord, worldIslands, worldTerrainVersion,
 } from "@crownmere/simulation";
-import type { Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simulation";
+import type { BattleReinforcement, Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simulation";
 import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon } from "../icons";
 import { UnitPortrait } from "./UnitPortrait";
 import { BATTLE_APPROACH_MS, Board } from "../view/Board";
 import type { BoardMarker, BoardSelection, CampaignCityProfile } from "../view/Board";
-import { CombatView, remainingTime } from "./CombatView";
+import { battleFaction, CombatView, friendlyBattleWaves, remainingTime } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { Commander, Council, IncomingCouncil } from "./Council";
 import { ForeignRelations } from "./ForeignRelations";
@@ -63,10 +63,14 @@ function retreatHeading(from: Point, to: Point) {
 }
 
 function locationFor(encounter: NonNullable<RealmState["pending"]>, player: number): CombatLocation {
+  const reliefSide = encounter.kind === "land" ? encounter.playerReliefSide : undefined;
+  const playerSide: CombatLocation["playerSide"] = reliefSide ?? (encounter.attackerFaction === player ? "attacker" : "defender");
   const view = {
     attacker: encounter.attackerFaction,
     defender: encounter.defenderFaction,
-    playerSide: (encounter.attackerFaction === player ? "attacker" : "defender") as CombatLocation["playerSide"],
+    playerSide,
+    playerFaction: player,
+    reliefOnly: Boolean(reliefSide),
   };
   if (encounter.kind === "naval") return {
     ...view, field: encounter.spec.field,
@@ -85,22 +89,48 @@ function outcome(combat: Combat, location: CombatLocation) {
   const won = result.winner === location.playerSide;
   const remaining = combat.kind === "land" ? combat.state.result?.units ?? {} : combat.state.result?.ships ?? {};
   const units = combat.kind === "land" ? [
-    ...combat.state.spec.units.map((unit) => ({ unit, reserve: "" })),
+    ...combat.state.spec.units.map((unit) => ({ unit, reserve: "", faction: unit.faction ?? battleFaction(unit.side, location), allied: !!unit.allied })),
     ...(combat.state.spec.reinforcements ?? []).flatMap((wave) => wave.units
-      .filter(({ id }) => Object.hasOwn(remaining, id)).map((unit) => ({ unit, reserve: wave.name + " · " }))),
-  ].map(({ unit, reserve }) => ({
+      .filter(({ id }) => Object.hasOwn(remaining, id)).map((unit) => ({ unit, reserve: wave.name + " · ",
+        faction: unit.faction ?? wave.faction ?? battleFaction(unit.side, location), allied: !!(unit.allied ?? wave.allied) }))),
+  ].map(({ unit, reserve, faction, allied }) => ({
     id: unit.id, name: reserve + (unit.commander ? `Охрана · ${unit.commander.name}` : LAND_UNITS[unit.kind].name),
-    side: unit.side, before: unit.strength,
+    side: unit.side, before: unit.strength, faction, allied,
   })) : combat.state.spec.ships.map((ship) => ({
     id: ship.id, name: NAVAL_SHIPS[ship.kind].name, side: ship.side, before: ship.condition,
+    faction: battleFaction(ship.side, location), allied: false,
   }));
+  const title = result.winner === null ? "Обе стороны потеряли флот" : location.reliefOnly
+    ? won ? "Союзник победил" : "Союзник уступил поле" : won ? "Победа" : "Поле осталось за противником";
   return {
-    won, title: result.winner === null ? "Обе стороны потеряли флот" : won ? "Победа" : "Поле осталось за противником",
+    won, title,
     reason: result.reason === "courtyard" && combat.kind === "land" && combat.state.spec.settlement
       ? "Цитадель удержана 10 секунд" : battleReasons[result.reason] ?? result.reason,
     elapsed: remainingTime(result.tick),
     units: units.map((unit) => ({ ...unit, remaining: remaining[unit.id] ?? 0 })),
   };
+}
+
+function resultFactionHeading(faction: number | null, allied: boolean, side: CombatLocation["playerSide"], location: CombatLocation) {
+  if (!allied) return factionName(faction);
+  if (location.reliefOnly && location.playerFaction === faction) return `${factionName(faction)} · Ваше подкрепление · ИИ`;
+  return `${factionName(faction)} · ${side === location.playerSide ? "Союзники" : "Союзники противника"} · ИИ`;
+}
+
+function ReliefBriefingRow({ wave, location, from }: { wave: BattleReinforcement; location: CombatLocation; from: Point }) {
+  const faction = wave.faction ?? battleFaction(wave.side, location);
+  const names = new Map<string, number>();
+  for (const unit of wave.units) {
+    const name = unit.commander ? "Личная охрана" : LAND_UNITS[unit.kind].name;
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  return <div className="combat-relief-row" data-allied={wave.allied || undefined}>
+    {wave.allied ? <Crest id={faction} /> : <Icon name="flag" />}
+    <span><b>{wave.name}{wave.allied ? ` · ${factionName(faction)} · ИИ` : ""}</b>
+      <small>{[...names].map(([name, count]) => `${name} ×${count}`).join(" · ")}</small>
+      <small>{retreatHeading(from, tacticalToWorld(wave.units[0].position, location.field))}</small>
+    </span><b>через {Math.ceil(wave.arrivalTick * BATTLE_TICK_MS / 1000)} с</b>
+  </div>;
 }
 
 const tutorialHints = {
@@ -450,11 +480,22 @@ export function RealmView({ realm, session, settings, toggle }: {
         } : undefined} />
       {combatOutcome && <Dialog title={combatOutcome.title} blocked wide>
         <p>{combatOutcome.reason} · {combatOutcome.elapsed}</p>
-        <div className="outcome-columns">{(["attacker", "defender"] as const).map((side) => <section key={side}>
-          <h3><Crest id={side === "attacker" ? location.attacker : location.defender} /> {factionName(side === "attacker" ? location.attacker : location.defender)}</h3>
-          <dl className="realm-data">{combatOutcome.units.filter((unit) => unit.side === side).map((unit) =>
-            <div key={unit.id}><dt>{unit.name}</dt><dd>{unit.before} → {unit.remaining}</dd></div>)}</dl>
-        </section>)}</div>
+        <div className="outcome-columns">{(["attacker", "defender"] as const).map((side) => {
+          const leader = battleFaction(side, location);
+          const byFaction = new Map<number | null, typeof combatOutcome.units>([[leader, []]]);
+          for (const unit of combatOutcome.units) {
+            if (unit.side !== side) continue;
+            const existing = byFaction.get(unit.faction);
+            if (existing) existing.push(unit);
+            else byFaction.set(unit.faction, [unit]);
+          }
+          return <section key={side} aria-label={side === "attacker" ? "Нападающие" : "Защитники"}>
+            {[...byFaction].map(([faction, units]) => <div key={faction ?? "neutral"} className="combat-outcome-faction">
+              <h3><Crest id={faction} /> {resultFactionHeading(faction, units.some(({ allied }) => allied), side, location)}</h3>
+              <dl className="realm-data">{units.map((unit) => <div key={unit.id}><dt>{unit.name}</dt><dd>{unit.before} → {unit.remaining}</dd></div>)}</dl>
+            </div>)}
+          </section>;
+        })}</div>
         <div className="action-stack">
           <Button primary onClick={() => { session.finish(); if (usedTutorialReplay) session.markHint("battle-accepted"); }}>Принять итог</Button>
           {usedTutorialReplay && <Button onClick={session.repeat}>Повторить с расстановки</Button>}
@@ -746,7 +787,18 @@ export function RealmView({ realm, session, settings, toggle }: {
       }}><span>Завершить ход</span><Icon name="arrow" /></Button>
     </footer>
 
-    {match && location && !combat && !approachingBattle && <Dialog title={location.label} blocked>
+    {match && location && !combat && !approachingBattle && (match.kind === "land" && match.playerReliefSide
+      ? <Dialog title="Помочь союзнику?" blocked>
+        <p><Crest id={battleFaction(location.playerSide, location)} /> {factionName(battleFaction(location.playerSide, location))} · {location.label}</p>
+        <p>Командование возьмёт ИИ. Участвующие армии потратят оставшийся ход и могут понести потери.</p>
+        {friendlyBattleWaves(match.battle, location).filter(({ faction }) => faction === realm.player).map((wave) =>
+          <ReliefBriefingRow key={wave.armyId} wave={wave} location={location} from={match.point} />)}
+        {session.notice && <p role="status">{session.notice}</p>}
+        <div className="action-stack">
+          <Button primary onClick={() => openBattle("auto")}>Отправить помощь <Icon name="flag" /></Button>
+          <Button onClick={() => session.send({ type: "answer-battle", choice: "decline-relief" })}>Остаться на месте</Button>
+        </div>
+      </Dialog> : <Dialog title={location.label} blocked>
       <p><Crest id={location.attacker} /> {factionName(location.attacker)} · <Crest id={location.defender} /> {factionName(location.defender)}</p>
       <p>{match.kind === "naval" ? "Удержите перевес в круге 20 секунд или выведите из строя флот противника."
         : match.mode === "assault" ? match.battle.siege?.walls?.length
@@ -761,12 +813,8 @@ export function RealmView({ realm, session, settings, toggle }: {
             : "Защищайте ворота и площадку у цитадели."
           : "Ворота отделяют двор от поля. После входа удерживайте двор 10 секунд."
           : "Поле получает сторона, у которой остались боеспособные отряды."}</p>
-      {match.kind === "land" && match.battle.reinforcements?.filter((wave) => wave.side === location.playerSide).map((wave) =>
-        <div className="combat-relief-row" key={wave.armyId}>
-          <Icon name="flag" /><span><b>Подкрепление · {wave.name}</b>
-            <small>{wave.units.length} отр. · {retreatHeading(match.point, tacticalToWorld(wave.units[0].position, match.field))}</small>
-          </span><b>через {Math.ceil(wave.arrivalTick / 20)} с</b>
-        </div>)}
+      {match.kind === "land" && friendlyBattleWaves(match.battle, location).map((wave) =>
+        <ReliefBriefingRow key={wave.armyId} wave={wave} location={location} from={match.point} />)}
       {session.notice && <p role="status">{session.notice}</p>}
       <div className="action-stack">
         <Button primary onClick={() => openBattle("manual")}>Ручной бой <Icon name="sword" /></Button>
@@ -782,7 +830,7 @@ export function RealmView({ realm, session, settings, toggle }: {
           onClick={() => session.send({ type: "answer-battle", choice: "retreat", target: match.canRetreat[retreatIndex] ?? match.canRetreat[0] })}>Отойти</Button>}
         {match.defenderFaction === realm.player && !match.canRetreat.length && <small>Путь закрыт или право отхода уже использовано.</small>}
       </div>
-    </Dialog>}
+    </Dialog>)}
 
     <IncomingCouncil realm={realm} send={session.send} notice={session.notice} />
     {realm.phase === "deficit" && realm.turn === realm.player && <Deficit realm={realm} session={session} />}

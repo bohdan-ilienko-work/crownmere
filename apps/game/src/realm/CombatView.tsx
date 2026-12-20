@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
-  atlas, battleLadderQuote, battleUnitCanAct, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS, BATTLE_ENGINEER_SUPPLIES,
-  BATTLE_TICK_MS, COURTYARD_RADIUS, LAND_UNITS, landUnitCanClimb, landUnitCanUseWall, landUnitIsCavalry, NAVAL_SHIPS, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
+  atlas, battleLadderQuote, battleUnitCanAct, battleUnitCanReceiveOrders, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS,
+  BATTLE_ENGINEER_SUPPLIES, BATTLE_TICK_MS, COURTYARD_RADIUS, LAND_UNITS, landUnitCanClimb, landUnitCanUseWall, landUnitIsCavalry,
+  NAVAL_SHIPS, settlementWallMaterial, settlementWallNames, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
 } from "@crownmere/simulation";
 import type {
-  battleConstructionQuote, BattleOrder, BattleSide, BattleState, BattleWindow, NavalBattleState, NavalOrder, Point, SettlementPlan,
+  battleConstructionQuote, BattleOrder, BattleReinforcement, BattleSide, BattleSpec, BattleState, BattleUnit, BattleWindow,
+  NavalBattleState, NavalOrder, Point, SettlementPlan,
 } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { UnitPortrait } from "./UnitPortrait";
@@ -29,6 +31,8 @@ type UnitView = {
   type: string;
   label: string;
   side: BattleSide;
+  faction: number | null;
+  allied?: boolean;
   point: Point;
   strength: number;
   morale?: number;
@@ -52,6 +56,8 @@ export interface CombatLocation {
   attacker: number | null;
   defender: number | null;
   playerSide: BattleSide;
+  playerFaction?: number;
+  reliefOnly?: boolean;
   gate?: { point: Point };
 }
 
@@ -61,12 +67,88 @@ export function remainingTime(tick: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+export function battleFaction(side: BattleSide, location: CombatLocation): number | null {
+  return side === "attacker" ? location.attacker : location.defender;
+}
+
+export function friendlyBattleWaves(spec: BattleSpec, location: CombatLocation): readonly BattleReinforcement[] {
+  return spec.reinforcements?.filter((wave) => wave.side === location.playerSide && wave.units.length > 0) ?? [];
+}
+
+function reliefName(wave: BattleReinforcement, location: CombatLocation): string {
+  if (location.reliefOnly && wave.faction === location.playerFaction) return "Ваше подкрепление";
+  return wave.allied ? `${factionName(wave.faction ?? battleFaction(wave.side, location))} · Союзники` : wave.name;
+}
+
+const recentArrivalTicks = 120;
+
+function reliefAt(state: BattleState, location: CombatLocation) {
+  return friendlyBattleWaves(state.spec, location).flatMap((wave) => {
+    if (state.unavailableReinforcements?.includes(wave.armyId)) return [];
+    const units = state.units.filter((unit) => unit.reinforcementArmyId === wave.armyId);
+    const arrived = Boolean(units.length || state.arrivedReinforcements?.includes(wave.armyId));
+    const arrival = arrived ? state.logs.find((event) => event.type === "reinforcement-arrived" && event.armyId === wave.armyId) : undefined;
+    const active = units.filter(({ strength }) => strength > 0);
+    const recent = Boolean(arrival && state.tick - arrival.tick < recentArrivalTicks);
+    if (arrived && !recent && !(wave.allied && active.length)) return [];
+    return [{ wave, active, arrived, recent, arrivalTick: arrival?.tick ?? wave.arrivalTick }];
+  });
+}
+
+export function alliedBattleAnnotations(state: BattleState, location: CombatLocation, land: Parameters<typeof battleUnitWallView>[2]): BoardMarker[] {
+  return reliefAt(state, location).flatMap(({ wave, active, arrived }) => {
+    const unit = active.find(({ commander }) => commander) ?? active[0];
+    if (!wave.allied || !arrived || !unit) return [];
+    const faction = unit.faction ?? wave.faction ?? battleFaction(wave.side, location);
+    return [{ id: `allied/${wave.armyId}`, kind: "landmark", point: tacticalToWorld(unit.position, location.field),
+      faction, color: factionColor(faction), annotation: true, prominent: true,
+      label: `${reliefName(wave, location)} · ИИ`, elevation: battleUnitWallView(state, unit, land)?.elevation }];
+  });
+}
+
+export function BattleReinforcements({ state, location, onFocus }: {
+  state: BattleState; location: CombatLocation; onFocus: (point: Point, units: readonly BattleUnit[]) => void;
+}) {
+  const [roster, setRoster] = useState<string>();
+  const relief = reliefAt(state, location);
+  const latest = relief.filter(({ recent }) => recent).sort((a, b) => b.arrivalTick - a.arrivalTick)[0];
+  if (!relief.length) return null;
+  return <div className="combat-relief-stack" role="group" aria-label="Подкрепления">
+    {latest && <span className="combat-relief-announcement" role="status">{latest.wave.allied ? "Союзники прибыли" : "Подкрепление прибыло"} · {latest.wave.name}</span>}
+    {relief.map(({ wave, active, arrived, arrivalTick }) => {
+      const faction = wave.faction ?? battleFaction(wave.side, location);
+      const secondsLeft = Math.ceil((wave.arrivalTick - state.tick) * BATTLE_TICK_MS / 1000);
+      const arrival = arrived ? `Прибыли · ${remainingTime(arrivalTick)}` : secondsLeft > 0 ? `Через ${secondsLeft} с` : "Подходят";
+      const showRoster = wave.allied && active.length > 0;
+      return <div className="combat-relief-group" data-allied={wave.allied || undefined} key={wave.armyId}>
+        <button type="button" className="combat-objective combat-relief" data-allied={wave.allied || undefined}
+          aria-label={`Камера: ${reliefName(wave, location)}${wave.allied ? ` · ${wave.name}` : ""}`}
+          onClick={() => onFocus(active[0]?.position ?? wave.units[0].position, active)}>
+          {wave.allied ? <Crest id={faction} /> : <Icon name="flag" />}
+          <span><b>{reliefName(wave, location)}</b>
+            <small>{arrival}{wave.allied ? " · ИИ" : ` · ${active.length || wave.units.length} отр.`}</small></span>
+        </button>
+        {showRoster && <button type="button" className="combat-relief-roster-toggle" aria-label={`Состав союзников: ${wave.name}`}
+          title="Состав союзников" aria-expanded={roster === wave.armyId}
+          onClick={() => setRoster((current) => current === wave.armyId ? undefined : wave.armyId)}>{active.length}</button>}
+        {showRoster && roster === wave.armyId && <ul className="combat-relief-roster" aria-label={`Союзные отряды: ${wave.name}`}>
+          {active.map((unit) => <li key={unit.id}>
+            <UnitPortrait kind={unit.kind} faction={unit.faction ?? faction} commander={unit.commander?.name} />
+            <span><b>{unit.commander ? `Охрана · ${unit.commander.name}` : LAND_UNITS[unit.kind].name}</b>
+              <small>{unit.routed ? "Бежит" : `Состав ${unit.strength}%`} · ИИ</small></span>
+          </li>)}
+        </ul>}
+      </div>;
+    })}
+  </div>;
+}
+
 export function battleStructureMarkers(state: BattleState, location: CombatLocation): BoardMarker[] {
   const structures = (state.structures ?? []).map<BoardMarker>(({ id, kind, side, position, facing, radius }) => {
     const point = tacticalToWorld(position, location.field);
     const edge = tacticalToWorld([position[0] + radius, position[1]], location.field);
     const diameter = 2 * Math.abs(edge[0] - point[0]);
-    const faction = side === "attacker" ? location.attacker : location.defender;
+    const faction = battleFaction(side, location);
     return { id: `fortification/${id}`, point, kind: "structure", structure: kind, structureWidth: diameter,
       structureDepth: diameter, heading: Math.atan2(facing[0], -facing[1]), faction, color: factionColor(faction) };
   });
@@ -86,12 +168,14 @@ export function battleSettlementMarkers(settlement?: SettlementPlan, breached = 
   if (!settlement) return [];
   const { buildings, citadel, cityId, districts, level } = settlement;
   const annotations: BoardMarker[] = [{ id: `${cityId}/citadel`, kind: "landmark", point: citadel.origin, label: `Цитадель · ур. ${level}`,
-    color: "#dcb472", annotation: true, prominent: true },
+    color: "#dcb472", annotation: true, prominent: true, labelAnchor: "above", elevation: buildings.find(({ kind }) => kind === "hall")?.height },
   ...districts.map(({ kind, name, center }): BoardMarker => ({ id: `${cityId}/${kind}`, kind: "landmark", point: center,
     label: name, color: "#a88761", annotation: true }))];
   if (settlement.fortifications?.rank) {
+    const { rank, layers } = settlement.fortifications;
+    const material = layers?.find(({ id }) => id === "outer")?.material ?? settlementWallMaterial(cityId, level, rank, "outer");
     annotations.push({ id: `${cityId}/perimeter`, kind: "landmark", point: settlement.fortifications.label,
-      label: `Стены · ур. ${settlement.fortifications.rank}`, color: "#c6a378", annotation: true });
+      label: `${settlementWallNames[material]} · ур. ${rank}`, color: "#c6a378", annotation: true });
   }
   const { port, unique } = settlement;
   if (port) annotations.push({ id: `${cityId}/port`, kind: "landmark", point: port.center,
@@ -110,7 +194,7 @@ export function battleSettlementMarkers(settlement?: SettlementPlan, breached = 
       label: "Рынок", color: "#a88761", annotation: true });
   }
   if (breached) annotations.push({ id: `${cityId}/objective`, kind: "landmark", point: settlement.objective,
-    label: "Точка удержания", color: "#F0CB83", radius: COURTYARD_RADIUS / atlas.coordinates.tacticalUnitsPerStep });
+    label: "Точка удержания", labelAnchor: "center", color: "#F0CB83", radius: COURTYARD_RADIUS / atlas.coordinates.tacticalUnitsPerStep });
   return annotations;
 }
 
@@ -121,8 +205,10 @@ function unitList(combat: Combat, location: CombatLocation): UnitView[] {
     return combat.state.units.filter((unit) => battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => ({
       id: unit.id, type: unit.kind,
       label: unit.commander ? "Личная охрана" : unit.kind === "L" ? "Мечники" : unit.kind === "H" ? "Тяж. мечники" : LAND_UNITS[unit.kind].name,
-      side: unit.side, point: unit.position, strength: unit.strength, morale: unit.morale,
-      canAct: battleUnitCanAct(unit), figures: battleUnitFigureLimit(unit), commander: unit.commander?.name, routed: unit.routed,
+      side: unit.side, faction: unit.faction ?? battleFaction(unit.side, location), allied: unit.allied,
+      point: unit.position, strength: unit.strength, morale: unit.morale,
+      canAct: unit.side === location.playerSide ? battleUnitCanReceiveOrders(unit) : battleUnitCanAct(unit),
+      figures: battleUnitFigureLimit(unit), commander: unit.commander?.name, routed: unit.routed,
       cavalry: landUnitIsCavalry(unit.kind),
       wall: battleUnitWallView(combat.state, unit, terrain),
       path: combat.state.pending.find(({ unitId }) => unitId === unit.id)?.path ?? unit.path,
@@ -131,7 +217,7 @@ function unitList(combat: Combat, location: CombatLocation): UnitView[] {
     }));
   }
   return combat.state.ships.map((ship) => ({
-    id: ship.id, type: ship.kind, label: NAVAL_SHIPS[ship.kind].name, side: ship.side,
+    id: ship.id, type: ship.kind, label: NAVAL_SHIPS[ship.kind].name, side: ship.side, faction: battleFaction(ship.side, location),
     point: ship.position, strength: ship.condition, canAct: ship.condition > 0,
     moving: ship.destination !== null, path: ship.path, heading: Math.atan2(ship.facing[0], -ship.facing[1]),
     shipWeight: NAVAL_SHIPS[ship.kind].weight,
@@ -204,7 +290,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const cardGesture = useRef<{ pointer: number; x: number; y: number; ids: Set<string>; moved: boolean } | null>(null);
   const suppressCardClick = useRef(false);
   const units = unitList(combat, location);
-  const friendly = units.filter((unit) => unit.side === location.playerSide);
+  const friendly = units.filter((unit) => unit.side === location.playerSide && !unit.allied);
   const living = friendly.filter(({ canAct }) => canAct);
   const selection = picked?.filter((id) => living.some((unit) => unit.id === id)) ?? living.slice(0, 1).map(({ id }) => id);
   const selected = friendly.find((unit) => selection.includes(unit.id));
@@ -214,21 +300,6 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const landBattle = combat.kind === "land" ? combat.state : undefined;
   const settlement = landBattle?.spec.settlement;
   const [reliefView, setReliefView] = useState<{ center: Point; key: number }>();
-  const ownReserves = landBattle?.spec.reinforcements?.filter(({ side }) => side === location.playerSide);
-  let arrived;
-  if (ownReserves && landBattle) {
-    for (let i = landBattle.logs.length - 1; i >= 0; i--) {
-      const event = landBattle.logs[i];
-      if (event.tick <= landBattle.tick - 120) break;
-      if (event.type === "reinforcement-arrived" && event.side === location.playerSide) {
-        arrived = ownReserves.find(({ armyId }) => armyId === event.armyId);
-        break;
-      }
-    }
-  }
-  const reserve = arrived ?? ownReserves?.find(({ armyId }) => !landBattle?.arrivedReinforcements?.includes(armyId)
-    && !landBattle?.unavailableReinforcements?.includes(armyId));
-  const secondsLeft = reserve ? Math.ceil((reserve.arrivalTick - combat.state.tick) * BATTLE_TICK_MS / 1000) : 0;
   const siegeSites = landBattle ? battleSiegeSites(landBattle) : [];
   const ownDefender = location.playerSide === "defender";
   const selectedLandUnits = landBattle?.units.filter(({ id }) => selection.includes(id)) ?? [];
@@ -258,6 +329,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   }, [selectionKey, picked, grouping]);
 
   function choose(id: string) {
+    if (!living.some((unit) => unit.id === id)) return;
     setPicked(grouping ? selection.includes(id) ? selection.filter((value) => value !== id) : [...selection, id] : [id]);
     if (buildTool) setTool(null);
     cue("selected", player, id);
@@ -297,10 +369,11 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
     cardGesture.current = null;
   }
 
-  function order(value: BattleOrder | NavalOrder, units = selection) {
-    const accepted = water ? controls.navalOrder(units, value as NavalOrder)
-      : controls.landOrder(units, value as BattleOrder);
-    controls.message(accepted ? units.length > 1 ? `Приказ принят · ${accepted}/${units.length}.` : "Приказ принят."
+  function order(value: BattleOrder | NavalOrder, unitIds = selection) {
+    const subjects = unitIds.filter((id) => living.some((unit) => unit.id === id));
+    const accepted = !subjects.length ? 0 : water ? controls.navalOrder(subjects, value as NavalOrder)
+      : controls.landOrder(subjects, value as BattleOrder);
+    controls.message(accepted ? subjects.length > 1 ? `Приказ принят · ${accepted}/${subjects.length}.` : "Приказ принят."
       : "Приказ недоступен. Проверьте цель и путь.", accepted > 0);
     if (accepted) {
       setTool(null);
@@ -343,7 +416,13 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
 
   function mapSelect({ point, markerId, wallPoint }: BoardSelection) {
     if (combat.auto) return;
-    const target = units.find((unit) => unit.id === markerId && unit.canAct);
+    const hit = units.find((unit) => unit.id === markerId);
+    if (hit?.allied && hit.side === location.playerSide) {
+      focusRelief(hit.point);
+      controls.message(`${factionName(hit.faction)} · Союзный отряд под управлением ИИ.`);
+      return;
+    }
+    const target = hit?.canAct ? hit : undefined;
     const site = markerId && availableSites.find(({ id }) => siegeMarkerId(id) === markerId);
     const tactical = worldToTactical(point, field);
     if (engineer && buildTool) {
@@ -382,15 +461,23 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
         : next === "stakes" || next === "earthwork" ? "Коснитесь свободного места рядом с инженерами." : "Выберите цель.");
   }
 
+  function focusRelief(point: Point, arrivedUnits: readonly BattleUnit[] = []) {
+    const ready = new Set(arrivedUnits.filter(battleUnitCanReceiveOrders).map(({ id }) => id));
+    const ids = living.filter(({ id }) => ready.has(id)).map(({ id }) => id);
+    if (ids.length && !combat.auto) { setTool(null); setPicked(ids); }
+    setReliefView((prior) => ({ center: tacticalToWorld(point, field), key: (prior?.key ?? 0) + 1 }));
+  }
+
   const markers: BoardMarker[] = units.filter(({ strength }) => strength > 0).map((unit) => ({
     id: unit.id, kind: water ? "fleet" : "unit", point: tacticalToWorld(unit.point, field), strength: unit.strength,
     side: unit.side === location.playerSide ? "friendly" : "enemy",
-    color: factionColor(unit.side === "attacker" ? location.attacker : location.defender),
-    faction: unit.side === "attacker" ? location.attacker : location.defender,
+    color: factionColor(unit.faction), faction: unit.faction,
+    label: unit.allied ? `${unit.label} · ${factionName(unit.faction)} · ${unit.side === location.playerSide ? "Союзники · ИИ" : "Противник"}` : undefined,
     selected: selection.includes(unit.id), unitType: unit.type, moving: unit.moving, heading: unit.heading,
     figures: unit.figures, commander: Boolean(unit.commander), routed: unit.routed, ...unit.wall,
   }));
-  if (landBattle) markers.push(...battleStructureMarkers(landBattle, location));
+  const land = landBattle && tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate });
+  if (landBattle && land) markers.push(...battleStructureMarkers(landBattle, location), ...alliedBattleAnnotations(landBattle, location, land));
   markers.push(...battleSettlementMarkers(settlement, !!gateSites.length || gateStrength === 0));
   if (landBattle && siegeSites.length) {
     const terrain = tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: true });
@@ -438,16 +525,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
         : gateStrength !== null && <div className="combat-objective"><b>{gateStrength > 0 ? `Ворота ${gateStrength}/100` : `${objectiveName} ${Math.floor(courtTicks / 20)}/10 с`}</b>
           <progress aria-label={gateStrength > 0 ? "Прочность ворот" : settlement ? "Удержание цитадели" : "Удержание двора"}
             value={gateStrength || courtTicks / 2} max={100} /></div>}
-      {reserve && <button className="combat-objective combat-relief" aria-label="Показать подкрепление" onClick={() => {
-        const ids = new Set(reserve.units.map(({ id }) => id));
-        const active = living.filter(({ id }) => ids.has(id));
-        if (active.length && !combat.auto) { setTool(null); setPicked(active.map(({ id }) => id)); }
-        const center = tacticalToWorld(active[0]?.point ?? reserve.units[0].position, field);
-        setReliefView((prior) => ({ center, key: (prior?.key ?? 0) + 1 }));
-      }}>
-        <b><Icon name="flag" /> {arrived ? "Прибыли" : secondsLeft > 0 ? "+" + secondsLeft + " с" : "Подходят"}</b>
-        <span>{reserve.name} · {reserve.units.length}</span>
-      </button>}
+      {landBattle && <BattleReinforcements state={landBattle} location={location} onFocus={focusRelief} />}
       <div className="combat-tools">
         <span className="battle-clock-digits">{remainingTime(duration - combat.state.tick)}</span>
         {deploying ? <Button primary aria-label="Начать бой" onClick={() => { setTool(null); controls.start(); }}><Icon name="play" /><span>Начать</span></Button> : <>
@@ -502,7 +580,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
             }}
             aria-label={`${unit.label}${unit.commander ? ` · ${unit.commander}` : ""} · ${unit.strength}${figures === undefined ? "" : ` · бойцов ${figures} из ${unit.figures}`}${unit.morale === undefined ? ` · вес ${unit.shipWeight} · ${unit.shipTask}` : ` · мораль ${unit.morale}`}${unit.routed ? " · Бежит" : ""}`}
             title={unit.shipTask ? `${unit.shipTask} · вес ${unit.shipWeight}` : unit.commander ?? landUnitRole(unit.type)?.detail}>
-            {water ? <Icon name="flag" /> : <UnitPortrait kind={unit.type} faction={unit.side === "attacker" ? location.attacker : location.defender} commander={unit.commander} />}
+            {water ? <Icon name="flag" /> : <UnitPortrait kind={unit.type} faction={unit.faction} commander={unit.commander} />}
             {figures !== undefined && <span className="combat-card-figures" aria-hidden="true">{figures}</span>}
             <span className="combat-card-readout"><b>{unit.routed ? "Бежит" : unit.commander ? "Охрана" : landUnitRole(unit.type)?.short ?? unit.label}</b>
               <progress aria-label="Состав" max={100} value={unit.strength} />

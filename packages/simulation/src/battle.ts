@@ -86,6 +86,8 @@ export type BattleOrder =
 export interface BattleUnitSpec {
   id: string
   side: BattleSide
+  faction?: number
+  allied?: boolean
   kind: LandUnitKind
   strength: number
   position: BattlePoint
@@ -100,6 +102,8 @@ export interface BattleReinforcement {
   armyId: string
   name: string
   side: BattleSide
+  faction?: number
+  allied?: boolean
   arrivalTick: number
   units: readonly BattleUnitSpec[]
 }
@@ -254,10 +258,11 @@ interface QueuedOrder {
   destination: BattlePoint | null
   path: BattlePoint[]
   groupMove?: true
+  ai?: true
 }
 
 export type BattleEvent =
-  | { type: 'order'; tick: number; unitId: string; order: BattleOrder; destination?: BattlePoint | null; path?: BattlePoint[]; internal?: boolean; groupMove?: true }
+  | { type: 'order'; tick: number; unitId: string; order: BattleOrder; destination?: BattlePoint | null; path?: BattlePoint[]; internal?: boolean; groupMove?: true; ai?: true }
   | { type: 'clash'; tick: number; unitId: string; strength: number; morale: number; pressure?: number }
   | { type: 'rout'; tick: number; unitId: string }
   | { type: 'morale-shock'; tick: number; unitId: string; sources: string[]; loss: number; morale: number }
@@ -293,6 +298,10 @@ function opposite(side: BattleSide): BattleSide {
 
 export function battleUnitCanAct(unit: Pick<BattleUnit, 'strength' | 'morale' | 'routed'>): boolean {
   return unit.strength > 0 && unit.morale > 0 && !unit.routed
+}
+
+export function battleUnitCanReceiveOrders(unit: Pick<BattleUnit, 'strength' | 'morale' | 'routed' | 'allied'>): boolean {
+  return !unit.allied && battleUnitCanAct(unit)
 }
 
 export function battleUnitFigureLimit(unit: Pick<BattleUnitSpec, 'kind' | 'commander'>): number {
@@ -342,7 +351,7 @@ export function deployBattleUnit(state: BattleState, unitId: string, point: Batt
   const post = state.spec.siege?.wallPositions.find(({ position }) => distance(position, point) <= EPSILON)
   if (post) return deployBattleWallUnit(state, unitId, post.id, terrain)
   const unit = state.units.find(({ id }) => id === unitId)
-  if (!unit || !isPresent(unit) || state.tick || state.result || !formationFits(state, point, terrain)) return false
+  if (!unit || !battleUnitCanReceiveOrders(unit) || state.tick || state.result || !formationFits(state, point, terrain)) return false
   if (formationsOverlap(state, unit, point, terrain)) return false
   const original = state.spec.units.find(({ id }) => id === unitId)
   if (!original) return false
@@ -371,7 +380,7 @@ export function deployBattleWallUnit(state: BattleState, unitId: string, station
   const unit = state.units.find(({ id }) => id === unitId)
   const post = state.spec.siege?.wallPositions.find(({ id }) => id === stationId)
   const original = state.spec.units.find(({ id }) => id === unitId)
-  if (state.tick || state.result || !unit || !isPresent(unit) || unit.side !== 'defender' || unit.commander
+  if (state.tick || state.result || !unit || !battleUnitCanReceiveOrders(unit) || unit.side !== 'defender' || unit.commander
     || !landUnitCanUseWall(unit.kind) || !post || !original || !insideBattleCourt(state, post.access) || !wallSegmentClear(post.access, post.position, terrain)
     || formationsOverlap(state, unit, post.position, terrain) || !findBattleRoute(state, original.position, post.access, terrain)) return false
   unit.position = post.position
@@ -568,6 +577,7 @@ function ladderStaging(state: BattleState, unit: BattleUnit, entry: BattleSiegeE
 export function battleLadderQuote(state: BattleState, unitId: string, click: BattlePoint, terrain?: BattleTerrain): BattleLadderQuote {
   const unit = state.units.find(({ id }) => id === unitId)
   if (!unit || state.result) return { ticks: 0, error: 'Выберите боеспособный пеший отряд.' }
+  if (unit.allied) return { ticks: 0, error: 'Союзный отряд действует самостоятельно.' }
   const { entry, ticks, error, accelerated } = ladderSite(state, unit, click, terrain)
   return { entry, ticks, error, accelerated }
 }
@@ -679,8 +689,7 @@ function constructionSiteError(state: BattleState, unit: BattleUnit, point: Batt
   return threatenedWorkSite(state, unit, point, terrain) ? 'Рядом противник.' : null
 }
 
-export function battleConstructionQuote(state: BattleState, unitId: string, kind: BattleStructureKind, point: BattlePoint, terrain?: BattleTerrain) {
-  const unit = state.units.find(({ id }) => id === unitId)
+function constructionQuote(state: BattleState, unit: BattleUnit | undefined, kind: BattleStructureKind, point: BattlePoint, terrain?: BattleTerrain) {
   const rule = Object.hasOwn(BATTLE_CONSTRUCTIONS, kind) ? BATTLE_CONSTRUCTIONS[kind] : undefined
   const supplies = unit?.kind === 'ENG' ? unit.supplies ?? BATTLE_ENGINEER_SUPPLIES : 0
   const estimate = { supplies, cost: rule?.cost ?? 0, ticks: rule?.ticks ?? 0, radius: rule?.radius ?? 0 }
@@ -691,8 +700,14 @@ export function battleConstructionQuote(state: BattleState, unitId: string, kind
   return { ...estimate, error: constructionSiteError(state, unit, point, rule.radius, terrain) }
 }
 
+export function battleConstructionQuote(state: BattleState, unitId: string, kind: BattleStructureKind, point: BattlePoint, terrain?: BattleTerrain) {
+  const unit = state.units.find(({ id }) => id === unitId)
+  if (unit?.allied) return { ...constructionQuote(state, undefined, kind, point, terrain), error: 'Союзный отряд действует самостоятельно.' }
+  return constructionQuote(state, unit, kind, point, terrain)
+}
+
 function beginConstruction(state: BattleState, unit: BattleUnit, order: Extract<BattleOrder, { type: 'build' }>, terrain?: BattleTerrain): boolean {
-  const quote = battleConstructionQuote(state, unit.id, order.structure, order.to, terrain)
+  const quote = constructionQuote(state, unit, order.structure, order.to, terrain)
   if (quote.error) return false
   unit.supplies = quote.supplies - quote.cost
   unit.construction = { kind: order.structure, position: order.to, startedTick: state.tick, completeTick: state.tick + quote.ticks }
@@ -804,7 +819,7 @@ function prepareOrder(state: BattleState, unit: BattleUnit, order: BattleOrder, 
       break
     }
     case 'build':
-      if (battleConstructionQuote(state, unit.id, order.structure, order.to, terrain).error) return null
+      if (constructionQuote(state, unit, order.structure, order.to, terrain).error) return null
       break
   }
   return path ? { unitId: unit.id, order, destination, path, ...(groupMove ? { groupMove } : {}) } : null
@@ -812,13 +827,13 @@ function prepareOrder(state: BattleState, unit: BattleUnit, order: BattleOrder, 
 
 export function canIssueBattleOrder(state: BattleState, unitId: string, order: BattleOrder, terrain?: BattleTerrain): boolean {
   const unit = state.units.find(({ id }) => id === unitId)
-  return Boolean(!state.result && unit && isPresent(unit) && prepareOrder(state, unit, order, terrain))
+  return Boolean(!state.result && unit && battleUnitCanReceiveOrders(unit) && prepareOrder(state, unit, order, terrain))
 }
 
 export function issueBattleOrder(state: BattleState, unitId: string, order: BattleOrder, terrain?: BattleTerrain): boolean {
   if (state.result) return false
   const unit = state.units.find(({ id }) => id === unitId)
-  if (!unit || !isPresent(unit)) return false
+  if (!unit || !battleUnitCanReceiveOrders(unit)) return false
   const queued = prepareOrder(state, unit, order, terrain)
   if (!queued) return false
   queueBattleOrder(state, queued)
@@ -833,7 +848,7 @@ function queueBattleOrder(state: BattleState, queued: QueuedOrder) {
 export function issueGroupBattleMove(state: BattleState, unitIds: readonly string[], target: BattlePoint, terrain?: BattleTerrain): number {
   if (state.result) return 0
   const selectedIds = new Set(unitIds)
-  const units = state.units.filter((unit) => selectedIds.has(unit.id) && isPresent(unit))
+  const units = state.units.filter((unit) => selectedIds.has(unit.id) && battleUnitCanReceiveOrders(unit))
   if (!units.length) return 0
   if (units.length === 1) return Number(issueBattleOrder(state, units[0].id, { type: 'move', to: target }, terrain))
   if (!Number.isFinite(battleTravelCost(state, target, terrain))) return 0
@@ -876,7 +891,7 @@ function setOrder(state: BattleState, unit: BattleUnit, queued: QueuedOrder, int
   state.logs.push({
     type: 'order', tick: state.tick, unitId: unit.id, order: unit.order,
     destination: queued.destination, path: [...queued.path], ...(internal ? { internal } : {}),
-    ...(queued.groupMove ? { groupMove: true } : {}),
+    ...(queued.groupMove ? { groupMove: true } : {}), ...(queued.ai ? { ai: true } : {}),
   })
 }
 
@@ -1260,7 +1275,9 @@ function arriveReinforcements(state: BattleState, terrain?: BattleTerrain): void
     const added: BattleUnit[] = []
     for (const candidate of waiting) {
       if (added.some(({ id }) => id === candidate.id)) continue
-      const unit = setupUnit(state.spec, { ...candidate, side: wave.side })
+      const { faction, allied } = wave
+      const unit = setupUnit(state.spec, { ...candidate, side: wave.side,
+        ...(faction === undefined ? {} : { faction }), ...(allied === undefined ? {} : { allied }) })
       const point = reinforcementPosition(state, unit, added, terrain)
       if (point) added.push({ ...unit, position: point, reinforcementArmyId: wave.armyId })
     }
@@ -1830,17 +1847,23 @@ export function withdrawBattleSide(state: BattleState, side: BattleSide): void {
   if (!state.result) finish(state, opposite(side), 'withdrawal')
 }
 
-export function stepBattle(state: BattleState, terrain?: BattleTerrain, aiSides: readonly BattleSide[] = ['defender']): BattleState {
+export function stepBattle(state: BattleState, terrain?: BattleTerrain, aiSides: readonly BattleSide[] = ['defender'],
+  { replay = false }: { replay?: boolean } = {}): BattleState {
   if (state.result) return state
   state.tick++
   arriveReinforcements(state, terrain)
-  const queued = state.pending
+  const queued = state.pending.filter((order) => {
+    const unit = state.units.find(({ id }) => id === order.unitId)
+    if (!unit) return false
+    // Live AI commands are drafted below. A recorded AI command is accepted only during replay.
+    return replay ? Boolean(unit.allied) === Boolean(order.ai) : !unit.allied && !order.ai
+  })
   state.pending = []
   const botOrders: QueuedOrder[] = []
-  if (state.tick % 5 === 1 && aiSides.length) for (const unit of state.units) {
-    if (!isPresent(unit) || !aiSides.includes(unit.side) || queued.some(({ unitId }) => unitId === unit.id)) continue
+  if (!replay && state.tick % 5 === 1) for (const unit of state.units) {
+    if (!isPresent(unit) || (!unit.allied && !aiSides.includes(unit.side)) || queued.some(({ unitId }) => unitId === unit.id)) continue
     const order = draftAIOrder(state, unit, terrain, botOrders)
-    if (order) botOrders.push(order)
+    if (order) botOrders.push(unit.allied ? { ...order, ai: true } : order)
   }
   for (const order of [...queued, ...botOrders]) {
     const unit = state.units.find(({ id }) => id === order.unitId)

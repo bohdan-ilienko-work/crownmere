@@ -2,6 +2,7 @@ import type { Point } from './atlas';
 
 export type SettlementWall = 'front' | 'right' | 'back' | 'left';
 export type SettlementWallLayer = 'outer' | 'inner';
+export type SettlementWallMaterial = 'palisade' | 'timber' | 'stone';
 
 export interface SettlementWallSegment {
   id: string;
@@ -14,6 +15,7 @@ export interface SettlementWallSegment {
 
 export interface SettlementWallRing {
   id: SettlementWallLayer;
+  material?: SettlementWallMaterial;
   perimeter: readonly Point[];
   height: number;
 }

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
-  atlas, battleUnitFigureLimit, BATTLE_TICK_MS, createBattleReplay, NAVAL_CIRCLE_RADIUS, stepBattleReplay,
+  atlas, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_TICK_MS, createBattleReplay, NAVAL_CIRCLE_RADIUS, stepBattleReplay,
   tacticalSettlementTerrain, tacticalToWorld,
 } from "@crownmere/simulation";
 import type { BattleSide, Point, ReplayCombat } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { Board } from "../view/Board";
 import type { BoardMarker } from "../view/Board";
-import { battleSettlementMarkers, battleStructureMarkers } from "./CombatView";
+import { alliedBattleAnnotations, battleFaction, BattleReinforcements, battleSettlementMarkers, battleStructureMarkers } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { battleSiegeSites, battleUnitWallView, siegeSiteMarkers } from "./battleSiege";
 import { Button, Dialog, factionColor, factionName } from "./ui";
@@ -29,7 +29,7 @@ function formatTick(tick: number): string {
 }
 
 function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMarker[] {
-  const factionOf = (side: BattleSide) => side === "attacker" ? location.attacker : location.defender;
+  const factionOf = (side: BattleSide) => battleFaction(side, location);
   const alignment = (side: BattleSide) => side === location.playerSide ? "friendly" as const : "enemy" as const;
   const heading = (facing: readonly [number, number]) => Math.atan2(facing[0], -facing[1]);
   if (combat.kind === "naval") {
@@ -47,13 +47,15 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
   const { settlement } = combat.state.spec;
   const terrain = tacticalSettlementTerrain(location.field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate });
   const siege = battleSiegeSites(combat.state);
-  const markers: BoardMarker[] = combat.state.units.filter(({ strength, morale, routed }) => strength > 0 && (morale > 0 || routed)).map((unit) => ({
+  const markers: BoardMarker[] = combat.state.units.filter((unit) => unit.strength > 0 && (unit.morale > 0 || unit.routed)
+    && battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => ({
     id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
-    faction: factionOf(unit.side), color: factionColor(factionOf(unit.side)), side: alignment(unit.side),
+    faction: unit.faction ?? factionOf(unit.side), color: factionColor(unit.faction ?? factionOf(unit.side)), side: alignment(unit.side),
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
     figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed, ...battleUnitWallView(combat.state, unit, terrain),
   }));
-  markers.push(...battleStructureMarkers(combat.state, location), ...battleSettlementMarkers(settlement, siege.length > 0 || combat.state.gateStrength === 0));
+  markers.push(...battleStructureMarkers(combat.state, location), ...alliedBattleAnnotations(combat.state, location, terrain),
+    ...battleSettlementMarkers(settlement, siege.length > 0 || combat.state.gateStrength === 0));
   if (siege.length) markers.push(...siegeSiteMarkers(siege.filter(({ kind }) => kind !== "wall"), location.field));
   else if (location.gate) markers.push({
     id: "replay-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: combat.state.gateStrength,
@@ -65,6 +67,7 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 2>(1);
   const [restart, setRestart] = useState(0);
+  const [reliefView, setReliefView] = useState<{ center: Point; key: number }>();
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const field = location.field;
   const gate = location.gate?.point;
@@ -120,10 +123,12 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
         <time>{formatTick(current.state.tick)} / {formatTick(result.tick)}</time>
       </div>
       <div className="battle-replay-board">
-        <Board mode="battle" center={tacticalToWorld(center, field)}
+        <Board mode="battle" center={reliefView?.center ?? tacticalToWorld(center, field)} cameraKey={reliefView?.key}
           bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
           markers={replayMarkers(current, location)} settlement={settlement} paused={!playing || reducedMotion}
-          showZoomControls onSelect={ignoreBoardSelection} />
+          showZoomControls pickMode="none" onSelect={ignoreBoardSelection} />
+        {current.kind === "land" && <BattleReinforcements state={current.state} location={location}
+          onFocus={(point) => setReliefView((prior) => ({ center: tacticalToWorld(point, field), key: (prior?.key ?? 0) + 1 }))} />}
       </div>
       <progress aria-label="Время повтора" value={finished ? Math.max(1, result.tick) : current.state.tick} max={Math.max(1, result.tick)} />
       <div className="battle-replay-controls">
@@ -131,7 +136,7 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
           <Icon name={playing ? "pause" : "play"} />{playing ? "Пауза" : "Воспроизвести"}
         </Button>
         <Button aria-label={`Скорость повтора ${speed}×`} onClick={() => setSpeed(speed === 1 ? 2 : 1)}>{speed}×</Button>
-        <Button onClick={() => { setPlaying(false); setRestart((value) => value + 1); }}><Icon name="back" />С начала</Button>
+        <Button onClick={() => { setPlaying(false); setReliefView(undefined); setRestart((value) => value + 1); }}><Icon name="back" />С начала</Button>
         {finished && <span className="battle-replay-result" role="status">{summary}</span>}
       </div>
     </div>
