@@ -11,6 +11,7 @@ import { atWar, cityCount, distance, landRetreatOptions, prepareRealmLandBattle,
 import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGarrison, noteRealm, noteRealmBlockade,
   realmPorts, relocateRealmPortFleet, removeRealmArmy, removeRealmFleet } from './realm-turn';
 import { synchronizeRealmCargo } from './realm-transport';
+import { BOT_NAVAL_RETRY_TURNS } from './realm-model';
 import type { RealmArmy, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective } from './realm-objective';
 import { cityFieldCapacity } from './realm-development';
@@ -96,6 +97,13 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   const formations = pending.battle.units.filter(({ commander }) => !commander);
   const attackers = formations.filter(({ side }) => side === 'attacker');
   const defenders = formations.filter(({ side }) => side === 'defender');
+  const deployed = new Set(battle.units.map(({ id }) => id));
+  const reinforcements = (pending.battle.reinforcements ?? []).flatMap(({ armyId, side, units }) => {
+    const army = state.armies.find(({ id }) => id === armyId);
+    if (!army || army.id === attacker?.id || army.id === defender?.id) return [];
+    const arrived = units.filter(({ id }) => deployed.has(id));
+    return arrived.length ? [{ army, side, arrived }] : [];
+  });
   const ownTurn = (faction: number | null) => realmFaction(state, faction)?.turns ?? 0;
   const after = (unit: RealmUnit) => Math.min(unit.strength, Math.max(0, Math.round(result.units[unit.id] ?? 0)));
   const fieldLosses = (units: RealmUnit[]) => units.map((unit) => ({ ...unit, strength: after(unit) })).filter(({ strength }) => strength > 0);
@@ -132,6 +140,37 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
     if (!defender.units.length) removeRealmArmy(state, defender, false);
     else retreatAfterBattle(state, defender, pending.attackerPosition, attacker?.id ?? null, false, pending.battle.approach);
   }
+  for (const { army, side, arrived } of reinforcements) {
+    const active = new Set(arrived.map(({ id }) => id));
+    const participants = army.units.filter(({ id }) => active.has(id));
+    army.units = army.units.flatMap((unit) => {
+      if (!active.has(unit.id)) return [unit];
+      const strength = after(unit);
+      return strength ? [{ ...unit, strength }] : [];
+    });
+    army.movement = 0;
+    const attacking = side === 'attacker';
+    const opponent = attacking ? pending.defenderPosition : pending.attackerPosition;
+    const opponentFaction = attacking ? pending.defenderFaction : pending.attackerFaction;
+    const opponentId = attacking ? pending.defenderId : pending.attackerId;
+    if (!army.units.length) removeRealmArmy(state, army, false);
+    else if (result.winner !== side) retreatAfterBattle(state, army, opponent, opponentId, false);
+    const own = { factionId: army.faction, groupId: army.id, ownTurn: ownTurn(army.faction),
+      groupSurvived: state.armies.some(({ id }) => id === army.id),
+      units: participants.map((unit) => ({ before: unit.strength, after: after(unit) })) };
+    const enemy = { factionId: opponentFaction, ownTurn: ownTurn(opponentFaction),
+      units: (attacking ? defenders : attackers).map((unit) => ({ before: unit.strength, after: after(unit) })) };
+    awardBattleExperience(state.heroes, {
+      id: `${pending.id}:reinforcement:${army.id}`, round: state.round, winner: result.winner,
+      withdrawn: result.reason === 'withdrawal' ? (won ? 'defender' : 'attacker') : undefined,
+      sides: attacking ? { attacker: own, defender: enemy } : { attacker: enemy, defender: own },
+    });
+    for (const { id, commander } of arrived) {
+      if (commander && result.units[id] === 0) recordRulerBattleDeath(state, {
+        battleId: pending.id, factionId: army.faction, heroId: commander.id, remaining: 0,
+      });
+    }
+  }
   const attackerSurvives = Boolean(attacker && state.armies.some(({ id }) => id === attacker.id));
   const defenderSurvives = Boolean(defender && state.armies.some(({ id }) => id === defender.id));
   awardBattleExperience(state.heroes, {
@@ -151,11 +190,16 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
       heroId: commander.id, remaining: 0,
     });
   }
-  if (pending.mode === 'assault' && city && won && attacker && attackerSurvives) captureRealmCity(state, city, attacker, pending.id);
+  if (pending.mode === 'assault' && city && won) {
+    const takeover = attackerSurvives ? attacker : reinforcements.find(({ army, side }) => side === 'attacker'
+      && army.faction === pending.attackerFaction && state.armies.some(({ id }) => id === army.id))?.army;
+    if (takeover) captureRealmCity(state, city, takeover, pending.id);
+  }
   if (pending.mode === 'sortie' && won && city) city.siegeArmyId = null;
   const winner = won ? pending.attackerFaction : pending.defenderFaction;
   if (pending.attackerFaction === state.player || pending.defenderFaction === state.player) {
-    const remaining = Object.fromEntries(formations.map((unit) => [unit.id, after(unit)]));
+    const reinforced = reinforcements.flatMap(({ arrived }) => arrived.filter(({ commander }) => !commander));
+    const remaining = Object.fromEntries([...formations, ...reinforced].map((unit) => [unit.id, after(unit)]));
     state.report = { id: pending.id, kind: 'land', winner, reason: result.reason, ticks: result.tick, remaining, cityId: city?.id };
   }
   state.applied.push(pending.id);
@@ -173,14 +217,20 @@ export function applyRealmLandResult(state: RealmState, battle: BattleState): st
 function botRetreats(state: RealmState, pending: RealmLandEncounter): boolean {
   if (pending.mode !== 'field' || !pending.canRetreat.length || pending.defenderFaction === state.player) return false;
   const army = state.armies.find(({ id }) => id === pending.defenderId);
-  if (!army || !state.seen[army.faction]?.some((item) => item.visible && item.id === pending.attackerId)) return false;
+  if (!army) return false;
+  const visible = new Set((state.seen[army.faction] ?? []).filter(({ visible }) => visible).map(({ id }) => id));
+  if (!visible.has(pending.attackerId)) return false;
   const threshold = cityCount(state, army.faction);
   if (threshold === 1 || threshold === 10) {
     const protectsCity = state.cities.some((city) => city.owner === army.faction && distance(province(city.id).gate, army.position) <= 24);
     if (protectsCity) return false;
   }
-  const combatStrength = (side: 'attacker' | 'defender') => pending.battle.units.filter((unit) => unit.side === side && landUnitCanFight(unit.kind))
-    .reduce((sum, unit) => sum + unit.strength, 0);
+  const supporting = (pending.battle.reinforcements ?? []).filter(({ armyId }) =>
+    visible.has(armyId) || state.armies.some(({ id, faction }) => id === armyId && faction === army.faction));
+  const combatStrength = (side: 'attacker' | 'defender') => [
+    ...pending.battle.units.filter((unit) => unit.side === side),
+    ...supporting.filter((group) => group.side === side).flatMap(({ units }) => units),
+  ].filter(({ kind }) => landUnitCanFight(kind)).reduce((sum, unit) => sum + unit.strength, 0);
   if (combatStrength('defender') >= 0.75 * combatStrength('attacker')) return false;
   army.position = pending.canRetreat[0];
   army.retreated = true;
@@ -238,6 +288,7 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
   }
   state.blockades = updated.blockades;
   synchronizeRealmCargo(state);
+  if (result.reason === 'timeout' && pending.attackerFaction !== state.player) rememberNavalTimeout(state, pending);
   state.pending = null;
   state.phase = 'orders';
   const winner = result.winner === 'attacker' ? pending.attackerFaction : result.winner === 'defender' ? pending.defenderFaction : null;
@@ -246,6 +297,25 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
   }
   state.applied.push(result.id);
   noteRealm(state, 'battle', 'Морская встреча завершена.', winner, [pending.attackerFaction, pending.defenderFaction]);
+}
+
+function rememberNavalTimeout(state: RealmState, pending: RealmNavalEncounter): void {
+  const attacker = state.fleets.find(({ id }) => id === pending.attackerId);
+  const defender = state.fleets.find(({ id }) => id === pending.defenderId);
+  const faction = realmFaction(state, pending.attackerFaction);
+  if (!attacker || !defender || !faction) return;
+  const snapshot = ({ id, position, ships }: Fleet, contact: Point) => ({
+    id, position: [...position] as Point, contact: [...contact] as Point, ships: ships.map(({ id, condition }) => ({ id, condition })),
+  });
+  const previous = (state.navalTimeouts ?? []).filter((entry) => {
+    if (entry.attacker.id === attacker.id && entry.defender.id === defender.id) return false;
+    const initiator = realmFaction(state, entry.attackerFaction);
+    return initiator && !initiator.eliminated && initiator.turns - entry.attackerTurn < BOT_NAVAL_RETRY_TURNS;
+  });
+  state.navalTimeouts = [...previous, {
+    attacker: snapshot(attacker, pending.attackerPosition), defender: snapshot(defender, pending.defenderPosition),
+    attackerFaction: faction.id, attackerTurn: faction.turns,
+  }];
 }
 
 export function enterRealmNavalBattle(state: RealmState, attacker: Fleet, defender: Fleet, portId?: string): string | undefined {

@@ -196,6 +196,7 @@ describe('naval army transport', () => {
     const partnerDock = port('P13').dock!;
     hostile.position = [partnerDock[0], partnerDock[1] - 6];
     expect(realmTradeHarborPair(state, 1, 4)).toBeNull();
-    expect(realmIncome(state, 1).portIncome).toBe(25);
+    // Both the capital and the secondary coastal province retain their local voyages.
+    expect(realmIncome(state, 1).portIncome).toBe(50);
   });
 });

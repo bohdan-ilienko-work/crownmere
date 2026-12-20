@@ -529,7 +529,8 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
     case 'trade-commodity': {
       const error = tradeProvinceCommodity(state, action);
       if (error) return error;
-      noteRealm(state, 'naval', `${province(action.cityId).name} · ${commodityOrderText(action)}`, state.turn, [state.turn, action.partnerId]);
+      noteRealm(state, 'naval', `${province(action.cityId).name} · ${commodityOrderText(action, state.cities.find(({ id }) => id === action.cityId))}`,
+        state.turn, [state.turn, action.partnerId]);
       return;
     }
     case 'refill': return replenishLand(state, action.cityId, action.unitId);

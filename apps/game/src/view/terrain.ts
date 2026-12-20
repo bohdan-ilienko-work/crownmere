@@ -5,10 +5,11 @@ import {
   atlas, cityCourtyard, crossingOutline, crossings, imperialCapitalId, lakeShoalWidth, landCost, landscape, tributaryWidth,
   riverMouths, settlementElevation, settlementElevationBounds, settlementLaneAt, settlementObstructs, settlementWallHeight, waterCost,
   willowThickets, worldCoastlines, worldContinentAt, worldLandmasses,
-  type DistrictType, type Point, type SettlementPlan,
+  type DistrictType, type Point, type SettlementPlan, type SettlementWallSegment,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 import { drawDirtRoad } from './roads';
+import { drawHarbor } from './harbor';
 import { drawSettlement } from './settlements';
 
 const palette = {
@@ -74,6 +75,9 @@ export interface GateVisual {
 
 export interface CampaignCityProfile {
   id: string;
+  portLevel?: number;
+  marketLevel?: number;
+  uniqueLevel?: number;
   level: number;
   districts: Partial<Record<DistrictType, number>>;
 }
@@ -467,6 +471,16 @@ const imperialFortification = {
   gate: '#684634', strap: '#C1794E', stile: '#9B5E43',
 };
 
+const outerMasonry = {
+  wall: '#AA9A7F', course: '#7B6D59', crown: '#C5B293', post: '#B6A387', finial: '#856A50',
+  gate: '#594336', strap: '#AA8860', stile: '#7E6049',
+};
+
+const citadelMasonry = {
+  wall: '#D5BE98', course: '#907355', crown: '#E8C994', post: '#B49A75', finial: '#A3583E',
+  gate: '#674231', strap: '#C5955E', stile: '#976448',
+};
+
 function wall(surface: Surface, start: Point, end: Point, finish: typeof palisade, height = 1) {
   const length = distance(start, end);
   const angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
@@ -481,17 +495,22 @@ function wall(surface: Surface, start: Point, end: Point, finish: typeof palisad
 }
 
 function curtainWall(surface: Surface, start: Point, end: Point, finish: typeof palisade, height: number, rank: number,
-  walk?: { inside: number; depth: number; ladders: readonly Point[] }) {
+  walk?: { inside: number; depth: number }, layer?: SettlementWallSegment['layer']) {
   const length = distance(start, end);
   if (!length) return;
   const angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
-  const thickness = 0.49 + rank * 0.07;
+  const thickness = layer ? 0.60 + rank * 0.035 : 0.49 + rank * 0.07;
   const spans = Math.ceil(length / 1.65);
   const span = length / spans;
   for (let index = 0; index < spans; index += 1) {
     const center = offset(start, (index + 0.5) * span, 0, angle);
-    surface.box(center, span, thickness, 0.055, height, finish.wall, angle);
+    const stone = layer ? tint(finish.wall, 0.95 + (index * 7 % 5) * 0.023) : finish.wall;
+    surface.box(center, span, thickness, 0.055, height, stone, angle);
     surface.box(center, span, thickness + 0.12, 0.055, Math.min(0.39, height * 0.17), finish.course, angle);
+    if (layer) {
+      surface.box(center, span, thickness + 0.055, height * 0.25, height * 0.285, finish.post, angle);
+      surface.box(center, span, thickness + 0.08, height * 0.48, height * 0.515, finish.course, angle);
+    }
     surface.box(center, span, thickness + 0.095, height * 0.69, height * 0.75, finish.post, angle);
     if (walk) {
       const ledge = offset(center, 0, walk.inside * (walk.depth / 2 - 0.08), angle);
@@ -511,7 +530,6 @@ function curtainWall(surface: Surface, start: Point, end: Point, finish: typeof 
   const crenels = Math.max(1, Math.floor(length / 0.77));
   for (let index = 0; index < crenels; index += 1) {
     const point = offset(start, length * (index + 0.5) / crenels, walk ? -walk.inside * thickness * 0.36 : 0, angle);
-    if (walk?.ladders.some((site) => distance(site, point) < 0.67)) continue;
     surface.box(point, Math.min(length * 0.60, 0.38 + rank * 0.02), thickness * 0.82,
       height - (walk ? 0.04 : -0.08), height + 0.42 + rank * 0.07, finish.crown, angle);
   }
@@ -544,29 +562,9 @@ function gateLeaf(surface: Surface, pivot: Point, angle: number, width: number, 
 
 const wallSides = ['front', 'right', 'back', 'left'] as const;
 type WallSide = typeof wallSides[number];
-type GateSite = { id?: string; wall: WallSide; position: Point; openingWidth: number };
-
-function ladder(surface: Surface, foot: Point, crest: Point, height: number) {
-  const length = distance(foot, crest);
-  if (!length || height <= 0) return;
-  const angle = Math.atan2(crest[1] - foot[1], crest[0] - foot[0]);
-  const top = offset(foot, length + 0.10, 0, angle);
-  for (const side of [-1, 1]) {
-    const a = offset(foot, 0, side * 0.49, angle);
-    const b = offset(top, 0, side * 0.49, angle);
-    const ap = offset(foot, 0, side * 0.55, angle);
-    const bp = offset(top, 0, side * 0.55, angle);
-    surface.quad([...a, 0.08], [...b, height + 0.66], [...bp, height + 0.66], [...ap, 0.08], '#C59761');
-    surface.quad([...ap, 0.015], [...bp, height + 0.51], [...bp, height + 0.66], [...ap, 0.08], '#68472F');
-  }
-  const rungs = Math.ceil(Math.hypot(length, height) / 0.35);
-  for (let index = 1; index <= rungs; index += 1) {
-    const portion = index / rungs;
-    const level = height * portion;
-    const center = offset(foot, length * portion, 0, angle);
-    surface.box(center, 0.14, 1.02, level - 0.055, level + 0.045, '#AC8154', angle);
-  }
-}
+type GateSite = { id?: string; wall: WallSide; wallId?: string; position: Point; openingWidth: number };
+type WallRenderSegment = Pick<SettlementWallSegment, 'from' | 'to' | 'inward'>
+  & Partial<Pick<SettlementWallSegment, 'id' | 'layer' | 'height'>> & { side?: WallSide };
 
 function wallSteps(surface: Surface, foot: Point, crest: Point, height: number, finish: typeof palisade) {
   const length = distance(foot, crest);
@@ -668,7 +666,7 @@ function settlementScene(surface: Surface, kind: (typeof atlas.provinces)[number
   }
 }
 
-function dockScene(surface: Surface, gate: Point, dock: Point, detailed = false) {
+function dockScene(surface: Surface, gate: Point, dock: Point, detailed = false, level = 1) {
   const angle = Math.atan2(dock[1] - gate[1], dock[0] - gate[0]);
   const length = distance(gate, dock);
   const approach = offset(dock, -length * 0.27, 0, angle);
@@ -689,6 +687,12 @@ function dockScene(surface: Surface, gate: Point, dock: Point, detailed = false)
   for (const index of [-2, 0, 2]) {
     const post = offset(dock, -1.0, index + 1.5, angle);
     surface.tower(post, 0.11, 1.02, 0.23, 0.21, '#795B40', 5);
+  }
+  for (let tier = 2; tier <= level; tier++) {
+    const sign = tier === 2 ? -1 : 1;
+    surface.box(offset(dock, -4.5, sign * 2.4, angle), 1.94, 5.3, 0.1, 0.3, '#A2734C', angle);
+    surface.box(offset(dock, -2.7, sign * 5, angle), 5.4, 1.45, 0.1, 0.35, '#CB9F6A', angle);
+    farmhouse(surface, offset(dock, -4.5, sign * 3.3, angle), 1.96, 2.34, 1.76, angle, '#406764');
   }
   const post = offset(dock, -0.85, 3.74, angle);
   surface.tower(post, 0.18, 1.92, 0.21, 0.14, '#6A4D36', 5);
@@ -803,14 +807,15 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
   settlement?: SettlementPlan, raised?: Surface, elevation?: (point: Point) => number): GateVisual[] {
   const gates: GateVisual[] = [];
   for (const city of atlas.provinces) {
-    if (!isWithin(city.gate, bounds, 32)) continue;
-    const imperial = city.id === imperialCapitalId;
     const plan = settlement?.cityId === city.id ? settlement : undefined;
+    if (!plan && !isWithin(city.gate, bounds, 32)) continue;
+    const imperial = city.id === imperialCapitalId;
     const foundations = plan && raised ? raised : surface;
     const fortifications = plan?.fortifications;
     const rank = fortifications?.rank ?? 0;
     const finish = imperial || rank >= 2 || plan && plan.level >= 4 ? imperialFortification : palisade;
-    const courtyard = fortifications?.perimeter ?? plan?.court ?? cityCourtyard(city);
+    const courtyard = plan?.court ?? cityCourtyard(city);
+    const perimeter = fortifications?.perimeter ?? courtyard;
     const gate = plan?.gate ?? city.gate;
     const wallHeight = plan ? 1 + (plan.level - 1) * 0.065 : 1;
     const masonryHeight = plan ? settlementWallHeight(plan.level, rank) : 1.97;
@@ -824,28 +829,32 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
       position: gate, wall: 'front', openingWidth: plan?.openingWidth ?? 8 / atlas.coordinates.tacticalUnitsPerStep,
     }];
     const center = offset(gate, 0, clearY / 2, angle);
+    const wallSegments: readonly WallRenderSegment[] = plan?.siege?.walls ?? wallSides.map((side, index) => {
+      const from = perimeter[index];
+      return { from, to: perimeter[(index + 1) % perimeter.length], side, inward: [center[0] - from[0], center[1] - from[1]] };
+    });
     if (!plan) surface.polygon(courtyard, 0.065, palette.gravel);
-    for (const [index, side] of wallSides.entries()) {
-      const start = courtyard[index];
-      const end = courtyard[(index + 1) % courtyard.length];
+    for (const { id, from: start, to: end, height, layer, side, inward } of wallSegments) {
       const length = distance(start, end);
       if (!length) continue;
       const wallAngle = Math.atan2(end[1] - start[1], end[0] - start[0]);
-      const lateral = ([x, y]: Point) => (y - start[1]) * Math.cos(wallAngle) - (x - start[0]) * Math.sin(wallAngle);
-      const along = ([x, y]: Point) => (x - start[0]) * Math.cos(wallAngle) + (y - start[1]) * Math.sin(wallAngle);
-      const inside = Math.sign(lateral(center)) || 1;
-      const stations = plan?.siege?.wallPositions.filter(({ wall }) => wall === side) ?? [];
-      const ladders = entries.filter(({ kind, wall }) => kind === 'ladder' && wall === side);
-      const crest = stations[0]?.elevation ?? ladders[0]?.elevation;
+      const cos = Math.cos(wallAngle);
+      const sin = Math.sin(wallAngle);
+      const lateral = ([x, y]: Point) => (y - start[1]) * cos - (x - start[0]) * sin;
+      const along = ([x, y]: Point) => (x - start[0]) * cos + (y - start[1]) * sin;
+      const inside = Math.sign(inward[1] * cos - inward[0] * sin) || 1;
+      const wallFinish = layer === 'inner' ? citadelMasonry : layer === 'outer' ? outerMasonry : finish;
+      const touchesWall = (feature: { wallId?: string; wall: WallSide }) => id ? feature.wallId === id : feature.wall === side;
+      const stations = plan?.siege?.wallPositions.filter(touchesWall) ?? [];
+      const crest = height ?? stations[0]?.elevation;
       const walk = crest === undefined ? undefined : {
         inside, depth: Math.max(1.34, ...stations.map(({ position }) => Math.abs(lateral(position)) + 0.57)),
-        ladders: ladders.map(({ position }) => position),
       };
       const drawWall = (a: Point, b: Point) => {
-        if (rank || walk) curtainWall(foundations, a, b, finish, crest ?? masonryHeight, rank, walk);
-        else wall(foundations, a, b, finish, wallHeight);
+        if (rank || walk) curtainWall(foundations, a, b, wallFinish, crest ?? masonryHeight, rank, walk, layer);
+        else wall(foundations, a, b, wallFinish, wallHeight);
       };
-      const orderedGates = gateSites.filter(({ wall }) => wall === side).map((entry) => ({
+      const orderedGates = gateSites.filter(touchesWall).map((entry) => ({
         entry, pin: along(entry.position),
       })).sort((a, b) => a.pin - b.pin);
       let cursor = 0;
@@ -853,21 +862,19 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
         const begin = Math.max(cursor, pin - entry.openingWidth / 2);
         const endOfGap = Math.min(length, pin + entry.openingWidth / 2);
         if (begin > cursor) drawWall(offset(start, cursor, 0, wallAngle), offset(start, begin, 0, wallAngle));
-        cursor = endOfGap;
-        const gateScale = rank || walk ? (crest ?? masonryHeight) / (side === 'front' ? 2.35 : 2.58) : wallHeight;
-        gates.push(drawGate(foundations, scene, material, bounds, city.id, entry, wallAngle, inside, gateScale, finish, plan, elevation));
+        cursor = Math.max(cursor, endOfGap);
+        const gateScale = rank || walk ? (crest ?? masonryHeight) / (entry.wall === 'front' ? 2.35 : 2.58) : wallHeight;
+        gates.push(drawGate(foundations, scene, material, bounds, city.id, entry, wallAngle, inside, gateScale, wallFinish, plan, elevation));
       }
       if (cursor < length) drawWall(offset(start, cursor, 0, wallAngle), end);
-      for (const entry of ladders) {
-        ladder(foundations, entry.outside, entry.position, entry.elevation ?? crest ?? masonryHeight);
-      }
       for (const { position, access, elevation } of stations) {
-        wallSteps(foundations, access, position, elevation, finish);
+        wallSteps(foundations, access, position, elevation, wallFinish);
         foundations.disc(position, 0.29, elevation + 0.025, '#B49A70', 6);
       }
     }
-    for (const { position, radius, height } of fortifications?.bastions ?? []) {
-      bastion(foundations, position, radius, height, finish);
+    for (const { position, radius, height, layerId } of fortifications?.bastions ?? []) {
+      const bastionFinish = layerId === 'inner' ? citadelMasonry : layerId === 'outer' ? outerMasonry : finish;
+      bastion(foundations, position, radius, height, bastionFinish);
     }
 
     if (plan && elevation) {
@@ -875,7 +882,8 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
     } else if (imperial) {
       if (campaign) palaceScene(surface, city.gate, angle, Math.sign(clearY));
     } else settlementScene(surface, city.type, city.gate, angle, Math.sign(clearY));
-    if (city.dock) dockScene(surface, city.gate, city.dock);
+    if (plan?.port) drawHarbor(foundations, surface, plan.port);
+    else if (city.dock) dockScene(surface, city.gate, city.dock);
   }
   return gates;
 }
@@ -909,7 +917,7 @@ function campaignKeep(surface: Surface, center: Point, angle: number, level: num
   }
 }
 
-function campaignDistrict(surface: Surface, center: Point, angle: number, district: Exclude<DistrictType, 'walls'> | 'market',
+function campaignDistrict(surface: Surface, center: Point, angle: number, district: Exclude<DistrictType, 'walls'> | 'market' | 'unique',
   rank: number, available = 1) {
   const size = (0.88 + rank * 0.11) * available;
   const at = (x: number, depth: number) => offset(center, x * size, depth * size, angle);
@@ -917,6 +925,10 @@ function campaignDistrict(surface: Surface, center: Point, angle: number, distri
   if (district === 'market') {
     stripedTent(surface, at(-0.88, 0.18), 1.64 * size, 1.48 * size, angle, '#AE6247', '#EDC79A');
     stripedTent(surface, at(0.94, 0.17), 1.59 * size, 1.46 * size, angle, '#578785', '#EBD19D');
+  } else if (district === 'unique') {
+    farmhouse(surface, at(-0.15, 0.0), 2.45 * size, 1.64 * size, 1.55 + rank * 0.23, angle, '#95563F');
+    for (let i = 0; i < rank; i++) surface.tower(at(1.34, (i - 1) * 0.76), 0.10, 1.87 + rank * 0.19, 0.38 * size, 0.29, '#CA9D53', 6);
+    surface.tower(at(-0.15, 0), 1.34, 2.9 + rank * 0.25, 0.43 * size, 0.02, '#E7B655', 5);
   } else if (district === 'works') {
     farmhouse(surface, at(-0.62, 0.10), 1.82 * size, 1.56 * size, 1.47, angle, '#98713F');
     for (const y of [-0.56, 0.60]) surface.tower(at(1.02, y), 0.11, 1.56 + rank * 0.18, 0.43 * size, 0.14, '#C7A064', 6);
@@ -964,7 +976,7 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
     }
     if (fort >= 2) for (const point of court) bastion(surface, point, 0.54 + fort * 0.17, 2.65 + fort * 0.39, finish);
     surface.box(city.gate, 1.9, 0.50, 0.09, 1.47 + fort * 0.22, finish.gate, angle);
-    if (city.dock) dockScene(surface, city.gate, city.dock, !!profile);
+    if (city.dock) dockScene(surface, city.gate, city.dock, !!profile, profile?.portLevel);
     if (imperial) palaceScene(surface, city.gate, angle, inside);
     else if (!profile) settlementScene(surface, city.type, city.gate, angle, inside);
     else campaignKeep(surface, at(0, 5.79), angle, profile.level);
@@ -974,8 +986,12 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
       const rank = profile.districts[district];
       return rank ? [{ district, rank }] : [];
     });
-    const market = city.type === 'marketTown' || !!city.dock;
-    const layout = market ? [...districts, { district: 'market' as const, rank: Math.min(3, Math.ceil(profile.level / 2)) }] : districts;
+    const market = city.type === 'marketTown' || !!city.dock || (profile.marketLevel ?? 1) > 1;
+    const layout = [
+      ...(market ? [{ district: 'market' as const, rank: profile.marketLevel ?? 1 }] : []),
+      ...(profile.uniqueLevel ? [{ district: 'unique' as const, rank: profile.uniqueLevel }] : []),
+      ...districts,
+    ];
     const occupied: Point[] = [];
     for (const { district, rank } of layout) {
       const lots = district === 'market' ? [[-6.8, 2.9], [6.8, 2.9], [-7.3, 5.7], [7.3, 5.7]]
@@ -1160,6 +1176,7 @@ function cityGround(surface: Surface, bounds: BoardBounds, plan: SettlementPlan,
   const endX = Math.min(bounds.maxX, hill.maxX);
   const endY = Math.min(bounds.maxY, hill.maxY);
   const landAroundHill = landAreas.filter(({ bounds: area }) => intersects(area, hill));
+  const hillStone = color(plan.profile === 'coast' ? '#9B947E' : plan.profile === 'ridge' ? '#888779' : '#A79070');
   for (let x = startX; x <= endX; x += step) {
     for (let y = startY; y <= endY; y += step) {
       const points = [sample(x, y), sample(x + step, y), sample(x + step, y + step), sample(x, y + step)];
@@ -1172,12 +1189,19 @@ function cityGround(surface: Surface, bounds: BoardBounds, plan: SettlementPlan,
       const broad = 0.06 * (Math.cos(x * 0.037 + y * 0.029) + Math.sin(y * 0.043 - x * 0.012));
       const natural = color(base).scale(1 - humidity * 0.39).add(color(moist).scale(humidity * 0.39));
       const pigment = forest ? biomeColors[forest.palette].ground : natural;
+      const [northwest, northeast, southeast, southwest] = points;
+      const eastward = (northeast.height + southeast.height - northwest.height - southwest.height) / (step * 2);
+      const southward = (southeast.height + southwest.height - northeast.height - northwest.height) / (step * 2);
+      const grade = Math.hypot(eastward, southward);
+      const rock = Math.min(0.82, Math.max(0, (grade - 0.10) * 3.4));
       for (const [a, b, c] of [[points[0], points[1], points[3]], [points[1], points[2], points[3]]]) {
         if (!(a.dry && b.dry && c.dry) || a.height + b.height + c.height < 0.003) continue;
         const face = (point: Point): Elevation => [point[0], point[1], 0.035];
         const height = Math.max(a.height, b.height, c.height);
-        const grade = (b.height - a.height) * 0.18 + (c.height - a.height) * 0.15;
-        surface.triangle(face(a.point), face(b.point), face(c.point), tint(pigment, 1.04 + broad + grade * Math.min(1, height * 4)));
+        const exposure = (eastward * 0.22 + southward * 0.19) * Math.min(1, height * 4);
+        const seams = Math.sin((a.height + b.height + c.height) * 1.65 + x * 0.13 - y * 0.17) * 0.085;
+        const shade = color(pigment).scale(1 - rock).add(hillStone.scale(rock * (1 + seams)));
+        surface.triangle(face(a.point), face(b.point), face(c.point), tint(shade, 1.04 + broad + exposure));
       }
     }
   }
@@ -1187,8 +1211,23 @@ function builtArea(plan: SettlementPlan) {
   const clearAreas = [...plan.citadel.terraces, ...plan.districts.map(({ outline }) => outline),
     ...(plan.markets ?? []).map(({ outline }) => outline), ...(plan.neighborhoods ?? []).map(({ outline }) => outline)];
   const yards = clearAreas.map((ring) => ({ ring, bounds: extents(ring) }));
-  return (point: Point) => settlementLaneAt(plan, point) || settlementObstructs(plan, point)
-    || yards.some(({ ring, bounds }) => isWithin(point, bounds) && contains(point, ring));
+  const industry = plan.unique?.outline;
+  const industryBounds = industry?.length ? extents(industry) : undefined;
+  const ramparts = plan.siege?.walls?.map(({ from, to }) => {
+    const length = distance(from, to);
+    return { from, length, dx: (to[0] - from[0]) / length, dy: (to[1] - from[1]) / length, bounds: extents([from, to]) };
+  });
+  return (point: Point) => !!(plan.port && distance(point, plan.port.center) < distance(plan.port.shore, plan.port.center) + 6.5)
+    || Boolean(industryBounds && isWithin(point, industryBounds, 1.65))
+    || settlementLaneAt(plan, point) || settlementObstructs(plan, point)
+    || yards.some(({ ring, bounds }) => isWithin(point, bounds) && contains(point, ring))
+    || ramparts?.some(({ from, length, dx, dy, bounds }) => {
+      if (!isWithin(point, bounds, 1.25)) return false;
+      const x = point[0] - from[0];
+      const y = point[1] - from[1];
+      const run = x * dx + y * dy;
+      return run >= -0.5 && run <= length + 0.5 && Math.abs(x * dy - y * dx) < 1.25;
+    }) === true;
 }
 
 export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,

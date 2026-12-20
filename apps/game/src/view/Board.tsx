@@ -21,6 +21,7 @@ export type { BoardBounds, BoardMarker, CampaignCityProfile };
 export interface BoardSelection {
   point: Point;
   markerId?: string;
+  wallPoint?: Point;
 }
 
 export interface BattleApproach {
@@ -350,8 +351,8 @@ class BoardView {
 
   setCityProfiles(profiles: readonly CampaignCityProfile[] = []) {
     if (this.mode !== 'campaign') return;
-    const key = profiles.map(({ id, level, districts }) =>
-      [id, level, ...districtTypes.map((district) => districts[district] ?? 0)].join(':')).join('/');
+    const key = profiles.map(({ id, level, districts, portLevel, marketLevel, uniqueLevel }) =>
+      [id, level, portLevel, marketLevel, uniqueLevel, ...districtTypes.map((district) => districts[district] ?? 0)].join(':')).join('/');
     if (key === this.cityProfileKey) return;
     this.campaignCities?.dispose();
     this.campaignCities = drawCampaignCities(this.scene, this.terrainMaterial, this.bounds, profiles);
@@ -492,6 +493,14 @@ class BoardView {
     const restore = !this.cameraConfigured || this.viewKey !== viewKey;
     this.cameraConfigured = true;
     this.viewKey = viewKey;
+    if (!restore && this.mode === 'battle' && center) {
+      this.takeTouchTap();
+      this.center = center;
+      this.worldWidth = Math.min(this.worldWidth, 57);
+      this.applyCamera();
+      this.rememberCamera();
+      return;
+    }
     this.reset(center, overview, restore);
   }
 
@@ -573,7 +582,7 @@ class BoardView {
     return this.width / this.height;
   }
 
-  private minWidth() { return this.mode === 'battle' ? 45 : 96; }
+  private minWidth() { return this.mode === 'battle' ? 12 : 96; }
 
   private rememberCamera() {
     if (this.viewKey) rememberView(this.viewKey, [this.center[0], this.center[1], this.worldWidth]);
@@ -680,7 +689,7 @@ class BoardView {
       const base = this.pixelAt(position, ground + (marker.elevation ?? 0) + (marker.kind === 'unit' ? 0.9 : 0.3));
       const box = this.placedLabels.get(marker.id);
       const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
-      const markerRadius = marker.kind === 'unit' ? 3.7 * scale : marker.kind === 'city' ? 2 * scale : 3.0 * scale;
+      const markerRadius = marker.kind === 'unit' ? 3.7 * scale : marker.kind === 'city' ? 2 * scale : this.mode === 'battle' ? 1.65 * scale : 3.0 * scale;
       const radius = Math.max(14, markerRadius + 3);
       const fromBase = distance(base, pixel);
       const fromFlag = marker.kind === 'army' ? distance(this.pixelAt(position, ground + 4.8), pixel) : fromBase;
@@ -690,12 +699,47 @@ class BoardView {
     return hits.sort((a, b) => a.score - b.score);
   }
 
+  // A tap on the parapet projects to ground behind the wall. Intersect the screen
+  // position with the raised face instead, even when it runs towards the camera.
+  private wallAt(pixel: Point): Point | undefined {
+    const walls = this.settlement?.siege?.walls;
+    if (!walls?.length) return;
+    const scale = this.width / this.worldWidth;
+    const tolerance = Math.max(8, 0.8 * scale);
+    let best = Infinity;
+    let hit: Point | undefined;
+    for (const { from, to, height } of walls) {
+      const a = this.pixelAt(from, this.groundHeight(from));
+      const b = this.pixelAt(to, this.groundHeight(to));
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      if (pixel[0] < Math.min(a[0], b[0]) - tolerance || pixel[0] > Math.max(a[0], b[0]) + tolerance) continue;
+      const rise = (height + 0.42) * cos * scale;
+      const length2 = Math.max(0.001, dx * dx + dy * dy);
+      const project = (lift: number) => ((pixel[0] - a[0]) * dx + (pixel[1] + lift - a[1]) * dy) / length2;
+      const face = Math.abs(dx) > 0.01 ? (pixel[0] - a[0]) / dx : project(rise / 2);
+      for (const fraction of [face, project(rise), project(0)]) {
+        const t = Math.max(0, Math.min(1, fraction));
+        const candidate: Point = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+        const [x, y] = this.pixelAt(candidate, this.groundHeight(candidate));
+        const delta = Math.hypot(x - pixel[0], Math.max(0, pixel[1] - y, y - rise - pixel[1]));
+        if (delta <= tolerance && (delta < best || (hit && delta === best && candidate[1] > hit[1]))) {
+          best = delta;
+          hit = candidate;
+        }
+      }
+    }
+    return hit;
+  }
+
   private tap(pixel: Point) {
     const mode = this.pickMode();
     if (mode === 'none') return;
     const point = this.worldAt(pixel, true);
     const [closest, ...remaining] = mode === 'point' ? [] : this.markerHits(pixel);
-    if (closest) {
+    const wallPoint = mode === 'direct' ? this.wallAt(pixel) : undefined;
+    if (wallPoint && (!closest || closest.score > 0.75 && closest.marker.kind === 'unit')) {
+      this.confirmSelection({ point, wallPoint });
+    } else if (closest) {
       const overlap = mode === 'direct' || closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
         distance(hit.point, closest.point) <= 23);
       if (overlap.length) this.showChoices({ point: pixel, options: [closest.marker, ...overlap.map(({ marker }) => marker)] });

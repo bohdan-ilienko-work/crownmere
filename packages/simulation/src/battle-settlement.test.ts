@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import { autoResolveBattle, createBattle, issueBattleOrder, stepBattle } from './battle';
+import { autoResolveBattle, battleGateStrength, createBattle, issueBattleOrder, stepBattle } from './battle';
 import type { BattlePoint, BattleState, BattleTerrain, BattleUnitSpec } from './battle';
 import { createBattleReplay, stepBattleReplay } from './battle-replay';
-import { add, direction, distance, dot, scale, subtract } from './battle-navigation';
+import { add, distance, insideBattleCourt, scale } from './battle-navigation';
 import { createRealm } from './realm';
 import { districtTypes } from './realm-development';
 import { prepareRealmLandBattle, realmBattleTerrain } from './realm-land';
@@ -67,7 +67,7 @@ it('replays a campaign assault against its serialized town and elevation', () =>
   expect(replay.state).toEqual(played);
 });
 
-it('clears the Palace breach when a ram and six formations advance together', () => {
+it('clears both Palace defenses when a ram and six formations advance together', () => {
   const realm = createRealm({ player: 1, opponents: [4] });
   const city = realm.cities.find(({ id }) => id === 'P11')!;
   city.development!.districts = Object.fromEntries(districtTypes.map((district) => [district, 3]));
@@ -80,7 +80,6 @@ it('clears the Palace breach when a ram and six formations advance together', ()
   const encounter = prepareRealmLandBattle(realm, 'palace-breach', attacker, 'assault', undefined, city)!;
   const terrain = realmBattleTerrain(encounter);
   const gate = encounter.battle.gate!;
-  const axis = direction(gate.position, gate.courtyard);
   const positions: BattlePoint[] = [[20, 20], [20, 320], [460, 20], [460, 320]];
   const remote = positions.find((point) => Number.isFinite(terrain.costAt(point)) && distance(point, gate.courtyard) > 100)!;
   const guard = encounter.battle.units.find(({ side, kind }) => side === 'defender' && kind === 'P')!;
@@ -89,14 +88,23 @@ it('clears the Palace breach when a ram and six formations advance together', ()
   const opening = createBattle(spec);
   const played = createBattle(spec);
   const inside = new Set<string>();
-  for (let tick = 0; tick < 1500 && !played.result; tick++) {
+  let orderedInnerGate = false;
+  const innerGate = 'gate-inner-front';
+  expect(battleGateStrength(played, innerGate)).toBeGreaterThan(0);
+  for (let tick = 0; tick < 2600 && !played.result; tick++) {
+    if (!played.gateStrength && !orderedInnerGate) {
+      orderedInnerGate = issueBattleOrder(played, 'siege-6', { type: 'gate', gateId: innerGate }, terrain);
+    }
     stepBattle(played, terrain, ['attacker']);
     for (const unit of played.units) {
       if (unit.side === 'attacker' && !unit.commander && unit.kind !== 'RAM' && unit.kind !== 'BAL'
-        && dot(subtract(unit.position, gate.position), axis) > 6) inside.add(unit.id);
+        && insideBattleCourt(played, unit.position)) inside.add(unit.id);
     }
   }
-  expect(played.logs.some(({ type }) => type === 'gate-open')).toBe(true);
+  expect(orderedInnerGate).toBe(true);
+  expect(played.logs.filter(({ type }) => type === 'gate-open')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ gateId: 'gate-front' }), expect.objectContaining({ gateId: innerGate }),
+  ]));
   expect(inside.size).toBe(6);
   expect(played.result).toMatchObject({ winner: 'attacker', reason: 'courtyard' });
 
@@ -104,4 +112,4 @@ it('clears the Palace breach when a ram and six formations advance together', ()
   while (replay.status === 'running') stepBattleReplay(replay);
   expect(replay.status).toBe('complete');
   expect(replay.state).toEqual(played);
-});
+}, 12000);

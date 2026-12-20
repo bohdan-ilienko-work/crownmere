@@ -197,6 +197,7 @@ it('defends the level-six palace against a starting army and preserves its quart
   for (let gate = 90; gate >= 0; gate -= 10) {
     state = nextOwnTurn(state, 1);
     expect(palaceState().gate).toBe(gate);
+    expect(palaceState().flankGateDamage?.['gate-inner-front'] ?? 0).toBe(Math.max(0, 50 - gate));
   }
   state = act(state, { type: 'assault', cityId: city.id, armyId: reinforced.id });
   state = act(state, { type: 'answer-battle', choice: 'auto' });
@@ -207,7 +208,7 @@ it('defends the level-six palace against a starting army and preserves its quart
   expect(palaceState().owner).toBe(1);
   expect(cityDevelopment(palaceState())).toMatchObject({ level: 6, districts });
   expect(palaceState().garrison).toHaveLength(5);
-});
+}, 20_000);
 
 it('normalizes old saves without moving provinces or unlocking scripted tutorial districts', () => {
   const original = createRealm({ player: 1, opponents: [4] });

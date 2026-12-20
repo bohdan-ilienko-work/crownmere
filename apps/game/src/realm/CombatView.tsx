@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
-  atlas, battleUnitCanAct, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS, BATTLE_ENGINEER_SUPPLIES,
-  BATTLE_TICK_MS, COURTYARD_RADIUS, LAND_UNITS, landUnitCanUseWall, landUnitIsCavalry, NAVAL_SHIPS, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
+  atlas, battleLadderQuote, battleUnitCanAct, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS, BATTLE_ENGINEER_SUPPLIES,
+  BATTLE_TICK_MS, COURTYARD_RADIUS, LAND_UNITS, landUnitCanClimb, landUnitCanUseWall, landUnitIsCavalry, NAVAL_SHIPS, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
 } from "@crownmere/simulation";
 import type {
   battleConstructionQuote, BattleOrder, BattleSide, BattleState, BattleWindow, NavalBattleState, NavalOrder, Point, SettlementPlan,
 } from "@crownmere/simulation";
-import { Icon, unitIcon } from "../icons";
+import { Icon } from "../icons";
+import { UnitPortrait } from "./UnitPortrait";
 import { Board } from "../view/Board";
 import type { BoardMarker, BoardSelection } from "../view/Board";
-import { Button, Crest, Dialog, factionColor, factionName, GulkaPortrait } from "./ui";
+import { Button, Crest, Dialog, factionColor, factionName } from "./ui";
 import { landUnitRole } from "./landUnitRoles";
 import { battleSiegeSites, battleUnitWallView, siegeActionFor, siegeMarkerId, siegeSiteMarkers } from "./battleSiege";
 import type { SiegeSite } from "./battleSiege";
@@ -23,7 +24,6 @@ export type Combat =
 type Construction = Extract<BattleOrder, { type: "build" }>["structure"];
 type OrderTool = "move" | "attack" | "deploy" | Construction;
 const constructionTools = ["stakes", "earthwork"] as const;
-const portraitGrid = ["L", "P", "H", "B", "R", "S", "RS", "RB", "RW", "ENG", "RAM", "BAL", "commander"];
 type UnitView = {
   id: string;
   type: string;
@@ -55,17 +55,6 @@ export interface CombatLocation {
   gate?: { point: Point };
 }
 
-function UnitPortrait({ unit, player }: { unit: UnitView; player: number }) {
-  if (player === 1 && unit.commander === "Гулка") {
-    return <GulkaPortrait className="tactical-unit-avatar" decorative />;
-  }
-  const index = portraitGrid.indexOf(unit.commander ? "commander" : unit.type);
-  if (index < 0) return <Icon name={unitIcon(unit.type)} />;
-  const column = index % 4;
-  const row = Math.floor(index / 4);
-  return <span aria-hidden="true" className="tactical-unit-avatar tactical-unit-sprite"
-    style={{ backgroundPosition: `${column * 100 / 3}% ${row * 100 / 3}%` }} />;
-}
 
 export function remainingTime(tick: number) {
   const seconds = Math.max(0, Math.ceil(tick * BATTLE_TICK_MS / 1000));
@@ -73,7 +62,7 @@ export function remainingTime(tick: number) {
 }
 
 export function battleStructureMarkers(state: BattleState, location: CombatLocation): BoardMarker[] {
-  return (state.structures ?? []).map(({ id, kind, side, position, facing, radius }) => {
+  const structures = (state.structures ?? []).map<BoardMarker>(({ id, kind, side, position, facing, radius }) => {
     const point = tacticalToWorld(position, location.field);
     const edge = tacticalToWorld([position[0] + radius, position[1]], location.field);
     const diameter = 2 * Math.abs(edge[0] - point[0]);
@@ -81,6 +70,16 @@ export function battleStructureMarkers(state: BattleState, location: CombatLocat
     return { id: `fortification/${id}`, point, kind: "structure", structure: kind, structureWidth: diameter,
       structureDepth: diameter, heading: Math.atan2(facing[0], -facing[1]), faction, color: factionColor(faction) };
   });
+  for (const { id, entry, progress, required } of state.ladders ?? []) {
+    const point = tacticalToWorld(entry.outside, location.field);
+    const top = tacticalToWorld(entry.position, location.field);
+    const height = (entry.elevation ?? 3) + 0.42;
+    structures.push({ id: `timber/${id}`, point, kind: "structure", structure: "ladder",
+      ladder: { top, height, progress: progress / required }, color: "#b7834e",
+      structureDepth: Math.hypot(top[0] - point[0], top[1] - point[1], height),
+      heading: Math.atan2(top[0] - point[0], point[1] - top[1]) });
+  }
+  return structures;
 }
 
 export function battleSettlementMarkers(settlement?: SettlementPlan, breached = false): BoardMarker[] {
@@ -94,11 +93,17 @@ export function battleSettlementMarkers(settlement?: SettlementPlan, breached = 
     annotations.push({ id: `${cityId}/perimeter`, kind: "landmark", point: settlement.fortifications.label,
       label: `Стены · ур. ${settlement.fortifications.rank}`, color: "#c6a378", annotation: true });
   }
+  const { port, unique } = settlement;
+  if (port) annotations.push({ id: `${cityId}/port`, kind: "landmark", point: port.center,
+    label: `${port.condition < 45 ? "Порт закрыт" : ["", "Пристань", "Порт", "Гавань"][port.level]} · ур. ${port.level}`,
+    color: "#77beba", annotation: true });
+  if (unique?.center && unique.level) annotations.push({ id: `${cityId}/unique`, kind: "landmark", point: unique.center,
+    label: `${unique.name} · ур. ${unique.level}`, color: "#ecac55", annotation: true });
   const market = settlement.markets?.at(0);
   const stall = !market && buildings.find(({ kind }) => kind === "market");
   if (market) {
     annotations.push({ id: `${cityId}/market`, kind: "landmark", point: market.center,
-      label: "Рыночный квартал", color: "#a88761", annotation: true });
+      label: `Рынок · ур. ${settlement.marketLevel ?? 1}`, color: "#a88761", annotation: true });
   } else if (stall) {
     const [a, , b] = stall.footprint;
     annotations.push({ id: `${cityId}/market`, kind: "landmark", point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
@@ -208,6 +213,22 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const water = combat.kind === "naval";
   const landBattle = combat.kind === "land" ? combat.state : undefined;
   const settlement = landBattle?.spec.settlement;
+  const [reliefView, setReliefView] = useState<{ center: Point; key: number }>();
+  const ownReserves = landBattle?.spec.reinforcements?.filter(({ side }) => side === location.playerSide);
+  let arrived;
+  if (ownReserves && landBattle) {
+    for (let i = landBattle.logs.length - 1; i >= 0; i--) {
+      const event = landBattle.logs[i];
+      if (event.tick <= landBattle.tick - 120) break;
+      if (event.type === "reinforcement-arrived" && event.side === location.playerSide) {
+        arrived = ownReserves.find(({ armyId }) => armyId === event.armyId);
+        break;
+      }
+    }
+  }
+  const reserve = arrived ?? ownReserves?.find(({ armyId }) => !landBattle?.arrivedReinforcements?.includes(armyId)
+    && !landBattle?.unavailableReinforcements?.includes(armyId));
+  const secondsLeft = reserve ? Math.ceil((reserve.arrivalTick - combat.state.tick) * BATTLE_TICK_MS / 1000) : 0;
   const siegeSites = landBattle ? battleSiegeSites(landBattle) : [];
   const ownDefender = location.playerSide === "defender";
   const selectedLandUnits = landBattle?.units.filter(({ id }) => selection.includes(id)) ?? [];
@@ -225,6 +246,10 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const stage = combat.auto ? "Авторасчёт" : deploying ? "Расстановка" : controls.playing ? "Бой" : "Пауза";
   const gateStrength = combat.kind === "land" && location.gate ? combat.state.gateStrength : null;
   const moraleNotice = recentMoraleNotice(combat, friendly);
+  const ladder = landBattle?.ladders?.find((work) => work.progress < work.required && selection.includes(work.builderId));
+  const climbing = selectedLandUnits.some((unit) => unit.wallTraversal?.direction === "assault");
+  const ladderNotice = ladder ? `Установка лестницы · ${Math.floor(100 * ladder.progress / ladder.required)}%`
+    : climbing ? "Подъём на стену" : undefined;
 
   useEffect(() => {
     if (!picked) return;
@@ -236,7 +261,10 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
     setPicked(grouping ? selection.includes(id) ? selection.filter((value) => value !== id) : [...selection, id] : [id]);
     if (buildTool) setTool(null);
     cue("selected", player, id);
-    controls.message("");
+    const unit = landBattle?.units.find((candidate) => candidate.id === id);
+    const hint = unit && !deploying && !ownDefender && !grouping && !unit.commander && landUnitCanClimb(unit.kind)
+      && landBattle?.spec.siege?.walls?.length && !unit.wallTraversal;
+    controls.message(hint ? "Коснитесь стены, чтобы приставить лестницу" : "");
   }
 
   function startCardGesture(event: PointerEvent<HTMLDivElement>) {
@@ -297,7 +325,23 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
     return true;
   }
 
-  function mapSelect({ point, markerId }: BoardSelection) {
+  function placeLadder(wallPoint: Point) {
+    if (!landBattle) return;
+    const foot = selectedLandUnits.filter((unit) => !unit.commander && landUnitCanClimb(unit.kind));
+    if (!foot.length) { controls.message("Для штурма стены выберите пехоту или инженеров.", false); return; }
+    const to = worldToTactical(wallPoint, field);
+    const terrain = tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: true });
+    const quotes = foot.map((unit) => ({ unit, quote: battleLadderQuote(landBattle, unit.id, to, terrain) }));
+    const eligible = quotes.filter(({ quote }) => quote.entry);
+    if (!eligible.length) { controls.message(quotes[0].quote.error ?? "Участок недоступен.", false); return; }
+    const accepted = controls.landOrder(eligible.map(({ unit }) => unit.id), { type: "deploy-ladder", to });
+    const accelerated = eligible.some(({ quote }) => quote.accelerated);
+    controls.message(accepted ? accelerated ? "К стене · инженеры ускоряют установку вдвое" : "К стене · установить лестницу и подняться"
+      : "Для лестницы нужен свободный подход.", !!accepted);
+    if (accepted) setTool(null);
+  }
+
+  function mapSelect({ point, markerId, wallPoint }: BoardSelection) {
     if (combat.auto) return;
     const target = units.find((unit) => unit.id === markerId && unit.canAct);
     const site = markerId && availableSites.find(({ id }) => siegeMarkerId(id) === markerId);
@@ -322,6 +366,8 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       order({ type: water ? "contest" : "attack", targetId: target.id });
     } else if (target?.side === location.playerSide) {
       choose(target.id);
+    } else if (wallPoint && !ownDefender && !deploying && selected) {
+      placeLadder(wallPoint);
     } else if (tool === "attack") {
       controls.message(water ? "Укажите вражеское судно." : "Укажите вражеский отряд или ворота.", false);
     } else if (!water && !deploying && selected) {
@@ -359,7 +405,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
 
   return <section className={`realm-combat${reducedMotion && !combat.state.result ? " realm-combat-dissolve" : ""}`} aria-label="Поле сражения">
     <div className="realm-combat-board">
-      <Board mode="battle" viewKey={`realm/battle/${selectionKey}`}
+      <Board mode="battle" center={reliefView?.center} cameraKey={reliefView?.key} viewKey={`realm/battle/${selectionKey}`}
         bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
         markers={markers} settlement={settlement} route={planned} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
         renderProfile={highQuality ? "high" : "basic"} adaptiveQuality
@@ -392,6 +438,16 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
         : gateStrength !== null && <div className="combat-objective"><b>{gateStrength > 0 ? `Ворота ${gateStrength}/100` : `${objectiveName} ${Math.floor(courtTicks / 20)}/10 с`}</b>
           <progress aria-label={gateStrength > 0 ? "Прочность ворот" : settlement ? "Удержание цитадели" : "Удержание двора"}
             value={gateStrength || courtTicks / 2} max={100} /></div>}
+      {reserve && <button className="combat-objective combat-relief" aria-label="Показать подкрепление" onClick={() => {
+        const ids = new Set(reserve.units.map(({ id }) => id));
+        const active = living.filter(({ id }) => ids.has(id));
+        if (active.length && !combat.auto) { setTool(null); setPicked(active.map(({ id }) => id)); }
+        const center = tacticalToWorld(active[0]?.point ?? reserve.units[0].position, field);
+        setReliefView((prior) => ({ center, key: (prior?.key ?? 0) + 1 }));
+      }}>
+        <b><Icon name="flag" /> {arrived ? "Прибыли" : secondsLeft > 0 ? "+" + secondsLeft + " с" : "Подходят"}</b>
+        <span>{reserve.name} · {reserve.units.length}</span>
+      </button>}
       <div className="combat-tools">
         <span className="battle-clock-digits">{remainingTime(duration - combat.state.tick)}</span>
         {deploying ? <Button primary aria-label="Начать бой" onClick={() => { setTool(null); controls.start(); }}><Icon name="play" /><span>Начать</span></Button> : <>
@@ -407,9 +463,9 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       </div>
     </div>
     {!combat.auto && <div className="combat-touch">
-      {notice && <span className="combat-message" role="status">{notice}</span>}
+      {(ladderNotice || notice) && <span className="combat-message" role="status">{ladderNotice ?? notice}</span>}
       {moraleNotice && <span className="combat-message combat-morale-message" role="status">{moraleNotice}</span>}
-      {!notice && !moraleNotice && selected?.cover && <span className="combat-message">{selected.cavalry ? "В лесу конница медленнее и слабее."
+      {!notice && !ladderNotice && !moraleNotice && selected?.cover && <span className="combat-message">{selected.cavalry ? "В лесу конница медленнее и слабее."
         : selected.cover === "ambush" ? "Засада готова" : "Удерживайте отряд в лесу для засады."}</span>}
       <div className="combat-order-rail">
         {engineer && <div className="orders combat-engineering" aria-label="Укрепления">
@@ -446,7 +502,7 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
             }}
             aria-label={`${unit.label}${unit.commander ? ` · ${unit.commander}` : ""} · ${unit.strength}${figures === undefined ? "" : ` · бойцов ${figures} из ${unit.figures}`}${unit.morale === undefined ? ` · вес ${unit.shipWeight} · ${unit.shipTask}` : ` · мораль ${unit.morale}`}${unit.routed ? " · Бежит" : ""}`}
             title={unit.shipTask ? `${unit.shipTask} · вес ${unit.shipWeight}` : unit.commander ?? landUnitRole(unit.type)?.detail}>
-            {water ? <Icon name="flag" /> : <UnitPortrait unit={unit} player={player} />}
+            {water ? <Icon name="flag" /> : <UnitPortrait kind={unit.type} faction={unit.side === "attacker" ? location.attacker : location.defender} commander={unit.commander} />}
             {figures !== undefined && <span className="combat-card-figures" aria-hidden="true">{figures}</span>}
             <span className="combat-card-readout"><b>{unit.routed ? "Бежит" : unit.commander ? "Охрана" : landUnitRole(unit.type)?.short ?? unit.label}</b>
               <progress aria-label="Состав" max={100} value={unit.strength} />

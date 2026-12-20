@@ -1,12 +1,13 @@
 import { useState } from "react";
 import {
   atlas, canAffordCityProject, cityCommodityQuotes, cityDevelopment, cityFieldCapacity, cityFoodUpkeep, cityFortification, cityHarvest,
-  cityPortCapacity, cityPortCondition, cityProduction, cityProjectName, cityProjectQuote, cityProjectResultLabel, cityProvision,
+  cityMarketLevel, cityPortCapacity, cityPortCondition, cityPortLevel, cityUniqueDistrict, cityProduction, cityProjectName, cityProjectQuote, cityProjectResultLabel, cityProvision,
   cityRecruitQuote, cityRecruitmentRequirement, cityWeatherNames, commodityNames, districtTypes, fleetDockedAt,
   heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, provinceCommodities, provinceStock, realmRecruitKinds, realmRecruitOptions,
 } from "@crownmere/simulation";
 import type { CityProjectRequest, Fleet, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState, ShipKind, TradeDirection } from "@crownmere/simulation";
-import { Icon, unitIcon } from "../icons";
+import { Icon } from "../icons";
+import { UnitPortrait } from "./UnitPortrait";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
 import { landUnitRole } from "./landUnitRoles";
 import type { RealmSession } from "./useRealm";
@@ -15,7 +16,7 @@ const ships = Object.keys(NAVAL_SHIPS) as ShipKind[];
 const dist = (a: readonly [number, number], b: readonly [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 const cityProjects: readonly CityProjectRequest[] = [
-  { kind: "level" }, { kind: "irrigation" }, ...districtTypes.map((district) => ({ kind: "district" as const, district })),
+  { kind: "level" }, { kind: "unique" }, { kind: "market" }, { kind: "irrigation" }, ...districtTypes.map((district) => ({ kind: "district" as const, district })),
 ];
 const repairPort = { kind: "repair-port" } as const;
 
@@ -29,7 +30,8 @@ function ProjectChoice({ city, owner, session, blocked, request }: {
   const development = cityDevelopment(city);
   const key = request.kind === "district" ? request.district : request.kind;
   const level = request.kind === "level" ? development.level : request.kind === "district" ? development.districts[request.district] ?? 0
-    : request.kind === "irrigation" ? cityProvision(city).irrigation : cityPortCondition(city);
+    : request.kind === "unique" ? cityUniqueDistrict(city).level : request.kind === "market" ? cityMarketLevel(city)
+    : request.kind === "port" ? cityPortLevel(city) : request.kind === "irrigation" ? cityProvision(city).irrigation : cityPortCondition(city);
   const name = request.kind === "level" ? "Город и цитадель" : cityProjectName(city.id, request);
   const quote = cityProjectQuote(city, request);
   const missing = quote && owner && !canAffordCityProject(owner, quote);
@@ -37,10 +39,13 @@ function ProjectChoice({ city, owner, session, blocked, request }: {
     : quote && level ? `${level} → ${quote.target}` : `ур. ${quote?.target ?? level}`;
   return <Button disabled={!quote || !!quote.reason || !!missing || blocked || !owner || !!development.project}
     onClick={() => session.send({ type: "build-city", cityId: city.id, project: request })}>
-    <Icon name={key === "walls" ? "guard" : key === "repair-port" ? "flag" : key === "irrigation" ? "reserves" : "city"} />
+    <Icon name={key === "walls" ? "guard" : key === "repair-port" || key === "port" ? "flag" : key === "market" ? "coin" : key === "unique" ? "brand" : key === "irrigation" ? "reserves" : "city"} />
     <span><b>{name} · {tier}</b>
       <small>{quote ? quote.reason ?? `${quote.gold} золота · ${quote.turns} ход. · ${supplyLine(quote.supplies)}`
         : "Достигнут максимальный уровень."}</small>
+      {request.kind === "unique" && <small>Особый район · {cityUniqueDistrict(city).detail}</small>}
+      {request.kind === "market" && <small>Доход и объём торговых сделок растут с уровнем рынка.</small>}
+      {request.kind === "port" && <small>Расширяет причалы и увеличивает доход от открытых рейсов.</small>}
       {request.kind === "level" && !!quote && <small>Расширяет цитадель и открывает новые кварталы.</small>}
       {request.kind === "irrigation" && !!quote && <small>Повышает урожай, ускоряет рост и смягчает засуху.</small>}
       {missing && !quote?.reason && <small>Недостаточно золота или материалов.</small>}
@@ -57,7 +62,9 @@ function ConstructionServices({ city, owner, session, blocked }: {
   const fort = cityFortification(city);
   const provision = cityProvision(city);
   const dock = atlas.provinces.find(({ id }) => id === city.id)?.dock;
-  const projects = dock && cityPortCondition(city) < 100 ? [...cityProjects, repairPort] : cityProjects;
+  const projects = [...cityProjects];
+  if (dock) projects.splice(1, 0, { kind: "port" });
+  if (dock && cityPortCondition(city) < 100) projects.unshift(repairPort);
   return <>
     <dl className="realm-data compact">
       <div><dt>Город и цитадель</dt><dd>{development.level} / 6</dd></div>
@@ -66,7 +73,7 @@ function ConstructionServices({ city, owner, session, blocked }: {
       <div><dt>Орошение</dt><dd>{provision.irrigation} / 2</dd></div>
       <div><dt>Рост до нового уровня</dt><dd>{development.level === 6 ? "Максимальный уровень"
         : <><progress aria-label="Рост города" value={provision.growth} max={100} /> {provision.growth}%</>}</dd></div>
-      {dock && <div><dt>Причал</dt><dd>{cityPortCondition(city)}%</dd></div>}
+      {dock && <div><dt>Порт · ур. {cityPortLevel(city)}</dt><dd>Причал {cityPortCondition(city)}%</dd></div>}
       <div><dt>Гарнизон</dt><dd>{city.garrison.length} отр.{fort.garrisonShield ? ` · защита +${fort.garrisonShield} каждому` : ""}</dd></div>
       {fort.gateProtection > 0 && <div><dt>Стены</dt><dd>−{fort.siegeResistance} урона за ход осады · −{Math.round(fort.gateProtection * 100)}% урона воротам при штурме</dd></div>}
     </dl>
@@ -155,7 +162,7 @@ export function CityServices({ realm, city, session, close }: {
         const full = !!ownArmy && ownArmy.units.length >= cityFieldCapacity(city);
         const unavailable = recruitClosed || full || !!requirement || !owner || owner.gold < price.gold || owner.reserves < price.reserves;
         return <Button key={kind} disabled={unavailable} onClick={() => session.send({ type: "recruit", cityId: city.id, kind })}>
-          <Icon name={unitIcon(kind)} /><span><b>{LAND_UNITS[kind].name}</b>
+          <UnitPortrait kind={kind} faction={city.owner} /><span><b>{LAND_UNITS[kind].name}</b>
             {role && <small className="recruit-unit-role">{role.detail}</small>}
             <small>{requirement ? `Нужен квартал «${requirement}».` : full ? "Нет свободного места для полевого отряда."
               : `${price.gold} золота · ${price.reserves} рез. · содержание ${price.upkeep}`}</small></span></Button>;
@@ -169,7 +176,7 @@ export function CityServices({ realm, city, session, close }: {
       {tab === "repair" && <>
         {ownArmy?.units.filter(({ strength }) => strength < 100).map((unit) => <Button key={unit.id}
           disabled={blocked || city.refillUsed} onClick={() => session.send({ type: "refill", cityId: city.id, unitId: unit.id })}>
-          <Icon name={unitIcon(unit.kind)} /><span><b>{LAND_UNITS[unit.kind].name}</b><small>{unit.strength} → {Math.min(100, unit.strength + 20)} · 5 золота и 2 рез.</small></span>
+          <UnitPortrait kind={unit.kind} faction={city.owner} /><span><b>{LAND_UNITS[unit.kind].name}</b><small>{unit.strength} → {Math.min(100, unit.strength + 20)} · 5 золота и 2 рез.</small></span>
         </Button>)}
         {fleet?.ships.filter(({ condition }) => condition < 100).map((ship) => <Button key={ship.id}
           disabled={blocked || city.shipRefillUsed || city.marineBlocked || portClosed} onClick={() => session.send({ type: "repair-ship", cityId: city.id, shipId: ship.id })}>
@@ -197,8 +204,8 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
   const others = (group.type === "army" ? realm.armies : realm.fleets)
     .filter((other) => !other.held && !("embarkedOn" in other && other.embarkedOn)
       && other.id !== group.id && other.faction === group.faction && dist(group.position, other.position) <= 8);
-  const units = group.type === "army" ? group.units.map((unit) => ({ id: unit.id, name: LAND_UNITS[unit.kind].name, strength: unit.strength, icon: unitIcon(unit.kind) }))
-    : group.ships.map((ship) => ({ id: ship.id, name: NAVAL_SHIPS[ship.kind].name, strength: ship.condition, icon: "flag" as const }));
+  const units = group.type === "army" ? group.units.map((unit) => ({ id: unit.id, name: LAND_UNITS[unit.kind].name, strength: unit.strength, kind: unit.kind }))
+    : group.ships.map((ship) => ({ id: ship.id, name: NAVAL_SHIPS[ship.kind].name, strength: ship.condition, kind: null }));
   const livePicked = picked.filter((id) => units.some((unit) => unit.id === id));
   const candidates = realm.heroes.heroes.filter((other) => other.factionId === group.faction && other.profession === hero?.profession
     && heroAvailability(other, ownTurn) === "ready");
@@ -216,7 +223,7 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
     <div className="realm-roster" aria-label="Выберите части">
       {units.map((unit) => <Button key={unit.id} aria-pressed={livePicked.includes(unit.id)} onClick={() =>
         setPicked(livePicked.includes(unit.id) ? livePicked.filter((id) => id !== unit.id) : [...livePicked, unit.id])}>
-        <Icon name={unit.icon} /><span><b>{unit.name}</b><progress aria-label="Состав" value={unit.strength} max={100} /></span><small>{unit.strength}</small>
+        {unit.kind ? <UnitPortrait kind={unit.kind} faction={group.faction} /> : <Icon name="flag" />}<span><b>{unit.name}</b><progress aria-label="Состав" value={unit.strength} max={100} /></span><small>{unit.strength}</small>
       </Button>)}
     </div>
     {available && <div className="roster-actions">

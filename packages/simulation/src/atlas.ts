@@ -64,7 +64,11 @@ type AuthoredAtlas = Omit<typeof source, 'coordinates' | 'example' | 'provinces'
 export const imperialCapitalId = 'P11';
 const authored = source as unknown as AuthoredAtlas;
 const onEasternMainland = (sector: number) => easternFactions.some((id) => id === sector);
-const settlements: readonly Omit<Province, 'unclippedLandCell'>[] = [
+// Anchorage points in final world coordinates. Each faces a dry landing in its own province.
+const coastalDocks: Partial<Record<string, Point>> = {
+  P03: [459, 87], P04: [388, 9], P06: [713, 276], P15: [663, 607], P42: [1100, 461], P49: [960, 235],
+};
+const settlementSites: readonly Omit<Province, 'unclippedLandCell'>[] = [
   ...authored.provinces.map((city) => ({
     ...city,
     name: city.id === imperialCapitalId ? 'Венечный двор' : city.name,
@@ -77,6 +81,7 @@ const settlements: readonly Omit<Province, 'unclippedLandCell'>[] = [
   { id: 'P27', name: 'Янтарный рейд', sector: 3, landmassId: 'amber', type: 'marketTown', gate: [510, 558], dock: [514, 521] },
   ...archipelagoSettlements,
 ];
+const settlements = settlementSites.map((city) => ({ ...city, dock: coastalDocks[city.id] ?? city.dock }));
 
 const mainlandRoads = authored.roads.flatMap((road): Road[] => {
   const from = settlements.find(({ id }) => id === road.from);

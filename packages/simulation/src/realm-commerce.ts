@@ -1,12 +1,16 @@
 import { atlas } from './atlas';
 import { diplomaticStatus, treatyPartner } from './diplomacy';
-import { cityDevelopment, commodityNames, emptyProvinceStock, provinceSpecialty, provinceStock } from './realm-development';
-import type { RealmState } from './realm-model';
+import { cityDevelopment, cityMarketLevel, commodityNames, emptyProvinceStock, provinceSpecialty, provinceStock } from './realm-development';
+import type { RealmCity, RealmState } from './realm-model';
 import type { ProvinceCommodity } from './realm-development';
 import { realmTradeHarborPair } from './realm-transport';
 
 export const commodityPackage = 5;
 export type TradeDirection = 'buy' | 'sell';
+
+export function cityCommodityPackage(city: Pick<RealmCity, 'id' | 'development'>): number {
+  return commodityPackage + 2 * (cityMarketLevel(city) - 1);
+}
 
 const prices: Record<ProvinceCommodity, number> = { food: 3, timber: 4, stone: 5, iron: 7 };
 const ports = new Set(atlas.provinces.filter(({ dock }) => dock).map(({ id }) => id));
@@ -27,16 +31,17 @@ function quoteWithPair(state: RealmState, order: CommodityOrder, voyage: NonNull
   const [seller, buyer] = order.direction === 'buy' ? [partner, faction] : [faction, partner];
   const source = order.direction === 'buy' ? voyage.partnerPortId : voyage.portId;
   const localSupply = provinceSpecialty(source).commodity === order.commodity;
-  const payment = commodityPackage * (prices[order.commodity] - Number(localSupply));
+  const amount = cityCommodityPackage(city);
+  const payment = amount * (prices[order.commodity] - Number(localSupply));
   const shipping = voyage.market === 'overseas' ? 5 : 2;
   const requiresTreaty = voyage.market === 'overseas' && treatyPartner(state.diplomacy, faction.id, 'trade') !== partner.id;
   const ready = state.turn === faction.id && state.phase === 'orders' && city.servicesTurn === state.turnSerial &&
     !city.servicesBlocked && !city.siegeArmyId && !city.marineBlocked;
   const reason = requiresTreaty ? 'Для заморской сделки нужен торговый договор.' : !ready ? 'Торговля доступна в свой ход при работающем порте.'
     : cityDevelopment(city).tradedTurn === state.turnSerial ? 'Порт уже провёл обмен в этом ходу.'
-    : provinceStock(seller)[order.commodity] < commodityPackage ? 'У поставщика мало товара.'
+    : provinceStock(seller)[order.commodity] < amount ? 'У поставщика мало товара.'
     : buyer.gold < payment + shipping ? 'Покупателю не хватает золота.' : undefined;
-  return { voyage, amount: commodityPackage, payment, shipping, reason };
+  return { voyage, amount, payment, shipping, reason };
 }
 
 export function commodityTradeQuote(state: RealmState, order: CommodityOrder, visibleOnly = true) {
@@ -72,6 +77,7 @@ export function tradeProvinceCommodity(state: RealmState, order: CommodityOrder)
   (city.development ??= cityDevelopment(city)).tradedTurn = state.turnSerial;
 }
 
-export function commodityOrderText(order: CommodityOrder) {
-  return `${commodityNames[order.commodity]} · ${order.direction === 'buy' ? 'покупка' : 'продажа'} ${commodityPackage} ед.`;
+export function commodityOrderText(order: CommodityOrder, city?: Pick<RealmCity, 'id' | 'development'>) {
+  const amount = city ? cityCommodityPackage(city) : commodityPackage;
+  return `${commodityNames[order.commodity]} · ${order.direction === 'buy' ? 'покупка' : 'продажа'} ${amount} ед.`;
 }

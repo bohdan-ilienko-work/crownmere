@@ -1,4 +1,4 @@
-import type { BattlePoint, BattleState, BattleTerrain, BattleWall } from './battle'
+import type { BattlePoint, BattleState, BattleTerrain, BattleWall, BattleWallLayer, BattleWallSegment } from './battle'
 
 const GRID_SIZE = 4
 const MIN_COST = 0.7
@@ -54,7 +54,62 @@ function secondaryGateOpenAt(state: BattleState, wall: BattleWall, point: Battle
     && battleGateStrength(state, entry.id) === 0 && distance(point, entry.position) <= entry.openingWidth / 2 + EPSILON) ?? false
 }
 
-export function insideBattleCourt(state: BattleState, point: BattlePoint): boolean {
+interface WallLine {
+  wall: BattleWallSegment
+  axis: BattlePoint
+  normal: BattlePoint
+  length: number
+  minX: number
+  minZ: number
+  maxX: number
+  maxZ: number
+}
+
+const wallLines = new WeakMap<readonly BattleWallSegment[], readonly WallLine[]>()
+
+function linesFor(walls: readonly BattleWallSegment[]): readonly WallLine[] {
+  const cached = wallLines.get(walls)
+  if (cached) return cached
+  const lines = walls.map((wall) => {
+    const { from, to } = wall
+    const axis = direction(from, to)
+    return { wall, axis, normal: tangent(axis), length: distance(from, to),
+      minX: Math.min(from[0], to[0]), minZ: Math.min(from[1], to[1]), maxX: Math.max(from[0], to[0]), maxZ: Math.max(from[1], to[1]) }
+  })
+  wallLines.set(walls, lines)
+  return lines
+}
+
+export function battleWallProjection(wall: BattleWallSegment, point: BattlePoint): { position: BattlePoint; along: number; length: number } {
+  const axis = direction(wall.from, wall.to)
+  const length = distance(wall.from, wall.to)
+  const along = Math.max(0, Math.min(length, dot(subtract(point, wall.from), axis)))
+  return { position: add(wall.from, scale(axis, along)), along, length }
+}
+
+function isOnLine(line: WallLine, [x, z]: BattlePoint): boolean {
+  if (x < line.minX - EPSILON || x > line.maxX + EPSILON || z < line.minZ - EPSILON || z > line.maxZ + EPSILON) return false
+  return Math.abs((x - line.wall.from[0]) * line.normal[0] + (z - line.wall.from[1]) * line.normal[1]) <= EPSILON
+}
+
+function wallOpening(state: BattleState, wall: BattleWallSegment, point: BattlePoint): boolean {
+  return state.spec.siege?.entries.some((entry) => entry.kind === 'gate' && entry.wallId === wall.id
+    && battleGateStrength(state, entry.id) === 0 && distance(point, entry.position) <= entry.openingWidth / 2 + EPSILON) ?? false
+}
+
+export function insideBattleCourt(state: BattleState, point: BattlePoint, layer: BattleWallLayer = 'outer'): boolean {
+  const walls = state.spec.siege?.walls
+  if (walls?.length) {
+    let contained = false
+    for (const line of linesFor(walls)) {
+      if (line.wall.layer !== layer) continue
+      if (isOnLine(line, point)) return false
+      const { from: [ax, az], to: [bx, bz] } = line.wall
+      if ((az > point[1]) !== (bz > point[1]) && point[0] < ax + (point[1] - az) * (bx - ax) / (bz - az)) contained = !contained
+    }
+    return contained
+  }
+  if (layer === 'inner') return false
   const gate = state.spec.gate
   if (!gate?.depth) return false
   const normal = direction(gate.position, gate.courtyard)
@@ -63,7 +118,28 @@ export function insideBattleCourt(state: BattleState, point: BattlePoint): boole
   return depth > EPSILON && depth < gate.depth - EPSILON && Math.abs(dot(local, tangent(normal))) < (gate.wallWidth ?? 64) / 2 - EPSILON
 }
 
-export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoint): boolean {
+export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoint, ignoreWallId?: string,
+  clears?: (point: BattlePoint, wall: BattleWallSegment, fraction: number) => boolean): boolean {
+  const walls = state.spec.siege?.walls
+  if (walls?.length) {
+    const minX = Math.min(from[0], to[0])
+    const minZ = Math.min(from[1], to[1])
+    const maxX = Math.max(from[0], to[0])
+    const maxZ = Math.max(from[1], to[1])
+    for (const line of linesFor(walls)) {
+      if (line.wall.id === ignoreWallId || line.minX > maxX + EPSILON || line.maxX < minX - EPSILON
+        || line.minZ > maxZ + EPSILON || line.maxZ < minZ - EPSILON) continue
+      const start = subtract(from, line.wall.from)
+      const end = subtract(to, line.wall.from)
+      const t = crossesPlane(dot(start, line.normal), dot(end, line.normal), 0)
+      if (t === undefined) continue
+      const along = interpolate(dot(start, line.axis), dot(end, line.axis), t)
+      if (along < -EPSILON || along > line.length + EPSILON) continue
+      const point = add(line.wall.from, scale(line.axis, along))
+      if (!wallOpening(state, line.wall, point) && !clears?.(point, line.wall, t)) return true
+    }
+    return false
+  }
   const gate = state.spec.gate
   if (!gate) return false
   const normal = direction(gate.position, gate.courtyard)
@@ -95,6 +171,8 @@ export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoi
 }
 
 function standsOnWall(state: BattleState, point: BattlePoint): boolean {
+  const walls = state.spec.siege?.walls
+  if (walls?.length) return linesFor(walls).some((line) => isOnLine(line, point) && !wallOpening(state, line.wall, point))
   const gate = state.spec.gate
   if (!gate) return false
   const normal = direction(gate.position, gate.courtyard)
@@ -118,7 +196,7 @@ export function battleTravelCost(state: BattleState, point: BattlePoint, terrain
 }
 
 export function battleWidthClear(state: BattleState, point: BattlePoint, heading: BattlePoint, terrain?: BattleTerrain, clearance = 2): boolean {
-  if (!clearance || (!terrain && !state.spec.gate)) return true
+  if (!clearance || (!terrain && !state.spec.gate && !state.spec.siege?.walls?.length)) return true
   const lateral = scale(tangent(heading), clearance)
   const left = add(point, lateral)
   const right = subtract(point, lateral)
@@ -209,8 +287,9 @@ function terrainGrid(state: BattleState, terrain: BattleTerrain | undefined, cle
   }
   const gate = state.spec.gate
   const openGates = state.spec.siege?.entries.filter(({ id, kind }) => kind === 'gate' && id !== BATTLE_FRONT_GATE && battleGateStrength(state, id) === 0)
-    .map(({ wall, position, openingWidth }) => [wall, position, openingWidth]);
-  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0, openGates, clearance])
+    .map(({ wall, wallId, position, openingWidth }) => [wall, wallId, position, openingWidth]);
+  const walls = state.spec.siege?.walls?.map(({ id, from, to }) => [id, from, to])
+  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0, openGates, walls, clearance])
   const existing = grids.get(key)
   if (existing) return existing
   const grid = { columns, rows, edges: new Map<number, number>() }

@@ -1,9 +1,17 @@
 import { atlas, battleWindow, cityCourtyard, findTerrainRoute, imperialCapitalId, landscape, landCost, tacticalToWorld, terrainBlocksSight, worldContinentAt, worldForestAt } from './atlas';
 import type { BattleWindow, Point, Province } from './atlas';
 import type { BattleTerrain } from './battle';
-import { cityDevelopment, cityProjectName, districtTypes } from './realm-development';
-import type { DistrictType } from './realm-development';
+import { cityDevelopment, cityMarketLevel, cityProjectName, cityUniqueDistrict, districtTypes, provinceSpecialty } from './realm-development';
+import type { DistrictType, ProvinceCommodity } from './realm-development';
 import type { RealmCity } from './realm-model';
+import { fortifiedRing, ringContains, ringDistance, ringEdges } from './settlement-fortifications';
+import type { SettlementWall, SettlementWallLayer, SettlementWallRing, SettlementWallSegment } from './settlement-fortifications';
+import { neighborhoodLayout } from './settlement-neighborhoods';
+import { planSettlementPort } from './settlement-port';
+import type { SettlementPort } from './settlement-port';
+
+export type { SettlementWall, SettlementWallLayer, SettlementWallRing, SettlementWallSegment } from './settlement-fortifications';
+export type { SettlementPort } from './settlement-port';
 
 export type SettlementProfile = 'coast' | 'river' | 'ridge' | 'vale';
 
@@ -26,6 +34,7 @@ export interface SettlementDistrict extends SettlementMarket {
   name: string;
   rank: number;
   paddocks?: readonly (readonly Point[])[];
+  specialty?: ProvinceCommodity;
 }
 
 export interface SettlementNeighborhood extends SettlementMarket {
@@ -34,21 +43,21 @@ export interface SettlementNeighborhood extends SettlementMarket {
 
 export interface SettlementBuilding {
   id: string;
-  kind: DistrictType | 'house' | 'hall' | 'tower' | 'market';
+  kind: DistrictType | 'house' | 'hall' | 'tower' | 'market' | 'industry';
   footprint: readonly Point[];
   height: number;
   trim: number;
   role?: 'stable-barn' | 'stable-stalls' | 'stable-storage' | 'market-stall' | 'market-hall' | 'market-storage'
-    | 'rowhouse' | 'street-shop' | 'court-house';
+    | 'market-canopy' | 'market-frontage' | 'rowhouse' | 'street-shop' | 'court-house' | 'longhouse' | 'workyard' | 'annex'
+    | ReturnType<typeof cityUniqueDistrict>['kind'];
 }
 
 export interface SettlementBastion {
   position: Point;
   radius: number;
   height: number;
+  layerId?: SettlementWallLayer;
 }
-
-export type SettlementWall = 'front' | 'right' | 'back' | 'left';
 
 export interface SettlementSiegeEntry {
   id: string;
@@ -62,6 +71,7 @@ export interface SettlementSiegeEntry {
   strengthFactor?: number;
   elevation?: number;
   stationId?: string;
+  wallId?: string;
 }
 
 export interface SettlementWallPosition {
@@ -70,11 +80,13 @@ export interface SettlementWallPosition {
   position: Point;
   access: Point;
   elevation: number;
+  wallId?: string;
 }
 
 export interface SettlementSiege {
   entries: readonly SettlementSiegeEntry[];
   wallPositions: readonly SettlementWallPosition[];
+  walls?: readonly SettlementWallSegment[];
 }
 
 export interface SettlementPlan {
@@ -90,10 +102,19 @@ export interface SettlementPlan {
   lanes: SettlementLane[];
   districts: SettlementDistrict[];
   markets: SettlementMarket[];
+  marketLevel?: number;
+  unique?: ReturnType<typeof cityUniqueDistrict> & Partial<SettlementMarket>;
+  port?: SettlementPort;
   neighborhoods?: readonly SettlementNeighborhood[];
   buildings: SettlementBuilding[];
   citadel: { origin: Point; tier: number; terraces: readonly (readonly Point[])[] };
-  fortifications?: { rank: number; perimeter: readonly Point[]; bastions: readonly SettlementBastion[]; label: Point };
+  fortifications?: {
+    rank: number;
+    perimeter: readonly Point[];
+    bastions: readonly SettlementBastion[];
+    label: Point;
+    layers?: readonly SettlementWallRing[];
+  };
   siege?: SettlementSiege;
 }
 
@@ -101,7 +122,11 @@ type Frame = (across: number, inward: number) => Point;
 type Box = { minX: number; minY: number; maxX: number; maxY: number };
 
 const places = new Map(atlas.provinces.map((province) => [province.id, province]));
-const distance = ([ax, ay]: Point, [bx, by]: Point) => Math.hypot(ax - bx, ay - by);
+const distance = (a: Point, b: Point) => {
+  const x = a[0] - b[0];
+  const y = a[1] - b[1];
+  return Math.sqrt(x * x + y * y);
+};
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const walls: readonly SettlementWall[] = ['front', 'right', 'back', 'left'];
 const add = (point: Point, axis: Point, length: number): Point => [point[0] + axis[0] * length, point[1] + axis[1] * length];
@@ -112,12 +137,17 @@ export function settlementWallHeight(level: number, rank: number): number {
 }
 
 function boxOf(points: readonly Point[]): Box {
-  return {
-    minX: Math.min(...points.map(([x]) => x)),
-    minY: Math.min(...points.map(([, y]) => y)),
-    maxX: Math.max(...points.map(([x]) => x)),
-    maxY: Math.max(...points.map(([, y]) => y)),
-  };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of points) {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  return { minX, minY, maxX, maxY };
 }
 
 function boxesOverlap(a: Box, b: Box, gap = 0): boolean {
@@ -133,13 +163,33 @@ function inFootprint(point: Point, footprint: readonly Point[]): boolean {
 }
 
 function segmentCrosses(a: Point, b: Point, c: Point, d: Point): boolean {
-  return boxesOverlap(boxOf([a, b]), boxOf([c, d])) && cross(a, b, c) * cross(a, b, d) <= 0
+  return Math.min(a[0], b[0]) <= Math.max(c[0], d[0]) && Math.max(a[0], b[0]) >= Math.min(c[0], d[0])
+    && Math.min(a[1], b[1]) <= Math.max(c[1], d[1]) && Math.max(a[1], b[1]) >= Math.min(c[1], d[1])
+    && cross(a, b, c) * cross(a, b, d) <= 0
     && cross(c, d, a) * cross(c, d, b) <= 0;
 }
 
 function segmentHits(a: Point, b: Point, footprint: readonly Point[]): boolean {
-  return inFootprint(a, footprint) || inFootprint(b, footprint)
+  return ringContains(a, footprint) || ringContains(b, footprint)
     || footprint.some((vertex, index) => segmentCrosses(a, b, vertex, footprint[(index + 1) % footprint.length]));
+}
+
+function outlinesCross(a: readonly Point[], b: readonly Point[]): boolean {
+  return a.some((vertex, index) => b.some((other, edge) =>
+    segmentCrosses(vertex, a[(index + 1) % a.length], other, b[(edge + 1) % b.length])));
+}
+
+function wardOutline(points: readonly Point[]): Point[] {
+  const sorted = [...points].sort(([x, y], [a, b]) => x - a || y - b);
+  const hull = (line: Point[]) => {
+    const side: Point[] = [];
+    for (const point of line) {
+      while (side.length >= 2 && cross(side[side.length - 2], side[side.length - 1], point) <= 1e-8) side.pop();
+      side.push(point);
+    }
+    return side.slice(0, -1);
+  };
+  return [...hull(sorted), ...hull(sorted.reverse())].reverse();
 }
 
 function closestOnSegment([x, y]: Point, [ax, ay]: Point, [bx, by]: Point): Point {
@@ -153,9 +203,19 @@ function closestOnSegment([x, y]: Point, [ax, ay]: Point, [bx, by]: Point): Poin
 function lineDistance(point: Point, line: readonly Point[]): number {
   let nearest = Infinity;
   for (let index = 1; index < line.length; index++) {
-    nearest = Math.min(nearest, distance(point, closestOnSegment(point, line[index - 1], line[index])));
+    const start = line[index - 1];
+    const end = line[index];
+    const x = point[0] - start[0];
+    const y = point[1] - start[1];
+    const dx = end[0] - start[0];
+    const dy = end[1] - start[1];
+    const length = dx * dx + dy * dy;
+    const fraction = length ? clamp((x * dx + y * dy) / length, 0, 1) : 0;
+    const offsetX = x - dx * fraction;
+    const offsetY = y - dy * fraction;
+    nearest = Math.min(nearest, offsetX * offsetX + offsetY * offsetY);
   }
-  return nearest;
+  return Math.sqrt(nearest);
 }
 
 function dryLine(line: readonly Point[], halfWidth = 0): boolean {
@@ -215,6 +275,11 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
   const length = distance(gate, rear);
   const facing: Point = [(rear[0] - gate[0]) / length, (rear[1] - gate[1]) / length];
   const at: Frame = (across, inward) => [gate[0] + facing[0] * inward - facing[1] * across, gate[1] + facing[1] * inward + facing[0] * across];
+  const parcel = (across: number, inward: number, angle: number, frame: Frame = at): Frame => {
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    return (x, y) => frame(across + x * cosine - y * sine, inward + x * sine + y * cosine);
+  };
   const wallRank = ranks.walls ?? 0;
   const tier = clamp(Math.ceil((level + Number(wallRank >= 2)) / 2), 1, 3);
   const growth = Math.max(0, level - 2);
@@ -223,29 +288,68 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
   const depth = 9 + growth * (imperial ? 3.18 : 2.12) + wallRank * 1.6;
   const priorWidth = 11 + growth * (imperial ? 3.56 : 2.1) + wallRank * 1.65;
   const priorDepth = 9 + growth * (imperial ? 2.7 : 1.8) + wallRank * 1.55;
-  const options = [[width, depth], [width * 0.88, depth], [width, depth * 0.84], [width * 0.86, depth * 0.82],
+  const options = [...(imperial && level >= 5 ? [[width + 4.5, depth + 1.75], [width + 4.5, depth], [width + 2.2, depth]] : []),
+    [width, depth], [width * 0.88, depth], [width, depth * 0.84], [width * 0.86, depth * 0.82],
     [priorWidth, priorDepth], [priorWidth * 0.88, priorDepth], [priorWidth, priorDepth * 0.84], [priorWidth * 0.86, priorDepth * 0.82],
     [width * 0.76, depth * 0.73], [width * 0.67, depth * 0.67], [width * 0.62, depth * 0.57], [11, 9], [10, 8.75], [9, 8.5], [8, 8]];
   const frame = battleWindow(gate);
-  const buildable = (point: Point) => Number.isFinite(landCost(point, { window: frame, cityId: city.id, gateOpen: true }));
+  let harbor: SettlementPort | undefined;
+  const buildable = (point: Point) => Number.isFinite(landCost(point, { window: frame, cityId: city.id, gateOpen: true }))
+    && !harbor?.obstacles.some((footprint) => ringContains(point, footprint));
+  const hallWidth = 3.2 + tier * 1.42 + level * 0.4;
+  const hallDepth = 2.8 + tier * 0.92 + level * 0.33;
+  const hallHeight = 2.4 + tier * 1.25 + level * 0.55;
   const [courtWidth, courtDepth] = options.find(([width, depth]) =>
     width >= 8 && depth >= 8 && sampleFootprint(at, 0, depth / 2, width, depth, buildable)) ?? [11, 9];
   const court = rectangle(at, 0, courtDepth / 2, courtWidth, courtDepth);
-  const objectiveDepth = Math.min(courtDepth - 2, Math.max(6.7, courtDepth * 0.49));
+  harbor = planSettlementPort(place, city, court);
+  const harborObstacles = harbor?.obstacles ?? [];
+  const marketLevel = cityMarketLevel(city);
+  const unique = cityUniqueDistrict(city);
+  const ringIsDry = (ring: readonly Point[]) => ring.every((vertex, index) => {
+    const end = ring[(index + 1) % ring.length];
+    const samples = Math.ceil(distance(vertex, end) * 3);
+    for (let step = 0; step <= samples; step++) {
+      const progress = step / samples;
+      if (!buildable([vertex[0] + (end[0] - vertex[0]) * progress, vertex[1] + (end[1] - vertex[1]) * progress])) return false;
+    }
+    return true;
+  });
+  const outer = [1, 0.72, 0.4]
+    .map((detail) => fortifiedRing(at, courtWidth / 2, 0, courtDepth, serial, detail))
+    .find(ringIsDry);
+  const wallElevation = settlementWallHeight(level, wallRank);
+  const layers: SettlementWallRing[] = outer ? [{ id: 'outer', perimeter: outer, height: wallElevation }] : [];
+  const innerFront = Math.max(5.5, courtDepth * 0.4);
+  const innerBack = courtDepth - 3.55;
+  const innerHalf = Math.min(courtWidth * (imperial ? 0.195 : 0.31), courtWidth / 2 - 3.65);
+  const innerObjectiveDepth = innerFront + 2.05;
+  const enclosedHallDepth = Math.min(hallDepth, innerBack - innerObjectiveDepth - 2.6);
+  const enclosedHallWidth = Math.min(hallWidth, innerHalf * 2 - 2.85);
+  const inner = outer && level >= 5 && wallRank >= 2 && innerHalf >= 4.65 && enclosedHallDepth >= 2.2
+    ? fortifiedRing(at, innerHalf, innerFront, innerBack, serial + 17, 0.75) : undefined;
+  const innerKeepCenter = innerBack - 1.15 - enclosedHallDepth / 2;
+  const enclosure = inner && outer && ringIsDry(inner) && inner.every((vertex) => ringContains(vertex, outer) && ringDistance(vertex, outer) >= 2.65)
+    && rectangle(at, 0, innerKeepCenter, enclosedHallWidth, enclosedHallDepth).every((point) =>
+      buildable(point) && ringContains(point, inner) && ringDistance(point, inner) >= 0.72) ? inner : undefined;
+  if (enclosure) layers.push({ id: 'inner', perimeter: enclosure, height: wallElevation + 0.95 });
+  const objectiveDepth = enclosure ? innerObjectiveDepth : Math.min(courtDepth - 2, Math.max(6.7, courtDepth * 0.49));
   const objective = at(0, objectiveDepth);
   const perimeter: Box = { minX: -courtWidth / 2, minY: 0, maxX: courtWidth / 2, maxY: courtDepth };
   const innerTown = level >= 4 && courtWidth >= 13.5 && courtDepth >= 12;
   const openingWidth = tier >= 2 && dryLine([at(0, -1.5), at(0, 2)], 1.25) ? 2.5 : 2;
   const lanes: SettlementLane[] = [];
-  const avenue = [at(0, -7), gate, objective];
+  if (harbor?.lane && dryLine(harbor.lane.centerline, harbor.lane.width / 2)) lanes.push(harbor.lane);
+  const outerSquare = enclosure ? at(0, innerFront - 2.25) : objective;
+  const avenue = [at(0, -7), gate, outerSquare];
   if (dryLine(avenue, 1)) lanes.push({ centerline: avenue, width: 2 });
-  else lanes.push({ centerline: [gate, objective], width: 1.8 });
+  else lanes.push({ centerline: [gate, outerSquare], width: 1.8 });
   const roads = atlas.roads.filter(({ centerline }) => lineDistance(gate, centerline) <= 46);
   for (const side of [-1, 1]) {
     if (level >= 3) {
       const gap = Math.min(innerTown ? imperial ? 3.1 : 3.65 : 4.5, courtWidth / 2 - 1.4) * side;
-      const end = innerTown ? objectiveDepth + 0.7 : courtDepth - 2.1;
-      const line = [at(0, 1), at(gap, 3), at(gap, end), objective];
+      const end = enclosure ? innerFront - 2.5 : innerTown ? objectiveDepth + 0.7 : courtDepth - 2.1;
+      const line = [at(0, 1), at(gap * 0.83, 2.8), at(gap, end), outerSquare];
       if (dryLine(line, 0.8)) lanes.push({ centerline: line, width: 1.6 });
     }
     const corner = (courtWidth / 2 + 5.5) * side;
@@ -280,11 +384,13 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
   const insideLots = compactLots.filter(([across, inward]) => Math.abs(across) < courtWidth / 2 - 1
     && inward > 3 && inward < courtDepth - 1)
     .sort(([ax, ay], [bx, by]) => Math.abs(ay - objectiveDepth) - Math.abs(by - objectiveDepth) || Math.abs(bx) - Math.abs(ax));
-  function freeLot(across: number, inward: number, width: number, depth: number, gap = 1.05, inside = false): Box | undefined {
+  function freeLot(across: number, inward: number, width: number, depth: number, gap = 1.05, inside = false, rotation = 0): Box | undefined {
     const center = at(across, inward);
-    if (!buildable(center) || (inward < -2 && inward > -15 && Math.abs(across) <= 1.8 + width / 2)
+    if ((inward < -2 && inward > -15 && Math.abs(across) <= 1.8 + width / 2)
       || nearby.some(({ gate: pin }) => distance(center, pin) < 11)) return undefined;
-    const bounds = { minX: across - width / 2, minY: inward - depth / 2, maxX: across + width / 2, maxY: inward + depth / 2 };
+    const lot = parcel(across, inward, rotation);
+    const bounds = rotation ? boxOf(rectangle(parcel(across, inward, rotation, (x, y) => [x, y]), 0, 0, width, depth))
+      : { minX: across - width / 2, minY: inward - depth / 2, maxX: across + width / 2, maxY: inward + depth / 2 };
     if (inside) {
       const verge = 1.08;
       if (bounds.minX < perimeter.minX + verge || bounds.maxX > perimeter.maxX - verge || bounds.minY < verge
@@ -292,21 +398,42 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
     } else if (boxesOverlap(bounds, perimeter, gap)) return undefined;
     if (occupied.some((other) => boxesOverlap(bounds, other, gap))) return undefined;
     const margin = 0.32;
-    const legal = sampleFootprint(at, across, inward, width + margin * 2, depth + margin * 2, (point) =>
+    if (inside && outer) {
+      const verge = rectangle(lot, 0, 0, width + 1.76, depth + 1.76);
+      if (!verge.every((point) => ringContains(point, outer)) || outlinesCross(verge, outer)) return undefined;
+    }
+    if (inside && enclosure) {
+      const verge = rectangle(lot, 0, 0, width + 2.08, depth + 2.08);
+      if (verge.some((point) => ringContains(point, enclosure)) || enclosure.some((vertex) => inFootprint(vertex, verge))
+        || outlinesCross(verge, enclosure)) return undefined;
+    }
+    if (harborObstacles.length) {
+      const verge = rectangle(lot, 0, 0, width + 0.8, depth + 0.8);
+      if (harborObstacles.some((obstacle) => outlinesCross(verge, obstacle)
+        || verge.some((point) => ringContains(point, obstacle)) || obstacle.some((point) => inFootprint(point, verge)))) return undefined;
+    }
+    const radius = Math.hypot(width / 2 + margin, depth / 2 + margin);
+    const near = ({ centerline, width }: SettlementLane) => lineDistance(center, centerline) <= radius + width / 2 + 0.55;
+    const localRoads = inside ? [] : roads.filter(near);
+    const localLanes = lanes.filter(near);
+    const localEntrances = siegeClearance.filter(near);
+    const freeGround = (point: Point) =>
       buildable(point)
-      && (inside || roads.every(({ width: roadWidth, centerline }) => lineDistance(point, centerline) > roadWidth / 2 + 0.4))
-      && lanes.every(({ width: laneWidth, centerline }) => lineDistance(point, centerline) > laneWidth / 2 + 0.5)
-      && siegeClearance.every(({ width: wayWidth, centerline }) => lineDistance(point, centerline) > wayWidth / 2 + 0.55));
+      && localRoads.every(({ width: roadWidth, centerline }) => lineDistance(point, centerline) > roadWidth / 2 + 0.4)
+      && localLanes.every(({ width: laneWidth, centerline }) => lineDistance(point, centerline) > laneWidth / 2 + 0.5)
+      && localEntrances.every(({ width: wayWidth, centerline }) => lineDistance(point, centerline) > wayWidth / 2 + 0.55);
+    const legal = freeGround(center) && rectangle(lot, 0, 0, width + margin * 2, depth + margin * 2).every(freeGround)
+      && sampleFootprint(lot, 0, 0, width + margin * 2, depth + margin * 2, freeGround);
     return legal ? bounds : undefined;
   }
 
   function addBuilding(kind: SettlementBuilding['kind'], across: number, inward: number, width: number, depth: number,
-    height: number, role?: SettlementBuilding['role']) {
-    const footprint = rectangle(at, across, inward, width, depth);
+    height: number, role?: SettlementBuilding['role'], frame: Frame = at) {
+    const footprint = rectangle(frame, across, inward, width, depth);
     const trim = (serial + buildings.length * 5) % 6;
     const building = { id: `${city.id}-${kind}-${buildings.length}`, kind, footprint, height, trim, ...(role ? { role } : {}) };
     buildings.push(building);
-    return { center: at(across, inward), across, inward, footprint, building };
+    return { center: frame(across, inward), across, inward, footprint, building };
   }
 
   function placeBuilding(kind: SettlementBuilding['kind'], candidates: readonly Point[], width: number, depth: number, height: number,
@@ -319,15 +446,16 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
     }
   }
 
-  function placeBlock(kind: DistrictType | 'market', rank: number, candidates: readonly Point[], largest: number,
+  function placeBlock(kind: DistrictType | 'market' | 'industry', rank: number, candidates: readonly Point[], largest: number,
     inside = false): (SettlementMarket & { paddocks?: readonly (readonly Point[])[] }) | undefined {
     const stable = kind === 'stables';
     const market = kind === 'market';
-    const standardWidth = market ? 2.0 : stable ? 2.7 + rank * 0.22 : kind === 'workshop' ? 2.45 : 2.2;
-    const standardDepth = market ? 1.45 : kind === 'works' || stable ? 2.25 : 1.85;
+    const industry = kind === 'industry';
+    const standardWidth = market ? 1.86 + rank * 0.13 : stable ? 2.7 + rank * 0.22 : industry ? 2.6 : kind === 'workshop' ? 2.45 : 2.2;
+    const standardDepth = market ? 1.48 : kind === 'works' || stable || industry ? 2.25 : 1.85;
     for (const scale of [1, 0.8, 0.63, 0.49, 0.42, 0.38].filter((size) => size <= largest)) {
-      const minimum = rank === 1 ? 3 : rank === 2 ? 5 : 6;
-      const count = minimum + (market && scale >= 0.8 ? 2 : 0);
+      const count = market ? rank === 1 ? scale >= 0.8 ? 5 : 3 : rank === 2 ? 8 : scale >= 0.8 ? 12 : 10
+        : rank === 1 ? 3 : rank === 2 ? 5 : industry ? 8 : 6;
       const rows = Math.ceil(count / 2);
       const houseWidth = standardWidth * scale;
       const houseDepth = standardDepth * scale;
@@ -335,9 +463,10 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
       const separation = Math.max(0.26, 0.56 * scale);
       const margin = 0.27;
       const width = houseWidth * 2 + courtGap + margin * 2;
-      const apron = (stable ? 2.1 + rank * 0.25 : market ? 2.45 : 0) * scale;
+      const apron = (stable ? 2.1 + rank * 0.25 : market ? 2.25 + rank * 0.32 : industry ? 1.8 : 0) * scale;
       const barnExtension = stable ? (scale >= 0.63 ? 1.45 + rank * 0.27 : 0.7) * scale : 0;
-      const depth = houseDepth * rows + separation * (rows - 1) + margin * 2 + apron + barnExtension;
+      const hallExtension = market && rank >= 2 ? 0.85 * scale : 0;
+      const depth = houseDepth * rows + separation * (rows - 1) + margin * 2 + apron + barnExtension + hallExtension;
       let sites = inside || scale >= 0.8 ? candidates : [...candidates, ...compactLots];
       if (inside && (stable || market)) {
         const wallSide = Math.max(0, courtWidth / 2 - width / 2 - 1.24);
@@ -355,42 +484,50 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
         const ids: string[] = [];
         for (let index = 0; index < count; index++) {
           const side = index % 2 === 0 ? sides[0] : sides[1];
+          const row = Math.floor(index / 2);
           const x = across + side * (courtGap + houseWidth) / 2;
-          const extension = stable && index === 0 ? barnExtension : 0;
-          const y = inward + depth / 2 - margin - houseDepth / 2 - Math.floor(index / 2) * (houseDepth + separation) - barnExtension + extension / 2;
+          const extension = stable && index === 0 ? barnExtension : market && index === 0 ? hallExtension : 0;
+          const y = inward + depth / 2 - margin - houseDepth / 2 - row * (houseDepth + separation)
+            - barnExtension - hallExtension + extension / 2;
           const role = stable ? (index === 0 ? 'stable-barn' : index % 4 === 3 ? 'stable-storage' : 'stable-stalls')
-            : market ? (level >= 4 && index === 0 ? 'market-hall' : level >= 4 && index === 1 ? 'market-storage' : 'market-stall') : undefined;
+            : market ? (rank >= 2 && index === 0 ? 'market-hall' : rank >= 2 && index === 1 ? 'market-storage'
+              : rank >= 2 && index === 2 ? 'market-canopy' : rank >= 3 && index === count - 1 ? 'market-frontage' : 'market-stall')
+              : industry ? index === 0 ? unique.kind : 'workyard' : undefined;
           const height = market ? role === 'market-stall' ? 1.12 + (index % 2) * 0.22 : 1.7 + 0.35 * scale
             : (index === 0 ? 1.55 + rank * 0.53 : 1.12 + rank * 0.27 + (index % 3) * 0.19) * (0.53 + 0.47 * scale);
           const stall = role === 'market-stall';
-          ids.push(addBuilding(kind, x, y, stall ? houseWidth * 0.79 : houseWidth,
-            stall ? houseDepth * 0.78 : houseDepth + extension, height, role).building.id);
+          const breadth = houseWidth * (stall ? 0.62 + (index % 3) * 0.105 : index > 1 ? 0.81 + (index % 3) * 0.08 : 1);
+          const length = stall ? houseDepth * (0.63 + (index % 3) * 0.11) : houseDepth + extension;
+          const shift = side * Math.min((houseWidth - breadth) / 3, 0.22) * (row % 2 === 0 ? 1 : -1);
+          const offset = (houseDepth + extension - length) * ((index % 3) - 1) * 0.31;
+          const rotation = (index > 1 ? ((serial + index * 2) % 5 - 2) * 0.063 : 0) * (inside ? 0.7 : 1);
+          ids.push(addBuilding(kind, 0, 0, breadth, length, height, role, parcel(x + shift, y + offset, rotation)).building.id);
         }
         const front = inward - depth / 2;
         const paddocks = stable ? sides.map((sign) => rectangle(at, across + sign * (courtGap + houseWidth) / 2,
           front + margin + apron / 2, houseWidth, apron * 0.85)) : undefined;
         const sections = market ? sides.map((sign) => rectangle(at, across + sign * (courtGap + houseWidth) / 2,
           inward + apron / 2, houseWidth + margin, depth - apron - margin)) : undefined;
+        const yard = [at(across - courtGap * 0.44, front), at(across + courtGap * 0.44, front),
+          at(across + courtGap * 0.5, inward + depth * 0.15), at(across + courtGap * 0.43, inward + depth / 2),
+          at(across - courtGap * 0.47, inward + depth / 2), at(across - courtGap * 0.5, inward + depth * 0.14)];
         return { center: at(across, inward), outline: rectangle(at, across, inward, width, depth),
-          entrance: at(across, front),
-          yard: rectangle(at, across, inward, courtGap, depth), buildingIds: ids,
+          entrance: at(across, front), yard, buildingIds: ids,
           ...(paddocks ? { paddocks } : {}), ...(sections ? { sections } : {}) };
       }
     }
   }
 
-  const hallWidth = 3.2 + tier * 1.42 + level * 0.4;
-  const hallDepth = 2.8 + tier * 0.92 + level * 0.33;
-  const hallHeight = 2.4 + tier * 1.25 + level * 0.55;
   const rearLots = (depth: number): Point[] => [0, ...sides.flatMap((sign) => [sign * 2.5, sign * 5.5])].flatMap((x) =>
     [0.55, 1.8, 3.5, 5.5].map((gap): Point => [x, courtDepth + depth / 2 + gap]));
   const hallBehind = compactLots.filter(([, inward]) => inward >= courtDepth + 1.8);
   const innerKeep = (depth: number): Point[] => [0, ...sides.flatMap((sign) => [sign * 2.4, sign * 4.5])].map((x) =>
     [x, courtDepth - depth / 2 - 1.18]);
-  const interiorHall = innerTown ? placeBuilding('hall', innerKeep(hallDepth), hallWidth, hallDepth, hallHeight, 0.56, true)
+  const enclosedHall = enclosure ? addBuilding('hall', 0, innerKeepCenter, enclosedHallWidth, enclosedHallDepth, hallHeight) : undefined;
+  const interiorHall = enclosedHall ?? (innerTown ? placeBuilding('hall', innerKeep(hallDepth), hallWidth, hallDepth, hallHeight, 0.56, true)
     ?? placeBuilding('hall', innerKeep(3.35), hallWidth, 3.35, hallHeight, 0.56, true)
     ?? placeBuilding('hall', innerKeep(2.45), 4.1 + tier * 0.7, 2.45, hallHeight, 0.54, true)
-    ?? placeBuilding('hall', insideLots, 3.1, 2.25, hallHeight, 0.53, true) : undefined;
+    ?? placeBuilding('hall', insideLots, 3.1, 2.25, hallHeight, 0.53, true) : undefined);
   const hall = interiorHall ?? placeBuilding('hall', rearLots(hallDepth), hallWidth, hallDepth, hallHeight, 0.28)
     ?? placeBuilding('hall', rearLots(3.8), hallWidth, 3.8, hallHeight, 0.28)
     ?? placeBuilding('hall', rearLots(3.2), Math.min(hallWidth, 5.4), 3.2, hallHeight, 0.28)
@@ -403,12 +540,13 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
       const width = distance(hall.footprint[0], hall.footprint[1]) + margin * 2;
       const depth = distance(hall.footprint[1], hall.footprint[2]) + margin * 2;
       if (!sampleFootprint(at, hall.across, hall.inward, width, depth, (point) => buildable(point)
-        && (interiorHall ? inFootprint(point, court) : roads.every((road) => lineDistance(point, road.centerline) > road.width / 2)))) continue;
+        && (enclosure ? ringContains(point, enclosure) : interiorHall ? inFootprint(point, court)
+          : roads.every((road) => lineDistance(point, road.centerline) > road.width / 2)))) continue;
       terraces.push(rectangle(at, hall.across, hall.inward, width, depth));
     }
   }
   const completed = districtTypes.filter((kind) => kind !== 'walls' && (ranks[kind] ?? 0) > 0);
-  const trades = Boolean(place.type === 'marketTown' || place.dock || level >= 4);
+  const trades = Boolean(place.type === 'marketTown' || place.dock || level >= 4 || marketLevel >= 2);
   const marketLots = place.dock
     ? [...lots].sort(([a, b], [x, y]) => distance(at(a, b), place.dock!) - distance(at(x, y), place.dock!))
     : [...lots].sort((a, b) => Math.abs(a[1] + 4) - Math.abs(b[1] + 4));
@@ -426,7 +564,7 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
       if (stable) districts.push({ ...stable, kind: 'stables', name: cityProjectName(city.id, { kind: 'district', district: 'stables' }), rank });
     }
     if (trades) {
-      const rank = level >= 4 ? 2 : 1;
+      const rank = marketLevel;
       const plaza = (innerTown ? placeBlock('market', rank, insideLots, imperial ? 1 : largest, true) : undefined)
         ?? placeBlock('market', rank, marketLots, largest);
       if (plaza) markets.push(plaza);
@@ -439,28 +577,44 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
       const inside = innerTown && (kind === 'barracks' || kind === 'forge');
       const district = (inside ? placeBlock(kind, rank, insideLots, largest, true) : undefined)
         ?? placeBlock(kind, rank, sorted, largest);
-      if (district) districts.push({ ...district, kind, name: cityProjectName(city.id, { kind: 'district', district: kind }), rank });
+      if (district) districts.push({ ...district, kind, name: cityProjectName(city.id, { kind: 'district', district: kind }), rank,
+        ...(kind === 'works' ? { specialty: provinceSpecialty(city.id).commodity } : {}) });
     }
     if (districts.length === completed.length && (!trades || markets.length)) break;
   }
   districts.sort((a, b) => districtTypes.indexOf(a.kind) - districtTypes.indexOf(b.kind));
-  function connectBlock(entrance: Point, maxGap = 17): SettlementLane | undefined {
-    const apron: Point = [entrance[0] - facing[0] * 1.15, entrance[1] - facing[1] * 1.15];
+  const industryAnchor = harbor?.shore ?? at(sides[0] * (courtWidth / 2 + 11), courtDepth * 0.75);
+  const industry = unique.level ? placeBlock('industry', unique.level, [...lots, ...compactLots]
+    .map((point) => ({ point, distance: distance(at(...point), industryAnchor) }))
+    .sort((a, b) => a.distance - b.distance).map(({ point }) => point), 1) : undefined;
+  function connectBlock(entrance: Point, maxGap = 17, approach = facing): SettlementLane | undefined {
+    const apron = add(entrance, approach, -1.15);
     const connections = [...lanes, ...roads].flatMap(({ centerline }) =>
       centerline.slice(1).map((end, index) => closestOnSegment(apron, centerline[index], end)))
       .filter((point) => distance(apron, point) < maxGap).sort((a, b) => distance(apron, a) - distance(apron, b));
-    const inside = inFootprint(entrance, court);
+    const boundary = outer ?? court;
+    const inside = ringContains(entrance, boundary);
     const towerBases = (planForBroaderTown?.fortifications?.bastions ?? []).map(({ position, radius }) => bastionOutline(position, radius));
-    const footprints = [...(inside ? [] : [court]), ...towerBases, ...buildings.map(({ footprint }) => footprint)];
+    const footprints = [...(inside ? [] : [boundary]), ...(enclosure ? [enclosure] : []), ...harborObstacles,
+      ...towerBases, ...buildings.map(({ footprint }) => footprint)];
     for (const connection of connections) {
-      const link = [entrance, apron, connection];
-      if ((inside && !link.every((point) => inFootprint(point, court))) || !dryLine(link, 0.47) || footprints.some((footprint) =>
-        segmentHits(entrance, apron, footprint) || segmentHits(apron, connection, footprint))) continue;
-      return { centerline: link, width: 0.94 };
+      const bend = Math.min(1.7, distance(apron, connection) * 0.19);
+      const middle = add(apron, add(connection, apron, -1), 0.52);
+      const normal: Point = [-approach[1], approach[0]];
+      for (const offset of bend > 0.42 ? [bend, -bend, 0] : [0]) {
+        const link = offset ? [entrance, apron, add(middle, normal, offset), connection] : [entrance, apron, connection];
+        if ((inside && !link.every((point) => ringContains(point, boundary))) || !dryLine(link, 0.47)) continue;
+        if (link.slice(1).some((end, index) => {
+          const start = link[index];
+          return (inside && boundary.some((vertex, edge) => segmentCrosses(start, end, vertex, boundary[(edge + 1) % boundary.length])))
+            || footprints.some((footprint) => segmentHits(start, end, footprint));
+        })) continue;
+        return { centerline: link, width: 0.94 };
+      }
     }
   }
   let planForBroaderTown: SettlementPlan | undefined;
-  for (const { entrance } of [...districts, ...markets]) {
+  for (const { entrance } of [...districts, ...markets, ...(industry ? [industry] : [])]) {
     const street = connectBlock(entrance);
     if (street) lanes.push(street);
   }
@@ -475,27 +629,28 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
     }
   }
 
-  const towerPins = [...court];
-  if (wallRank >= 2 && courtDepth >= 12) towerPins.push(at(-courtWidth / 2, courtDepth / 2), at(courtWidth / 2, courtDepth / 2));
-  if (wallRank >= 3 && courtWidth >= 16) towerPins.push(at(0, courtDepth), at(-courtWidth * 0.26, 0), at(courtWidth * 0.26, 0));
-  const bastions = wallRank ? towerPins.flatMap((position) => {
-    const radius = [0.83 + wallRank * 0.27, 0.8, 0.54].find((candidate) =>
+  const towerRings = layers.length ? layers : [{ id: 'outer' as const, perimeter: court, height: wallElevation }];
+  const bastions = wallRank ? towerRings.flatMap(({ id, perimeter: ring, height }) => ring.flatMap((position, index) => {
+    if (wallRank < 3 && index % 2 !== 0 || (id === 'inner' && index % 2 !== 0)) return [];
+    const largest = courtDepth <= 10.5 ? 0.94 : 0.83 + wallRank * 0.27;
+    const radius = [largest, 0.8, 0.54].find((candidate) =>
       bastionOutline(position, candidate).every(buildable) && lanes.every(({ centerline, width }) =>
-        lineDistance(position, centerline) >= candidate + width * 0.5 + 0.1));
-    return radius ? [{ position, radius, height: 2.1 + wallRank * 0.96 + level * 0.23 }] : [];
-  }) : [];
-  const fortifications = { rank: wallRank, perimeter: court, bastions, label: at(-courtWidth * 0.31, 0) };
+        lineDistance(position, centerline) >= candidate + width * 0.5 + 0.1)
+      && buildings.every(({ footprint }) => !inFootprint(position, footprint) && ringDistance(position, footprint) >= candidate + 0.15));
+    return radius ? [{ position, radius, height: height + 1.05 + wallRank * 0.21, layerId: id }] : [];
+  })) : [];
+  const fortifications = { rank: wallRank, perimeter: outer ?? court, bastions, label: at(-courtWidth * 0.31, 0),
+    ...(layers.length ? { layers } : {}) };
   const plan: SettlementPlan = { version: 1, cityId: city.id, level, profile, gate, facing, court, objective, openingWidth,
-    lanes, districts, markets, buildings, neighborhoods, citadel: { origin: hall?.center ?? rear, tier, terraces }, fortifications };
+    lanes, districts, markets, marketLevel, unique: { ...unique, ...industry }, ...(harbor ? { port: harbor } : {}), buildings, neighborhoods,
+    citadel: { origin: hall?.center ?? rear, tier, terraces }, fortifications };
   planForBroaderTown = plan;
-  if (wallRank > 0 || level >= 4) {
-    plan.siege = settlementSiege(plan);
-    for (const entry of plan.siege.entries) {
-      if (entry.wall !== 'front') lanes.push({ centerline: entry.approach, width: 1.25 });
-      siegeClearance.push({ centerline: [entry.outside, entry.position, entry.inside], width: Math.max(1.3, entry.openingWidth) });
-    }
-    for (const { position, access } of plan.siege.wallPositions) siegeClearance.push({ centerline: [position, access], width: 1.4 });
+  plan.siege = settlementSiege(plan);
+  for (const entry of plan.siege.entries) {
+    if (entry.id !== 'gate-front' && entry.approach.length > 1) lanes.push({ centerline: entry.approach, width: 1.25 });
+    siegeClearance.push({ centerline: [entry.outside, entry.position, entry.inside], width: Math.max(1.3, entry.openingWidth) });
   }
+  for (const { position, access } of plan.siege.wallPositions) siegeClearance.push({ centerline: [position, access], width: 1.4 });
   if (level >= 4) {
     const population = imperial ? 8 : level >= 6 ? 5 : 3;
     for (let index = 0; index < population; index++) {
@@ -506,50 +661,122 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
         ?? placeNeighborhood(style, [...lots, ...compactLots], false);
       if (block) neighborhoods.push(block);
     }
-    hitShapes.delete(plan);
   }
+  fillStreetFronts();
+  hitShapes.delete(plan);
   return plan;
+
+  function fillStreetFronts() {
+    const approaches = roads.filter(({ from, to }) => from === city.id || to === city.id);
+    const localStreets = lanes.filter(({ centerline }) => centerline.length >= 2 && centerline
+      .some((point) => distance(point, gate) < courtWidth * 0.7 + 7));
+    const streets = [...approaches, ...localStreets];
+    const parcels = streets.flatMap(({ centerline, width }, streetIndex) => {
+      return centerline.slice(1).flatMap((end, index) => {
+        const start = centerline[index];
+        const length = distance(start, end);
+        const separation = streetIndex < approaches.length ? 4.65 : 5.6;
+        const samples = Math.floor(length / separation);
+        if (!samples) return [];
+        const along: Point = [(end[0] - start[0]) / length, (end[1] - start[1]) / length];
+        return Array.from({ length: samples }, (_, step) => {
+          const progress = (step + 0.5) * length / samples;
+          return { edge: add(start, along, progress), along, width, streetIndex, step };
+        });
+      });
+    }).filter(({ edge }) => distance(edge, gate) >= 5.5 && distance(edge, gate) <= (imperial ? 44 : 33));
+    parcels.sort((a, b) => distance(a.edge, gate) - distance(b.edge, gate) || a.streetIndex - b.streetIndex);
+    const desired = level >= 4 ? level * (imperial ? 4 : 3) : level + 1;
+    let placed = 0;
+    for (const { edge, along, width: streetWidth, streetIndex, step } of parcels) {
+      if (placed >= desired) break;
+      const variant = (serial + streetIndex * 3 + step) % 7;
+      const totalWidth = variant < 3 ? 5.2 + variant * 0.52 : 3.15 + (variant - 2) * 0.39;
+      const totalDepth = variant < 3 ? 3.1 : 2.45 + variant * 0.095;
+      for (const bank of sides) {
+        const normal: Point = [-along[1] * bank, along[0] * bank];
+        const center = add(edge, normal, streetWidth / 2 + totalDepth / 2 + (variant % 2 ? 0.97 : 1.24));
+        const dx = center[0] - gate[0];
+        const dy = center[1] - gate[1];
+        const across = dy * facing[0] - dx * facing[1];
+        const inward = dx * facing[0] + dy * facing[1];
+        const rotation = Math.atan2(normal[0] * -facing[1] + normal[1] * facing[0], normal[0] * facing[0] + normal[1] * facing[1]);
+        const plot = parcel(across, inward, -rotation);
+        const doorway = plot(0, -totalDepth / 2 - 0.18);
+        const inside = ringContains(center, outer ?? court);
+        const bounds = freeLot(across, inward, totalWidth, totalDepth, 0.46, inside, -rotation);
+        if (!bounds || !dryLine([doorway, edge], 0.43)
+          || buildings.some(({ footprint }) => segmentHits(doorway, edge, footprint))
+          || harborObstacles.some((footprint) => segmentHits(doorway, edge, footprint))) continue;
+        occupied.push(bounds);
+        const height = 1.45 + level * 0.31 + variant * 0.14;
+        if (variant < 3) {
+          const wing = totalWidth * (variant === 2 ? 0.38 : 0.29);
+          const main = totalWidth - wing;
+          const sign = variant % 2 ? -1 : 1;
+          addBuilding('house', -sign * wing / 2, 0, main, totalDepth, height,
+            variant === 0 ? 'street-shop' : 'longhouse', plot);
+          addBuilding('house', sign * main / 2, variant === 1 ? 0.15 : 0.45, wing, totalDepth * 0.67,
+            height * 0.68, 'annex', plot);
+        } else {
+          addBuilding('house', 0, 0, totalWidth, totalDepth, height,
+            variant % 2 ? 'street-shop' : 'longhouse', plot);
+        }
+        lanes.push({ centerline: [edge, doorway], width: variant < 3 ? 0.94 : 0.78 });
+        placed++;
+      }
+    }
+  }
 
   function placeNeighborhood(style: SettlementNeighborhood['style'], sites: readonly Point[], inside: boolean): SettlementNeighborhood | undefined {
     const seen = new Set<string>();
-    for (const scale of [1, 0.85, 0.71, 0.58, 0.48]) {
-      const count = scale >= 0.85 ? imperial ? 8 : 6 : scale >= 0.58 ? 6 : 5;
-      const rows = Math.ceil(count / 2);
-      const houseWidth = (style === 'terraces' ? 2.25 : 2.45) * scale;
-      const houseDepth = (style === 'shops' ? 2.35 : 2.05) * scale;
-      const yardWidth = Math.max(1.28, 1.9 * scale);
-      const spacing = 0.33 + scale * 0.12;
-      const plotWidth = houseWidth * 2 + yardWidth + 0.62;
-      const plotDepth = houseDepth * rows + spacing * (rows - 1) + 1.0;
+    for (const scale of [1, 0.87, 0.74, 0.63, 0.54, 0.46]) {
+      const desired = (imperial ? [12, 8, 10, 5, 10, 8, 5, 12] : [8, 5, 10, 8, 3])[neighborhoods.length];
+      const count = Math.min(desired, scale >= 0.74 ? 12 : scale >= 0.54 ? 8 : 5);
+      const seed = serial + neighborhoods.length * 5 + (style === 'shops' ? 1 : 0);
+      const layout = neighborhoodLayout(seed, count);
+      const plotWidth = (count > 8 ? 12.35 : 10.1) * scale;
+      const plotDepth = 11.6 * scale;
       const ordered = sites.map((site) => ({ site, streetDistance: lotStreetDistance(site, plotDepth) }))
         .filter(({ streetDistance }) => streetDistance <= 18).sort((a, b) => a.streetDistance - b.streetDistance);
       for (const { site: [across, inward] } of ordered) {
         const key = `${across}:${inward}:${scale}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const fore = inward - plotDepth / 2;
-        const entrance = at(across, fore);
-        const footprint = freeLot(across, inward, plotWidth, plotDepth, 0.8, inside);
-        if (!footprint) continue;
-        const newBuildings = buildings.length;
-        const ids: string[] = [];
-        for (let row = 0; row < rows; row++) for (const side of [-1, 1]) {
-          if (ids.length >= count) break;
-          const x = across + side * (yardWidth + houseWidth) / 2;
-          const y = fore + 0.53 + houseDepth / 2 + row * (houseDepth + spacing);
-          const role = row === 0 && style === 'shops' ? 'street-shop' : style === 'rowhouses' ? 'rowhouse' : 'court-house';
-          const height = (1.84 + level * 0.23 + ((serial + row + side) % 4) * 0.27) * (0.63 + 0.37 * scale);
-          ids.push(addBuilding('house', x, y, houseWidth, houseDepth, height, role).building.id);
+        const angle = streetAngle(at(across, inward - plotDepth / 2));
+        for (const rotation of [angle, -angle * 0.68, 0]) {
+          const block = parcel(across, inward, rotation);
+          const alleys = layout.alley.map(([x, y]) => block(x * scale, y * scale));
+          const entrance = alleys[0];
+          const frontage = alleys[1];
+          const approach = add(frontage, entrance, -1);
+          const length = distance(entrance, frontage);
+          const alleyHeading: Point = [approach[0] / length, approach[1] / length];
+          const footprint = freeLot(across, inward, plotWidth, plotDepth, 0.8, inside, rotation);
+          if (!footprint) continue;
+          const newBuildings = buildings.length;
+          const ids: string[] = [];
+          for (const [index, [x, y, width, depth, turn, connected]] of layout.homes.entries()) {
+            const role = connected ?? (y < -2.6 && style === 'shops' ? 'street-shop'
+              : width > 2.7 ? 'longhouse' : style === 'rowhouses' ? 'rowhouse' : 'court-house');
+            const height = (1.6 + level * 0.23 + ((serial + index * 3) % 5) * 0.3)
+              * (0.57 + 0.43 * scale) * (connected ? 0.64 : 1);
+            const local = parcel(x * scale, y * scale, turn, block);
+            ids.push(addBuilding('house', 0, 0, width * scale, depth * scale, height, role, local).building.id);
+          }
+          const street = connectBlock(entrance, 20, alleyHeading);
+          if (!street) {
+            buildings.length = newBuildings;
+            continue;
+          }
+          occupied.push(footprint);
+          lanes.push(street, { centerline: alleys, width: Math.max(0.68, 1.35 * scale) });
+          const center = block(0, 0);
+          const yard = layout.yard.map(([x, y]) => block(x * scale, y * scale));
+          const shape = [...buildings.slice(newBuildings).flatMap(({ footprint }) => footprint), ...yard, entrance];
+          const outline = wardOutline(shape.map((point) => add(point, add(point, center, -1), 0.045)));
+          return { center, outline, entrance, yard, buildingIds: ids, style };
         }
-        const street = connectBlock(entrance, 20);
-        if (!street) {
-          buildings.length = newBuildings;
-          continue;
-        }
-        occupied.push(footprint);
-        lanes.push(street);
-        return { center: at(across, inward), outline: rectangle(at, across, inward, plotWidth, plotDepth), entrance,
-          yard: rectangle(at, across, inward, yardWidth, plotDepth), buildingIds: ids, style };
       }
     }
   }
@@ -557,6 +784,27 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
   function lotStreetDistance([across, inward]: Point, plotDepth: number): number {
     const frontage = at(across, inward - plotDepth / 2 - 1.15);
     return [...roads, ...lanes].reduce((minimum, { centerline }) => Math.min(minimum, lineDistance(frontage, centerline)), Infinity);
+  }
+
+  function streetAngle(entrance: Point): number {
+    const streets = [...lanes, ...roads].flatMap(({ centerline }) =>
+      centerline.slice(1).map((end, index) => ({ start: centerline[index], end })));
+    let bestDistance = Infinity;
+    let rotation = 0;
+    for (const { start, end } of streets) {
+      if (distance(start, end) < 0.45) continue;
+      const gap = distance(entrance, closestOnSegment(entrance, start, end));
+      if (gap >= bestDistance) continue;
+      const [x, y] = add(end, start, -1);
+      const forward = x * facing[0] + y * facing[1];
+      const sideways = y * facing[0] - x * facing[1];
+      rotation = Math.atan2(forward, sideways);
+      if (rotation > Math.PI / 2) rotation -= Math.PI;
+      if (rotation < -Math.PI / 2) rotation += Math.PI;
+      bestDistance = gap;
+    }
+    const variation = ((serial + neighborhoods.length * 3) % 7 - 3) * 0.041;
+    return clamp(rotation * 0.64 + variation, -0.39, 0.39);
   }
 }
 
@@ -573,7 +821,8 @@ function settlementShapes(plan: SettlementPlan) {
   let shapes = hitShapes.get(plan);
   if (!shapes) {
     const towers = plan.fortifications?.bastions.map(({ position, radius }) => bastionOutline(position, radius)) ?? [];
-    shapes = [...plan.buildings.map(({ footprint }) => footprint), ...towers].map((footprint) => ({ footprint, bounds: boxOf(footprint) }));
+    shapes = [...plan.buildings.map(({ footprint }) => footprint), ...towers, ...(plan.port?.obstacles ?? [])]
+      .map((footprint) => ({ footprint, bounds: boxOf(footprint) }));
     hitShapes.set(plan, shapes);
   }
   return shapes;
@@ -581,7 +830,7 @@ function settlementShapes(plan: SettlementPlan) {
 
 export function settlementObstructs(plan: SettlementPlan, [x, y]: Point): boolean {
   return settlementShapes(plan).some(({ footprint, bounds }) => x >= bounds.minX && x <= bounds.maxX
-    && y >= bounds.minY && y <= bounds.maxY && inFootprint([x, y], footprint));
+    && y >= bounds.minY && y <= bounds.maxY && ringContains([x, y], footprint));
 }
 
 export function settlementBlocksSight(plan: SettlementPlan, from: Point, to: Point): boolean {
@@ -592,7 +841,10 @@ export function settlementBlocksSight(plan: SettlementPlan, from: Point, to: Poi
 function settlementSiege(plan: SettlementPlan): SettlementSiege {
   const frame = battleWindow(plan.gate);
   const rank = plan.fortifications?.rank ?? 0;
-  const elevation = settlementWallHeight(plan.level, rank);
+  const height = settlementWallHeight(plan.level, rank);
+  const layers = plan.fortifications?.layers ?? [{ id: 'outer', perimeter: plan.court, height }];
+  const [outer, inner] = layers;
+  const edges = layers.flatMap((layer) => ringEdges(layer, plan.facing));
   const solid = (point: Point) => !Number.isFinite(landCost(point, { window: frame, cityId: plan.cityId, gateOpen: true }))
     || settlementObstructs(plan, point);
   const across: Point = [-plan.facing[1], plan.facing[0]];
@@ -600,23 +852,25 @@ function settlementSiege(plan: SettlementPlan): SettlementSiege {
   const [frontLeft, frontRight, backRight] = plan.court;
   const halfWidth = distance(frontLeft, frontRight) / 2;
   const courtDepth = distance(frontRight, backRight);
-  const within = (point: Point) => inFootprint(point, plan.court);
+  type Zone = 'outside' | 'ward' | 'keep';
+  const zoneAt = (point: Point): Zone => !ringContains(point, outer.perimeter) ? 'outside'
+    : inner && ringContains(point, inner.perimeter) ? 'keep' : 'ward';
   const clearance: readonly Point[] = [[0, 0], [0.55, 0], [-0.55, 0], [0, 0.55], [0, -0.55]];
-  const legalLine = (a: Point, b: Point, clearanceWidth: number, side?: boolean) => {
+  const legalLine = (a: Point, b: Point, width: number, zone?: Zone) => {
     const length = distance(a, b);
     const steps = Math.max(1, Math.ceil(length * 3));
     const normal: Point = length > 0 ? [-(b[1] - a[1]) / length, (b[0] - a[0]) / length] : [1, 0];
     for (let step = 0; step <= steps; step++) {
       const progress = step / steps;
       const center: Point = [a[0] + (b[0] - a[0]) * progress, a[1] + (b[1] - a[1]) * progress];
-      for (const offset of [-clearanceWidth, 0, clearanceWidth]) {
+      for (const offset of [-width, 0, width]) {
         const point = add(center, normal, offset);
-        if (solid(point) || (side !== undefined && within(point) !== side)) return false;
+        if (solid(point) || (zone && zoneAt(point) !== zone)) return false;
       }
     }
     return true;
   };
-  const paths = (inside: boolean) => {
+  const paths = (zone: Zone) => {
     const memo = new Map<string, number>();
     const costAt = (point: Point) => {
       const key = `${point[0]},${point[1]}`;
@@ -624,14 +878,14 @@ function settlementSiege(plan: SettlementPlan): SettlementSiege {
       if (found !== undefined) return found;
       const cost = clearance.every((offset) => {
         const probe = add(point, offset, 1);
-        return !solid(probe) && within(probe) === inside;
+        return !solid(probe) && zoneAt(probe) === zone;
       }) ? 1 : Infinity;
       memo.set(key, cost);
       return cost;
     };
     return (start: Point, end: Point) => {
-      if (legalLine(start, end, 0.56, inside)) return [start, end];
-      if (!inside) {
+      if (legalLine(start, end, 0.56, zone)) return [start, end];
+      if (zone === 'outside') {
         const relative = add(end, plan.gate, -1);
         const side = relative[0] * across[0] + relative[1] * across[1] < 0 ? -1 : 1;
         const inward = relative[0] * plan.facing[0] + relative[1] * plan.facing[1];
@@ -639,70 +893,95 @@ function settlementSiege(plan: SettlementPlan): SettlementSiege {
           const x = side * (halfWidth + verge);
           const via = inward > courtDepth + 0.8 ? [start, at(x, -verge), at(x, courtDepth + verge), end]
             : [start, at(x, -verge), end];
-          if (via.slice(1).every((point, index) => legalLine(via[index], point, 0.56, false))) return via;
+          if (via.slice(1).every((point, index) => legalLine(via[index], point, 0.56, zone))) return via;
         }
       }
-      const bounds = boxOf([start, end, ...plan.court]);
-      const pad = inside ? 1 : 12;
+      const bounds = boxOf([start, end, ...outer.perimeter]);
+      const pad = zone === 'outside' ? 12 : 1;
       const origin: Point = [Math.max(frame.origin[0], bounds.minX - pad), Math.max(frame.origin[1], bounds.minY - pad)];
       const edgeX = Math.min(frame.origin[0] + frame.size[0], bounds.maxX + pad);
       const edgeY = Math.min(frame.origin[1] + frame.size[1], bounds.maxY + pad);
       const window = { origin, size: [edgeX - origin[0], edgeY - origin[1]] as Point };
-      const route = findTerrainRoute(start, end, { window, costAt, minCost: 1, gridStep: inside ? 1.45 : 1.9, sampleSize: 0.45 });
-      return route && route.cost <= distance(start, end) + (inside ? 14 : 33)
-        && route.points.slice(1).every((point, index) => legalLine(route.points[index], point, 0.49, inside)) ? route.points : null;
+      const route = findTerrainRoute(start, end, { window, costAt, minCost: 1, gridStep: zone === 'outside' ? 1.9 : 1.15, sampleSize: 0.42 });
+      return route && route.cost <= distance(start, end) + (zone === 'outside' ? 35 : 21)
+        && route.points.slice(1).every((point, index) => legalLine(route.points[index], point, 0.49, zone)) ? route.points : null;
     };
   };
-  const fromOutside = paths(false);
-  const fromInside = paths(true);
+  const routeIn = { outside: paths('outside'), ward: paths('ward'), keep: paths('keep') };
   const frontOutside = [-2.7, -2.05, -1.45].map((step) => add(plan.gate, plan.facing, step))
     .find((point) => !solid(point)) ?? add(plan.gate, plan.facing, -1.45);
   const frontStage = [-7.8, -6.2, -4.7, -3.4].map((step) => add(plan.gate, plan.facing, step))
-    .find((point) => legalLine(point, frontOutside, 0.55, false)) ?? frontOutside;
-  const entries: SettlementSiegeEntry[] = [{ id: 'gate-front', kind: 'gate', wall: 'front', position: plan.gate,
+    .find((point) => legalLine(point, frontOutside, 0.55, 'outside')) ?? frontOutside;
+  const primary: SettlementSiegeEntry = { id: 'gate-front', kind: 'gate', wall: 'front', position: plan.gate,
     outside: frontOutside, inside: add(plan.gate, plan.facing, 1.7), openingWidth: plan.openingWidth,
-    approach: distance(frontStage, frontOutside) > 0.01 ? [frontStage, frontOutside] : [frontOutside], strengthFactor: 1 }];
+    approach: distance(frontStage, frontOutside) > 0.01 ? [frontStage, frontOutside] : [frontOutside], strengthFactor: 1,
+    ...(plan.fortifications?.layers ? { wallId: edges[0].id } : {}) };
+  const entries = [primary];
   const wallPositions: SettlementWallPosition[] = [];
   const high = plan.level >= 4 && rank >= 2;
-  function geometry(wall: SettlementWall, fraction: number, inner = 1.72) {
-    const index = walls.indexOf(wall);
-    const a = plan.court[index];
-    const b = plan.court[(index + 1) % plan.court.length];
-    const length = distance(a, b);
-    const tangent: Point = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-    const inward: Point = [tangent[1], -tangent[0]];
-    const position = add(a, tangent, length * fraction);
-    return { position, inward, length, outside: add(position, inward, -2.1), inside: add(position, inward, inner) };
+  const innerFront = inner && edges.find(({ layer, side }) => layer === 'inner' && side === 'front');
+  let wardSquare = plan.objective;
+  if (innerFront) {
+    const offset = add(innerFront.from, plan.gate, -1);
+    const start = at(0, offset[0] * plan.facing[0] + offset[1] * plan.facing[1]);
+    wardSquare = add(start, plan.facing, -2.25);
+    const inside = add(start, plan.facing, 1.25);
+    const approach = routeIn.ward(primary.inside, wardSquare) ?? [wardSquare];
+    entries.push({ id: 'gate-inner-front', kind: 'gate', wall: 'front', wallId: innerFront.id,
+      position: start, outside: wardSquare, inside, openingWidth: 2.45, approach, strengthFactor: 0.91 });
+    plan.lanes.push({ centerline: [wardSquare, start, plan.objective], width: 2.1 });
   }
-
-  function addEntry(wall: SettlementWall, kind: SettlementSiegeEntry['kind']): boolean {
-    const fractions = wall === 'left' ? [0.74, 0.63, 0.32, 0.21, 0.45, 0.55]
-      : wall === 'right' ? [0.26, 0.37, 0.68, 0.79, 0.55, 0.45]
-        : [0.25, 0.76, 0.37, 0.65, 0.13, 0.87];
-    for (const fraction of fractions) {
-      const { position, outside, inside, inward, length } = geometry(wall, fraction);
-      if (length * Math.min(fraction, 1 - fraction) < (kind === 'gate' ? 2.45 : 1.7)
-        || entries.some((entry) => distance(position, entry.position) < (kind === 'gate' ? 4.3 : 3.45))) continue;
-      const openingWidth = kind === 'gate' ? plan.level >= 6 ? 2.25 : 1.95 : 0;
-      if (!legalLine(outside, inside, openingWidth ? openingWidth / 2 + 0.15 : 0.66)) continue;
-      const entryStreet = fromInside(inside, plan.objective);
-      if (!entryStreet) continue;
-      const approach = fromOutside(frontStage, outside);
-      if (!approach) continue;
-      const entry: SettlementSiegeEntry = { id: `${kind}-${wall}`, kind, wall, position, outside, inside, openingWidth, approach };
-      if (kind === 'gate') entry.strengthFactor = wall === 'back' ? 0.65 : 0.78;
-      else {
-        const access = add(position, inward, 2.5);
-        const station = add(position, inward, 0.88);
-        if (!legalLine(station, access, 0.43, true)) continue;
-        const stationStreet = fromInside(access, plan.objective);
-        if (!stationStreet) continue;
-        const stationId = `wall-${wall}-ladder`;
-        entry.elevation = elevation;
-        entry.stationId = stationId;
-        wallPositions.push({ id: stationId, wall, position: station, access, elevation });
-        plan.lanes.push({ centerline: stationStreet, width: 0.95 });
+  const layerZones = (layer: SettlementWallLayer): [Zone, Zone] => layer === 'outer' ? ['outside', 'ward'] : ['ward', 'keep'];
+  const markStation = (edge: typeof edges[number], position: Point, id: string, linked?: SettlementSiegeEntry) => {
+    const { inward, height: elevation, side: wall, layer } = edge;
+    const [, zone] = layerZones(layer);
+    const projected = add(position, inward, 0.88);
+    for (const depth of [2.35, 1.85, 2.85]) {
+      const access = add(position, inward, depth);
+      if (!legalLine(projected, access, 0.43, zone)) continue;
+      const street = routeIn[zone](access, layer === 'outer' ? wardSquare : plan.objective);
+      if (!street) continue;
+      wallPositions.push({ id, wall, position: projected, access, elevation,
+        ...(plan.fortifications?.layers ? { wallId: edge.id } : {}) });
+      plan.lanes.push({ centerline: street, width: 0.95 });
+      if (linked) {
+        linked.elevation = elevation;
+        linked.stationId = id;
       }
+      return true;
+    }
+    return false;
+  };
+  function positions(layer: SettlementWallLayer, wall: SettlementWall, fractions: readonly number[]) {
+    return edges.filter((edge) => edge.layer === layer && edge.side === wall).sort((a, b) => b.length - a.length)
+      .flatMap((edge) => fractions.map((fraction) => ({ edge, fraction,
+        position: [edge.from[0] + (edge.to[0] - edge.from[0]) * fraction,
+          edge.from[1] + (edge.to[1] - edge.from[1]) * fraction] as Point })));
+  }
+  function addEntry(wall: SettlementWall, kind: SettlementSiegeEntry['kind'], layer: SettlementWallLayer, postern = false): boolean {
+    const fractions = wall === 'left' ? [0.74, 0.63, 0.32, 0.21, 0.45, 0.55]
+      : wall === 'right' ? [0.26, 0.37, 0.68, 0.79, 0.55, 0.45] : [0.25, 0.76, 0.37, 0.65, 0.13, 0.87];
+    const [externalZone, internalZone] = layerZones(layer);
+    const target = layer === 'outer' ? wardSquare : plan.objective;
+    const stage = layer === 'outer' ? frontStage : wardSquare;
+    for (const { edge, fraction, position } of positions(layer, wall, fractions)) {
+      if (edge.length * Math.min(fraction, 1 - fraction) < (kind === 'gate' ? 2.3 : 1.55)
+        || entries.some((entry) => distance(position, entry.position) < (kind === 'gate' ? 4.1 : 3.15))) continue;
+      const openingWidth = kind === 'gate' ? plan.level >= 6 ? 2.25 : 1.95 : 0;
+      const outside = add(position, edge.inward, -1.95);
+      const inside = add(position, edge.inward, 1.7);
+      if (zoneAt(outside) !== externalZone || zoneAt(inside) !== internalZone
+        || !legalLine(outside, inside, openingWidth ? openingWidth / 2 + 0.13 : 0.62)) continue;
+      const entryStreet = routeIn[internalZone](inside, target);
+      if (!entryStreet) continue;
+      const approach = routeIn[externalZone](stage, outside);
+      if (!approach) continue;
+      const prefix = layer === 'inner' ? 'inner-' : '';
+      const id = `${kind}-${prefix}${wall}${postern ? '-postern' : ''}`;
+      const entry: SettlementSiegeEntry = { id, kind, wall, position, outside, inside, openingWidth, approach,
+        ...(plan.fortifications?.layers ? { wallId: edge.id } : {}) };
+      if (kind === 'gate') entry.strengthFactor = layer === 'inner' ? 0.84 : wall === 'back' ? 0.65 : 0.78;
+      else if (!markStation(edge, position, `wall-${prefix}${wall}-ladder`, entry)) continue;
       entries.push(entry);
       plan.lanes.push({ centerline: entryStreet, width: 1.1 });
       return true;
@@ -710,35 +989,35 @@ function settlementSiege(plan: SettlementPlan): SettlementSiege {
     return false;
   }
   if (high) {
-    addEntry('left', 'gate');
-    addEntry('right', 'gate');
-    if (entries.length < 3) addEntry('back', 'gate');
+    addEntry('left', 'gate', 'outer');
+    addEntry('right', 'gate', 'outer');
+    const mainGates = () => entries.filter(({ kind, id }) => kind === 'gate' && !id.includes('inner')).length;
+    if (mainGates() < 3) addEntry('back', 'gate', 'outer');
+    if (mainGates() < 2) addEntry('front', 'gate', 'outer', true);
   }
   if (plan.level >= 3 && rank > 0) {
-    for (const side of ['left', 'right'] as const) addEntry(side, 'ladder');
-    if (!entries.some(({ kind }) => kind === 'ladder')) addEntry('back', 'ladder') || addEntry('front', 'ladder');
+    for (const side of ['left', 'right'] as const) addEntry(side, 'ladder', 'outer');
+    if (!entries.some(({ kind }) => kind === 'ladder')) addEntry('back', 'ladder', 'outer') || addEntry('front', 'ladder', 'outer');
+  } else addEntry('left', 'ladder', 'outer') || addEntry('right', 'ladder', 'outer') || addEntry('front', 'ladder', 'outer');
+  if (inner) {
+    addEntry('left', 'gate', 'inner') || addEntry('right', 'gate', 'inner') || addEntry('back', 'gate', 'inner')
+      || addEntry('front', 'gate', 'inner', true);
+    addEntry('right', 'ladder', 'inner') || addEntry('left', 'ladder', 'inner') || addEntry('front', 'ladder', 'inner');
   }
-  for (const wall of walls) {
-    if (rank === 0 || wallPositions.some((position) => position.wall === wall)) continue;
-    for (const fraction of [0.32, 0.68, 0.44, 0.55]) {
-      const { position, inward, length } = geometry(wall, fraction);
-      if (length * Math.min(fraction, 1 - fraction) < 1.9 || entries.some((entry) => distance(position, entry.position) < 2.1)) continue;
-      const station = add(position, inward, 0.93);
-      const access = add(position, inward, 2.35);
-      if (!legalLine(station, access, 0.43, true)) continue;
-      const stationStreet = fromInside(access, plan.objective);
-      if (!stationStreet) continue;
-      wallPositions.push({ id: `wall-${wall}`, wall, position: station, access, elevation });
-      plan.lanes.push({ centerline: stationStreet, width: 0.95 });
-      break;
+  if (rank > 0) for (const { id: layer } of layers) for (const wall of walls) {
+    if (wallPositions.some((position) => position.wall === wall && (layer === 'inner') === position.id.includes('-inner-'))) continue;
+    for (const { edge, fraction, position } of positions(layer, wall, [0.32, 0.68, 0.44, 0.55])) {
+      if (edge.length * Math.min(fraction, 1 - fraction) < 1.7 || entries.some((entry) => distance(position, entry.position) < 1.95)) continue;
+      if (markStation(edge, position, `wall-${layer === 'inner' ? 'inner-' : ''}${wall}`)) break;
     }
   }
-  return { entries, wallPositions };
+  return { entries, wallPositions,
+    ...(plan.fortifications?.layers ? { walls: edges.map(({ id, from, to, layer, height, inward }) => ({ id, from, to, layer, height, inward })) } : {}) };
 }
 
 export function settlementLaneAt(plan: SettlementPlan, point: Point): boolean {
   if (distance(plan.gate, point) > 66) return false;
-  return inFootprint(point, plan.court)
+  return ringContains(point, plan.fortifications?.layers?.[0]?.perimeter ?? plan.court)
     || plan.lanes.some(({ centerline, width }) => lineDistance(point, centerline) <= width / 2)
     || plan.districts.some(({ yard, paddocks }) => (yard && inFootprint(point, yard))
       || paddocks?.some((paddock) => inFootprint(point, paddock)))
@@ -750,16 +1029,35 @@ export function settlementElevation(plan: SettlementPlan, point: Point): number 
   const slope = plan.profile === 'ridge' ? 1.8 : plan.profile === 'river' ? 0.76 : plan.profile === 'coast' ? 0.63 : 1.1;
   const hill = clamp(1 - distance(plan.objective, point) / (20 + plan.citadel.tier * 2), 0, 1);
   const keep = clamp(1 - distance(plan.citadel.origin, point) / 16, 0, 1);
-  return hill * hill * slope + keep * keep * plan.citadel.tier * 0.36;
+  const standard = hill * hill * slope + keep * keep * plan.citadel.tier * 0.36;
+  if (!plan.fortifications?.layers?.length) return standard;
+  const { radius, breadth, rise } = fortressHill(plan);
+  const offset = add(point, plan.citadel.origin, -1);
+  const depth = offset[0] * plan.facing[0] + offset[1] * plan.facing[1];
+  const across = offset[1] * plan.facing[0] - offset[0] * plan.facing[1];
+  const footing = clamp(1 - Math.hypot(depth / radius, across / breadth), 0, 1);
+  return standard + rise * footing * footing * (3 - 2 * footing);
+}
+
+function fortressHill(plan: SettlementPlan) {
+  const double = (plan.fortifications?.layers?.length ?? 0) > 1;
+  const ridge = plan.profile === 'ridge';
+  return {
+    radius: (double ? 24 : 15) + (ridge ? 6 : 0),
+    breadth: (double ? 18 : 12) + (ridge ? 1.5 : 0),
+    rise: (double ? 3.8 : 0.45) + (ridge ? 0.95 : 0) + (plan.citadel.tier - 1) * 0.48,
+  };
 }
 
 export function settlementElevationBounds(plan: SettlementPlan): Box {
   const [x, y] = plan.objective;
   const [keepX, keepY] = plan.citadel.origin;
   const radius = 20 + plan.citadel.tier * 2;
+  const hill = plan.fortifications?.layers?.length ? fortressHill(plan) : undefined;
+  const keepRadius = Math.max(16, hill?.radius ?? 0, hill?.breadth ?? 0);
   return {
-    minX: Math.min(x - radius, keepX - 16), minY: Math.min(y - radius, keepY - 16),
-    maxX: Math.max(x + radius, keepX + 16), maxY: Math.max(y + radius, keepY + 16),
+    minX: Math.min(x - radius, keepX - keepRadius), minY: Math.min(y - radius, keepY - keepRadius),
+    maxX: Math.max(x + radius, keepX + keepRadius), maxY: Math.max(y + radius, keepY + keepRadius),
   };
 }
 

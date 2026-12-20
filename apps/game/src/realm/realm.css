@@ -218,7 +218,7 @@
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
-.combat-cards .tactical-unit-avatar {
+.tactical-unit-avatar {
   display: block;
   width: 36px;
   height: 36px;
@@ -227,8 +227,9 @@
   object-fit: cover;
   aspect-ratio: 1;
 }
+.context-roster .tactical-unit-avatar { width: 23px; height: 23px; }
+.realm-dialog .tactical-unit-avatar { width: clamp(26px, 4vw, 36px); height: auto; }
 .tactical-unit-sprite {
-  background-image: url('../assets/tactical-unit-portraits.webp');
   background-repeat: no-repeat;
   background-size: 400% 400%;
 }
@@ -387,3 +388,17 @@
 .agent-sign { min-width: 22px; color: #dec9ff; font-size: 15px; }
 .agent-support { margin-block-start: 10px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
 .realm-city-search { width: 100%; min-height: 44px; margin-bottom: 8px; padding: 6px 9px; font-size: 16px; color: var(--ink); background: #19332f; border: 1px solid var(--line); border-radius: 6px; }
+
+.combat-relief-row {
+  display: flex; gap: 10px; align-items: center; padding: 8px 10px; margin-bottom: 5px;
+  color: #f3d099; background: #d3a45712; border-left: 2px solid #ba924c;
+}
+.combat-relief-row span { display: grid; flex: 1; }
+.combat-relief-row small { color: var(--hint); }
+.combat-relief { pointer-events: auto; text-align: left; color: #fce1a1; border-color: #b09360; max-width: 134px; }
+.combat-relief b { display: flex; align-items: center; gap: 5px; }
+.combat-relief svg { width: 14px; height: 14px; }
+.combat-relief span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  .combat-relief { position: absolute; top: 54px; left: 0; }
+}

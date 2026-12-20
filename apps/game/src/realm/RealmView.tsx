@@ -10,7 +10,8 @@ import {
 } from "@crownmere/simulation";
 import type { Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simulation";
 import toadWarlord from "../assets/toad-warlord.webp";
-import { Icon, unitIcon } from "../icons";
+import { Icon } from "../icons";
+import { UnitPortrait } from "./UnitPortrait";
 import { BATTLE_APPROACH_MS, Board } from "../view/Board";
 import type { BoardMarker, BoardSelection, CampaignCityProfile } from "../view/Board";
 import { CombatView, remainingTime } from "./CombatView";
@@ -83,8 +84,13 @@ function outcome(combat: Combat, location: CombatLocation) {
   if (!result) return null;
   const won = result.winner === location.playerSide;
   const remaining = combat.kind === "land" ? combat.state.result?.units ?? {} : combat.state.result?.ships ?? {};
-  const units = combat.kind === "land" ? combat.state.spec.units.map((unit) => ({
-    id: unit.id, name: unit.commander ? `Охрана · ${unit.commander.name}` : LAND_UNITS[unit.kind].name, side: unit.side, before: unit.strength,
+  const units = combat.kind === "land" ? [
+    ...combat.state.spec.units.map((unit) => ({ unit, reserve: "" })),
+    ...(combat.state.spec.reinforcements ?? []).flatMap((wave) => wave.units
+      .filter(({ id }) => Object.hasOwn(remaining, id)).map((unit) => ({ unit, reserve: wave.name + " · " }))),
+  ].map(({ unit, reserve }) => ({
+    id: unit.id, name: reserve + (unit.commander ? `Охрана · ${unit.commander.name}` : LAND_UNITS[unit.kind].name),
+    side: unit.side, before: unit.strength,
   })) : combat.state.spec.ships.map((ship) => ({
     id: ship.id, name: NAVAL_SHIPS[ship.kind].name, side: ship.side, before: ship.condition,
   }));
@@ -141,8 +147,8 @@ export function RealmView({ realm, session, settings, toggle }: {
   const cityProfiles = useMemo(() => realm.cities.flatMap((city): CampaignCityProfile[] => {
     const intel = cityIntel[city.id];
     if (intel?.status !== "live" || !intel.details) return [];
-    const { level, districts } = cityDevelopment(city);
-    return [{ id: city.id, level, districts }];
+    const { level, districts, portLevel, marketLevel, uniqueLevel } = cityDevelopment(city);
+    return [{ id: city.id, level, districts, portLevel, marketLevel, uniqueLevel }];
   }), [realm.cities, cityIntel]);
   const fog = useMemo(() => realmSightAreas(realm, realm.player), [realm]);
   const agents = useMemo(() => realmAgentList(realm, realm.player), [realm]);
@@ -656,7 +662,7 @@ export function RealmView({ realm, session, settings, toggle }: {
             <div className="context-paper">
               <div className="context-roster" role="group" aria-label="Состав">
                 {focusedGroup.type === "army" ? focusedGroup.units.map((unit) => <span key={unit.id} title={LAND_UNITS[unit.kind].name}>
-                  <Icon name={unitIcon(unit.kind)} />{unit.strength}</span>)
+                  <UnitPortrait kind={unit.kind} faction={focusedGroup.faction} />{unit.strength}</span>)
                   : focusedGroup.ships.map((ship) => <span key={ship.id} title={NAVAL_SHIPS[ship.kind].name}><Icon name="flag" />{ship.condition}</span>)}
               </div>
               {!realm.tutorial && focusedGroup.type === "army" && <dl className="context-facts">
@@ -743,7 +749,11 @@ export function RealmView({ realm, session, settings, toggle }: {
     {match && location && !combat && !approachingBattle && <Dialog title={location.label} blocked>
       <p><Crest id={location.attacker} /> {factionName(location.attacker)} · <Crest id={location.defender} /> {factionName(location.defender)}</p>
       <p>{match.kind === "naval" ? "Удержите перевес в круге 20 секунд или выведите из строя флот противника."
-        : match.mode === "assault" ? match.battle.siege?.entries.some(({ kind }) => kind === "ladder")
+        : match.mode === "assault" ? match.battle.siege?.walls?.length
+          ? location.playerSide === "attacker"
+            ? "Коснитесь ворот для удара или выберите пехоту и коснитесь стены для установки лестницы. Инженеры рядом ускоряют работу вдвое. Удерживайте площадь 10 секунд."
+            : "Поставьте лучников на стену. С высоты они стреляют дальше. Удержите площадь у цитадели."
+          : match.battle.siege?.entries.some(({ kind }) => kind === "ladder")
           ? location.playerSide === "attacker" ? "Выберите ворота или лестницы. После прорыва удерживайте площадь у цитадели 10 секунд."
             : "Расставьте лучников на стенах и защитите площадь у цитадели."
           : match.battle.settlement
@@ -751,6 +761,12 @@ export function RealmView({ realm, session, settings, toggle }: {
             : "Защищайте ворота и площадку у цитадели."
           : "Ворота отделяют двор от поля. После входа удерживайте двор 10 секунд."
           : "Поле получает сторона, у которой остались боеспособные отряды."}</p>
+      {match.kind === "land" && match.battle.reinforcements?.filter((wave) => wave.side === location.playerSide).map((wave) =>
+        <div className="combat-relief-row" key={wave.armyId}>
+          <Icon name="flag" /><span><b>Подкрепление · {wave.name}</b>
+            <small>{wave.units.length} отр. · {retreatHeading(match.point, tacticalToWorld(wave.units[0].position, match.field))}</small>
+          </span><b>через {Math.ceil(wave.arrivalTick / 20)} с</b>
+        </div>)}
       {session.notice && <p role="status">{session.notice}</p>}
       <div className="action-stack">
         <Button primary onClick={() => openBattle("manual")}>Ручной бой <Icon name="sword" /></Button>

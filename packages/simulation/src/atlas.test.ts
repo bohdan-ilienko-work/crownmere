@@ -11,7 +11,7 @@ import { findWaterRoute } from './naval-navigation';
 describe('campaign atlas', () => {
   it('populates both mainlands and retains the three settlements on offshore islands', () => {
     expect(atlas.provinces).toHaveLength(50);
-    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(19);
+    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(25);
     expect(atlas.factions).toHaveLength(6);
     expect(atlas.roads).toHaveLength(65);
     expect(worldIslands).toHaveLength(3);

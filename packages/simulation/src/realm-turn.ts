@@ -1,5 +1,6 @@
 import { atlas, worldTerrainVersion, findLandRoute, landCost, nearestWorldPosition, provinceAt, startingRealmProvinces, waterCost } from './atlas';
 import type { Point } from './atlas';
+import { planSettlement } from './settlement-plan';
 import { advanceDiplomacy, canEnterLand, createDiplomacy, recordBlockade, tradePayout, treatyPartner } from './diplomacy';
 import type { Agreement, AgreementForecast } from './diplomacy';
 import { assignHero, createHeroRoster, releaseHero } from './heroes';
@@ -7,7 +8,7 @@ import { calculateTrade, clearInvalidBlockades, fleetDockedAt, NAVAL_SHIPS, near
 import type { Blockade, Fleet, NavalPort, TradeIncome } from './naval';
 import { atWar, authorizedRealmRoute, cityCount, directLegal, distance, province, realmArmyInContact, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
 import { realmCityYield, realmRecruitOptions } from './realm-model';
-import { advanceCityProject, cityFortification, cityGateCapacity, cityGuardKinds, cityPortCapacity, cityProjectName, cityProjectResultLabel, cityProvision, developmentIncome, emptyProvinceStock,
+import { advanceCityProject, cityFortification, cityGateCapacity, cityGuardKinds, cityPortTradeCapacity, cityProjectName, cityProjectResultLabel, cityProvision, developmentIncome, emptyProvinceStock,
   initialCityDevelopment, provinceCommodities, startingProvinceStock, syncCityGarrison } from './realm-development';
 import type { CityDevelopment } from './realm-development';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
@@ -19,6 +20,24 @@ import type { RealmCityIntel } from './realm-intel';
 import { initializeRealmDynasties, prepareRealmDynastyTurn } from './realm-dynasty';
 import { advanceRealmProvinceEvents, applyRealmFoodAndGrowth } from './realm-events';
 import { advanceRealmNegotiations, payRealmTributes } from './realm-negotiation';
+
+// The footprint is fixed by province, keep level and wall rank. A long siege
+// should not rebuild a whole tactical map every time the armies end a turn.
+const innerGates = new Map<string, { id: string; capacity: number } | null>();
+
+function innerGateOf(city: RealmCity) {
+  const level = city.development?.level ?? 1;
+  const rank = city.development?.districts.walls ?? 0;
+  if (level < 5 || rank < 2) return;
+  const key = `${city.id}/${level}/${rank}`;
+  if (!innerGates.has(key)) {
+    const siege = planSettlement(city).siege;
+    const gate = siege?.entries.find((entry) => entry.kind === 'gate' && entry.wall === 'front'
+      && siege.walls?.some((wall) => wall.id === entry.wallId && wall.layer === 'inner'));
+    innerGates.set(key, gate ? { id: gate.id, capacity: Math.ceil(100 * (gate.strengthFactor ?? 1)) } : null);
+  }
+  return innerGates.get(key);
+}
 
 export function nextRealmId(state: RealmState, prefix: string): string {
   return `${prefix}-${state.serial++}`;
@@ -182,7 +201,7 @@ export function realmPorts(state: RealmState, observer?: number, includeRemember
     if (!dock) return [];
     const report = known?.[id];
     if (known && report?.status !== 'live' && !(includeRemembered && report?.status === 'remembered')) return [];
-    const capacity = !known || report?.status === 'live' && report.details ? cityPortCapacity(city) : 1;
+    const capacity = !known || report?.status === 'live' && report.details ? cityPortTradeCapacity(city) : 1;
     return [{ id, owner: report ? report.owner ?? null : owner, dock, ...(capacity === 1 ? {} : { capacity }) }];
   });
 }
@@ -349,8 +368,18 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
     const blockaded = state.blockades.some(({ portId, fleetId }) => portId === city.id
       && state.fleets.some((fleet) => !fleet.held && fleet.id === fleetId && fleet.faction === faction.id));
     const damage = Math.max(10, (blockaded ? 35 : 25) - cityFortification(city).siegeResistance);
+    const capacity = cityGateCapacity(city);
+    // Once the outer gate is half ruined, siege crews can reach the inner gate.
+    const innerDamage = Math.max(0, damage - Math.max(0, city.gate - capacity / 2));
     city.gate = Math.max(0, city.gate - damage);
-    noteRealm(state, 'siege', `${province(city.id).name} · ворота ${city.gate} / ${cityGateCapacity(city)}`, faction.id,
+    const inner = innerDamage > 0 && !state.tutorial && innerGateOf(city);
+    let status = `${province(city.id).name} · ворота ${city.gate} / ${capacity}`;
+    if (inner) {
+      const losses = city.flankGateDamage ??= {};
+      losses[inner.id] = Math.min(inner.capacity, (losses[inner.id] ?? 0) + innerDamage);
+      status += ` · ворота цитадели ${inner.capacity - losses[inner.id]} / ${inner.capacity}`;
+    }
+    noteRealm(state, 'siege', status, faction.id,
       realmEventWitnesses(state, province(city.id).gate, faction.id, city.owner));
   }
   for (const fleet of state.fleets.filter((fleet) => fleet.faction === faction.id)) {

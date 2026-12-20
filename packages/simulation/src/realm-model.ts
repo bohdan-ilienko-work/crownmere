@@ -191,6 +191,20 @@ export interface RealmBattleReport {
   cityId?: string;
 }
 
+export const BOT_NAVAL_RETRY_TURNS = 3;
+
+interface TimeoutFleetSnapshot extends Pick<Fleet, 'id' | 'position'> {
+  contact: Point;
+  ships: Pick<Fleet['ships'][number], 'id' | 'condition'>[];
+}
+
+export interface RealmNavalTimeout {
+  attacker: TimeoutFleetSnapshot;
+  defender: TimeoutFleetSnapshot;
+  attackerFaction: number;
+  attackerTurn: number;
+}
+
 export interface RealmState {
   format: 1;
   mapVersion: string;
@@ -217,6 +231,7 @@ export interface RealmState {
   agentNetworks?: RealmAgentNetwork[];
   pending: RealmLandEncounter | RealmNavalEncounter | null;
   report: RealmBattleReport | null;
+  navalTimeouts?: RealmNavalTimeout[];
   winner: number | null;
   seen: Record<number, RealmSighting[]>;
   cityIntel?: Record<number, Record<string, import('./realm-intel').RealmCityObservation>>;

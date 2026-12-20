@@ -1,4 +1,4 @@
-import { battleGateStrength, battleUnitCanAct, battleUnitElevation, landUnitCanAttackGate, landUnitCanClimb,
+import { battleGateStrength, battleSiegeEntries, battleUnitCanAct, battleUnitElevation, landUnitCanAttackGate, landUnitCanClimb,
   landUnitCanUseWall, tacticalToWorld } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, BattleState, BattleTerrain, BattleUnit, BattleWall, BattleWindow, Point } from "@crownmere/simulation";
 import type { BoardMarker } from "../view/Board";
@@ -57,8 +57,9 @@ export function battleUnitWallView(state: BattleState, unit: BattleUnit, terrain
 export function battleSiegeSites(state: BattleState): SiegeSite[] {
   const { siege } = state.spec;
   if (!siege) return [];
-  const sites = siege.entries.map((entry): SiegeSite => entry.kind === "gate" ? {
-    id: entry.id, kind: "gate", point: entry.position, label: gateNames[entry.wall], inside: entry.inside,
+  const inner = (id?: string) => siege.walls?.some((wall) => wall.id === id && wall.layer === "inner");
+  const sites = battleSiegeEntries(state).map((entry): SiegeSite => entry.kind === "gate" ? {
+    id: entry.id, kind: "gate", point: entry.position, label: inner(entry.wallId) ? "Ворота цитадели" : gateNames[entry.wall], inside: entry.inside,
     strength: battleGateStrength(state, entry.id), capacity: entry.capacity ?? 100,
   } : {
     id: entry.id, kind: "ladder", point: entry.position, label: `Лестница · ${flanks[entry.wall]}`,
@@ -67,7 +68,7 @@ export function battleSiegeSites(state: BattleState): SiegeSite[] {
   for (const [index, station] of siege.wallPositions.entries()) {
     const peers = siege.wallPositions.filter(({ wall }) => wall === station.wall);
     const positionNumber = peers.length > 1 ? ` · ${siege.wallPositions.slice(0, index + 1).filter(({ wall }) => wall === station.wall).length}` : "";
-    sites.push({ id: station.id, kind: "wall", point: station.position, label: wallNames[station.wall] + positionNumber,
+    sites.push({ id: station.id, kind: "wall", point: station.position, label: (inner(station.wallId) ? "Стена цитадели" : wallNames[station.wall]) + positionNumber,
       elevation: station.elevation, occupied: occupied.has(station.id) });
   }
   return sites;

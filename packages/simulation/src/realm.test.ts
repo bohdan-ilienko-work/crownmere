@@ -22,7 +22,7 @@ it('starts the authored factions and pays an opening ledger once', () => {
   const duel = createRealm({ player: 1, opponentCount: 1 });
   expect(duel.cities.filter(({ owner }) => owner === null)).toHaveLength(44);
   expect(duel.queue).toEqual([1, 4]);
-  expect(duel.factions[0]).toMatchObject({ gold: 357, reserves: 101, turns: 1 });
+  expect(duel.factions[0]).toMatchObject({ gold: 382, reserves: 101, turns: 1, ledger: { portIncome: 50 } });
   expect(duel.factions[1]).toMatchObject({ gold: 260, reserves: 55, turns: 0 });
   expect(nextRealmOpener(duel)).toBe(4);
   const tutorial = createRealm({ player: 1, tutorial: true });
@@ -101,7 +101,7 @@ it('runs the deterministic bot and preserves its progress through a JSON round t
 it('pays a deficit only after disbanding enough parts and never repeats revenue', () => {
   let duel = createRealm({ player: 1, tutorial: true });
   const faction = duel.factions[0];
-  const farm = duel.cities.find(({ id }) => id === 'P04')!;
+  const farm = duel.cities.find(({ id }) => id === 'P08')!;
   for (const city of duel.cities) if (city.owner === 1) city.owner = null;
   farm.owner = 1;
   faction.gold = 2;
@@ -216,11 +216,14 @@ it('forecasts only observed commerce, applies bot trade evaluation and retains a
   expect(declareWar(state.diplomacy, 3, 2).ok).toBe(true);
   const interceptor = state.fleets.find(({ faction }) => faction === 3)!;
   interceptor.position = relocateEasternPoint([485, 215]);
+  const secondPatrol = buildRealmFleet(state, 3, [707, 276], [{ id: 'northern-patrol-boat', kind: 'boat', condition: 100 }]);
   refreshRealmSight(state);
   expect(forecastRealmTrade(state, 2, 1).voyages).toEqual([]);
   const pair = getDiplomaticPair(state.diplomacy, 1, 2)!;
   pair.treaties.push({ kind: 'trade', signedRound: 1 });
-  expect(forecastRealmTrade(state, 2, 1).portIncome).toBe(25);
+  expect(forecastRealmTrade(state, 2, 1)).toMatchObject({
+    portIncome: 50, voyages: [{ portId: 'P05', reason: 'open' }, { portId: 'P06', reason: 'open' }],
+  });
   pair.treaties.pop();
   expect(forecastRealmTrade(state, 2).portIncome).toBe(0);
   expect(realmAgreementForecast(state, 2, 1, 'trade').openPorts).toMatchObject({ 1: 0, 2: 0 });
@@ -228,9 +231,12 @@ it('forecasts only observed commerce, applies bot trade evaluation and retains a
   expect(getDiplomaticPair(state.diplomacy, 1, 2)?.treaties).toEqual([]);
   state = act(state, { type: 'end-turn' });
   const settled = state.factions.find(({ id }) => id === 2)!.ledger;
-  expect(settled).toMatchObject({ portIncome: 0, voyages: [{ portId: 'P05', reason: 'intercepted' }], round: 1 });
-  state.fleets.find(({ faction }) => faction === 3)!.position = relocateEasternPoint([425, 219]);
-  expect(realmIncome(state, 2).portIncome).toBe(25);
+  expect(settled).toMatchObject({
+    portIncome: 0, voyages: [{ portId: 'P05', reason: 'intercepted' }, { portId: 'P06', reason: 'intercepted' }], round: 1,
+  });
+  state.fleets.find(({ id }) => id === interceptor.id)!.position = relocateEasternPoint([425, 219]);
+  state.fleets.find(({ id }) => id === secondPatrol.id)!.position = [650, 260];
+  expect(realmIncome(state, 2).portIncome).toBe(50);
   expect(state.factions.find(({ id }) => id === 2)!.ledger).toBe(settled);
 });
 
@@ -315,16 +321,18 @@ it('holds an encircled displaced army off-map with its roster and upkeep until a
 });
 
 it('retains a fleet trapped at a captured dock and returns it after its route opens', () => {
-  let state = createRealm({ player: 1, opponents: [2] });
-  state = act(state, { type: 'war', target: 2 });
-  const victim = state.fleets.find(({ faction }) => faction === 2)!;
+  let state = createRealm({ player: 1, opponents: [3] });
+  state = act(state, { type: 'war', target: 3 });
+  const victim = state.fleets.find(({ faction }) => faction === 3)!;
   const previous = { commanderId: victim.commanderId, ships: victim.ships };
-  const first = state.fleets.find(({ faction }) => faction === 1)!;
-  first.position = relocateEasternPoint([485, 215]);
-  const encircling = [first.id, ...([[494, 211], [494, 219]] as const).map((position, index) =>
-    buildRealmFleet(state, 1, relocateEasternPoint(position), [{ id: `block-ship-${index}`, kind: 'boat', condition: 100 }]).id)];
-  const city = state.cities.find(({ id }) => id === 'P05')!;
+  const city = state.cities.find(({ id }) => id === 'P09')!;
   const nearest = atlas.provinces.find(({ id }) => id === city.id)!;
+  const [x, y] = nearest.dock!;
+  const surroundingArcs = [[-18, -2], [-12, 12], [2, 8], [2, 18], [-14, -14], [8, 0]] as const;
+  const first = state.fleets.find(({ faction }) => faction === 1)!;
+  first.position = [x - 4, y - 6];
+  const encircling = [first.id, ...surroundingArcs.map(([dx, dy], index) =>
+    buildRealmFleet(state, 1, [x + dx, y + dy], [{ id: `block-ship-${index}`, kind: 'boat', condition: 100 }]).id)];
   const invader = state.armies.find(({ faction }) => faction === 1)!;
   state.cities[0].armyId = null;
   invader.cityId = null;
@@ -332,7 +340,7 @@ it('retains a fleet trapped at a captured dock and returns it after its route op
   captureRealmCity(state, city, invader, 'captured-dock');
   refreshRealmSight(state);
   expect(victim).toMatchObject({ held: true, movement: 0, ...previous });
-  expect(realmIncome(state, 2).fleetUpkeep).toBe(8);
+  expect(realmIncome(state, 3).fleetUpkeep).toBe(8);
   expect(state.seen[1]?.some(({ id, visible }) => id === victim.id && visible)).toBe(false);
   expect(actRealm(state, { type: 'engage-fleet', fleetId: encircling[0], targetId: victim.id }).state).toBe(state);
   state.fleets = state.fleets.filter(({ id }) => !encircling.includes(id));

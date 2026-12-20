@@ -66,12 +66,19 @@ function matches<T>(actual: T, expected: T): boolean {
 }
 
 function landMatches({ state, ending }: LandReplay): boolean {
-  const units = (battle: BattleState) => battle.units.map(({ id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal }) =>
-    [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal]);
+  const units = (battle: BattleState) => battle.units.map(({ id, strength, morale, shield, position, routed, supplies, construction,
+    wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId }) =>
+    [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId]);
+  const checkpoints = (battle: BattleState) => battle.logs.filter(({ type }) =>
+    type === 'gate-open' || type === 'ladder-ready' || type === 'reinforcement-arrived');
   return matches(state.result, ending.result) && state.gateStrength === ending.gateStrength && state.courtyardTicks === ending.courtyardTicks
     && matches(state.gateStrengths ?? {}, ending.gateStrengths ?? {})
     && matches(state.structures ?? [], ending.structures ?? [])
-    && matches(state.logs.filter(({ type }) => type === 'gate-open'), ending.logs.filter(({ type }) => type === 'gate-open'))
+    && matches(state.ladders ?? [], ending.ladders ?? [])
+    && matches(state.arrivedReinforcements ?? [], ending.arrivedReinforcements ?? [])
+    && matches(state.unavailableReinforcements ?? [], ending.unavailableReinforcements ?? [])
+    && matches(state.reinforcementGraceSince ?? {}, ending.reinforcementGraceSince ?? {})
+    && matches(checkpoints(state), checkpoints(ending))
     && matches(units(state), units(ending));
 }
 
