@@ -3,6 +3,7 @@ import {
   realmHostageCandidates, realmHostages,
 } from "@crownmere/simulation";
 import type { Agreement, NegotiationIntent, NegotiationPressure, NegotiationTerm, RealmState } from "@crownmere/simulation";
+import { Icon } from "../icons";
 import { Button, factionName } from "./ui";
 import "./diplomacy-terms.css";
 
@@ -11,6 +12,12 @@ export const agreementNames: Record<Agreement, string> = {
   alliance: "Оборонительный союз", peace: "Мир", truce: "Перемирие",
 };
 
+export const agreementIcons = {
+  trade: "coin", nonaggression: "guard", passage: "gate", alliance: "spear", peace: "flag", truce: "flag",
+} as const;
+
+const termIcons = { treaty: "book", tribute: "coin", hostage: "guard" } as const;
+
 export const pressureNames: Record<NegotiationPressure, string> = {
   unknown: "О силах у границы мало сведений",
   balanced: "Силы у границы сопоставимы",
@@ -18,23 +25,30 @@ export const pressureNames: Record<NegotiationPressure, string> = {
   theirs: "У противника перевес у границы",
 };
 
-export function describeTerms(terms: readonly NegotiationTerm[], realm: RealmState) {
+function termDetails(terms: readonly NegotiationTerm[], realm: RealmState) {
   const custody = realmHostages(realm, realm.player);
   return terms.map((term) => {
     if (term.kind === "treaty") {
-      const direction = term.grantor === undefined ? "" : ` · пропускает держава «${factionName(term.grantor)}»`;
-      return `${agreementNames[term.treaty]}${term.treaty === "peace" ? "" : ` · ${term.duration} р.`}${direction}`;
+      const direction = term.grantor === undefined ? "" : `Пропускает держава «${factionName(term.grantor)}»`;
+      return { title: agreementNames[term.treaty], icon: agreementIcons[term.treaty], direction,
+        detail: term.treaty === "peace" ? "" : `Раундов ${term.duration}`, kind: term.kind };
     }
     const direction = `${factionName(term.from)} → ${factionName(term.to)}`;
-    if (term.kind === "tribute") return `${direction} · ${term.gold} золота × ${term.turns}`;
+    if (term.kind === "tribute") return { title: `${term.gold} золота × ${term.turns}`, icon: termIcons.tribute, direction,
+      detail: "Выплаты", kind: term.kind };
     const name = custody.find(({ id }) => id === term.characterId)?.name
       ?? realmHostageCandidates(realm, term.from).find(({ id }) => id === term.characterId)?.name ?? "Член династии";
-    return `${direction} · ${name} в заложники · ${term.turns} р.`;
+    return { title: name, icon: termIcons.hostage, direction, detail: `Заложник · раундов ${term.turns}`, kind: term.kind };
   });
 }
 
 export function TermsList({ terms, realm }: { terms: readonly NegotiationTerm[]; realm: RealmState }) {
-  return <ul className="negotiation-term-list">{describeTerms(terms, realm).map((text, index) => <li key={index}>{text}</li>)}</ul>;
+  return <ul className="negotiation-term-list">{termDetails(terms, realm).map(({ title, direction, detail, icon, kind }, index) =>
+    <li key={index} data-term={kind}>
+      <Icon name={icon} />
+      <span><strong>{title}</strong>{direction && <small>{direction}</small>}</span>
+      {detail && <span className="negotiation-term-detail">{detail}</span>}
+    </li>)}</ul>;
 }
 
 const durations = Array.from({ length: MAX_NEGOTIATION_TURNS }, (_, index) => index + 1);
@@ -62,8 +76,23 @@ export function TermsEditor({ realm, other, intent, terms, change }: {
   const replace = (index: number, term: NegotiationTerm) => change(terms.map((previous, at) => at === index ? term : previous));
 
   return <div className="negotiation-editor">
-    {terms.map((term, index) => <fieldset className="negotiation-term" key={index}>
-      <legend>{term.kind === "treaty" ? "Договор" : term.kind === "tribute" ? "Выплаты" : "Заложник"}</legend>
+    <div className="negotiation-add">
+      <Button disabled={!withRoom || !availableTreaty} onClick={() => {
+        if (availableTreaty) change([...terms, { kind: "treaty", treaty: availableTreaty, duration: availableTreaty === "peace" ? 1 : 3 }]);
+      }}><Icon name="book" /> + Договор</Button>
+      <Button disabled={!withRoom || terms.some(({ kind }) => kind === "tribute")}
+        onClick={() => change([...terms, { kind: "tribute", from: tributeFrom, to: opposite(tributeFrom), gold: 30, turns: 3 }])}>
+        <Icon name="coin" /> + Выплаты
+      </Button>
+      <Button disabled={!withRoom || hostageFrom === undefined} onClick={() => {
+        if (hostageFrom === undefined) return;
+        const characterId = candidates(hostageFrom)[0]?.id;
+        if (characterId) change([...terms, { kind: "hostage", from: hostageFrom, to: opposite(hostageFrom), characterId, turns: 3 }]);
+      }}><Icon name="guard" /> + Заложник</Button>
+    </div>
+    {!terms.length && <p className="negotiation-empty">Добавьте условие, чтобы отправить предложение.</p>}
+    {terms.map((term, index) => <fieldset className="negotiation-term" data-term={term.kind} key={index}>
+      <legend><Icon name={termIcons[term.kind]} /> {term.kind === "treaty" ? "Договор" : term.kind === "tribute" ? "Выплаты" : "Заложник"}</legend>
       {term.kind === "treaty" ? <>
         <label><span>Вид договора</span><select value={term.treaty} onChange={(event) => {
           const treaty = event.target.value as Agreement;
@@ -92,20 +121,10 @@ export function TermsEditor({ realm, other, intent, terms, change }: {
         <Duration label={term.kind === "tribute" ? "Платежей" : "Раундов"} value={term.turns} onChange={(turns) => replace(index, { ...term, turns })} />
       </>}
       <Button className="remove-negotiation-term" aria-label={`Убрать условие ${index + 1}`}
-        onClick={() => change(terms.filter((_, at) => at !== index))}>Убрать</Button>
+        onClick={() => change(terms.filter((_, at) => at !== index))}><Icon name="close" /></Button>
     </fieldset>)}
-    <div className="negotiation-add">
-      <Button disabled={!withRoom || !availableTreaty} onClick={() => {
-        if (availableTreaty) change([...terms, { kind: "treaty", treaty: availableTreaty, duration: availableTreaty === "peace" ? 1 : 3 }]);
-      }}>+ Договор</Button>
-      <Button disabled={!withRoom || terms.some(({ kind }) => kind === "tribute")}
-        onClick={() => change([...terms, { kind: "tribute", from: tributeFrom, to: opposite(tributeFrom), gold: 30, turns: 3 }])}>+ Выплаты</Button>
-      <Button disabled={!withRoom || hostageFrom === undefined} onClick={() => {
-        if (hostageFrom === undefined) return;
-        const characterId = candidates(hostageFrom)[0]?.id;
-        if (characterId) change([...terms, { kind: "hostage", from: hostageFrom, to: opposite(hostageFrom), characterId, turns: 3 }]);
-      }}>+ Заложник</Button>
-    </div>
-    {terms.some(({ kind }) => kind === "tribute") && <small>Первый платёж сразу при подписании. Остальные в начале ходов плательщика.</small>}
+    {terms.some(({ kind }) => kind === "tribute") && <small className="negotiation-payment-note">
+      Первый платёж при подписании. Остальные в начале ходов плательщика.
+    </small>}
   </div>;
 }

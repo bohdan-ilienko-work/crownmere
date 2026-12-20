@@ -1,16 +1,22 @@
 import { useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import {
   AGREEMENTS, agreementAvailability, availableSkills, diplomaticStatus, realmCitiesIntel,
   getDiplomaticPair, HERO_TRAITS, heroAvailability, heroBattleEffects, heroRank, heroSight, LAND_UNITS,
-  MAX_NEGOTIATION_COUNTERS, NAVAL_SHIPS, realmNegotiationQuote, realmRulerProfile, relationship, rulerTemperamentNames, warAvailability,
+  MAX_NEGOTIATION_COUNTERS, NAVAL_SHIPS, realmNegotiationQuote, realmRulerProfile, relationship, rulerTemperamentNames,
+  treatyTerminationAvailability, warAvailability,
 } from "@crownmere/simulation";
-import type { Agreement, Hero, HeroBranch, NegotiationIntent, NegotiationOffer, NegotiationTerm, RealmState } from "@crownmere/simulation";
-import { Button, Crest, Dialog, factionName, GulkaPortrait } from "./ui";
+import type { Agreement, DiplomaticStatus, Hero, HeroBranch, NegotiationIntent, NegotiationOffer, NegotiationTerm,
+  PeaceTreaty, RealmState } from "@crownmere/simulation";
+import { Icon } from "../icons";
+import { EnvoyPortrait } from "./EnvoyPortrait";
+import { Button, Crest, Dialog, factionColor, factionName, GulkaPortrait } from "./ui";
 import type { RealmSession } from "./useRealm";
-
-import { agreementNames, pressureNames, TermsEditor, TermsList } from "./DiplomacyTerms";
+import { agreementIcons, agreementNames, pressureNames, TermsEditor, TermsList } from "./DiplomacyTerms";
+import "./diplomacy-council.css";
 
 const statusNames = { peace: "Мир", war: "Война", truce: "Перемирие" };
+const statusIcons = { peace: "flag", war: "sword", truce: "guard" } as const;
 const decisionText = {
   "invalid-party": "Держава выбыла или недоступна.",
   pending: "Совет ждёт ответа на другое предложение.",
@@ -21,9 +27,9 @@ const decisionText = {
   "too-few-factions": "Для союза нужны хотя бы три державы.",
   "stale-request": "Предложение уже рассмотрено.",
   "war-protected": "Перемирие защищает от объявления войны.",
-  "confirm-breach": "Потребуется подтвердить нарушение обязательств.",
+  "confirm-breach": "Война нарушит действующие обязательства.",
   "no-treaty": "У этой пары нет такого договора.",
-  "already-ending": "Уведомление уже отправлено.",
+  "already-ending": "Срок уже истекает или уведомление отправлено.",
 };
 
 const memoryNames: Record<string, string> = {
@@ -47,18 +53,74 @@ function attitudeName(value: number) {
   return "Дружба";
 }
 
+const signed = (value: number) => value > 0 ? `+${value}` : String(value);
+const heraldry = (faction: number) => ({ "--diplomacy-faction": factionColor(faction) }) as CSSProperties;
+
+function DiplomaticStatusSeal({ status, through }: { status: DiplomaticStatus; through?: number }) {
+  return <span className="diplomacy-status" data-status={status}>
+    <Icon name={statusIcons[status]} /> {statusNames[status]}{status === "truce" && through !== undefined && ` до раунда ${through}`}
+  </span>;
+}
+
+function Envoy({ realm, faction, through, knownCities, compact = false }: {
+  realm: RealmState; faction: number; through?: number; knownCities?: number; compact?: boolean;
+}) {
+  const ruler = realmRulerProfile(realm, faction);
+  return <div className="diplomacy-envoy" data-compact={compact || undefined} style={heraldry(faction)}>
+    <div className="diplomacy-portrait-frame">
+      <EnvoyPortrait id={faction} />
+      <Crest id={faction} />
+    </div>
+    <div className="diplomacy-envoy-details">
+      <h3>{factionName(faction)}</h3>
+      <DiplomaticStatusSeal status={diplomaticStatus(realm.diplomacy, realm.player, faction)} through={through} />
+      {ruler && <div className="diplomacy-ruler">
+        <p><strong>{ruler.name}</strong> · {ruler.regent ? "Регент" : "Правитель"}</p>
+        <small>{rulerTemperamentNames[ruler.temperament]} · честь {ruler.honor}</small>
+      </div>}
+      {knownCities !== undefined && <small className="diplomacy-intel"><Icon name="city" /> Известных провинций {knownCities}</small>}
+    </div>
+  </div>;
+}
+
+function Attitude({ title, value }: { title: string; value: number }) {
+  return <div className="diplomacy-attitude" data-attitude={value <= -20 ? "negative" : value >= 20 ? "positive" : "neutral"}>
+    <div><dt>{title}</dt><dd>{attitudeName(value)} <b>{signed(value)}</b></dd></div>
+    <span className="diplomacy-attitude-track" aria-hidden="true" style={{ "--score": `${(value + 100) / 2}%` } as CSSProperties} />
+  </div>;
+}
+
+function DiplomaticNotice({ children, warning }: { children?: ReactNode; warning?: boolean }) {
+  if (!children) return null;
+  return <p className="diplomacy-notice" data-warning={warning || undefined} role="status">{children}</p>;
+}
+
 interface CouncilDraft {
   intent: NegotiationIntent;
   terms: NegotiationTerm[];
 }
 
-export function Council({ realm, send, close, target, notice }: {
+interface CouncilTermination {
+  treaty: PeaceTreaty;
+  compactId?: string;
+}
+
+export interface CouncilRelationsContext {
+  target: number;
+  openNegotiations: (factionId: number) => void;
+}
+
+export function Council({ realm, send, close, target, notice, renderRelations }: {
   realm: RealmState; send: RealmSession["send"]; close: () => void; target?: number; notice: string;
+  renderRelations?: (context: CouncilRelationsContext) => ReactNode;
 }) {
   const others = realm.factions.filter(({ id, eliminated }) => id !== realm.player && !eliminated);
-  const [picked, setPicked] = useState(target ?? others[0]?.id ?? 0);
+  const [pickedFaction, setPicked] = useState(target);
+  const [section, setSection] = useState<"negotiations" | "relations">("negotiations");
   const [draft, setDraft] = useState<CouncilDraft | null>(null);
   const [war, setWar] = useState(false);
+  const [termination, setTermination] = useState<CouncilTermination | null>(null);
+  const picked = others.find(({ id }) => id === pickedFaction)?.id ?? others[0]?.id ?? 0;
   const player = realm.player;
   const pair = getDiplomaticPair(realm.diplomacy, player, picked);
   const canAct = realm.turn === player && realm.phase === "orders";
@@ -66,15 +128,21 @@ export function Council({ realm, send, close, target, notice }: {
   const memories = realm.diplomacy.memories.filter(({ from, to }) => from === picked && to === player);
   const warOption = warAvailability(realm.diplomacy, player, picked);
   const targetStatus = diplomaticStatus(realm.diplomacy, player, picked);
-  const targetRealm = others.find(({ id }) => id === picked);
   const knownCities = Object.values(realmCitiesIntel(realm, player)).filter((intel) => intel.status === "live" && intel.owner === picked).length;
-  const ruler = realmRulerProfile(realm, picked);
-  const attitude = relationship(realm.diplomacy, picked, player);
-  const ownAttitude = relationship(realm.diplomacy, player, picked);
   const compacts = (realm.diplomacy.compacts ?? []).filter(({ parties, status }) => status === "active" && parties.includes(player) && parties.includes(picked));
+  const treaties = pair?.treaties.filter((treaty) => !treaty.compactId) ?? [];
   const offers = AGREEMENTS.filter((agreement) => targetStatus === "war"
     ? agreement === "peace" || agreement === "truce" : agreement !== "peace" && agreement !== "truce");
   const warClosed = !canAct || (!warOption.ok && warOption.reason !== "confirm-breach");
+  const warRisk = warOption.reason === "confirm-breach" || compacts.length > 0;
+  const terminationQuote = (treaty: PeaceTreaty) => treatyTerminationAvailability(realm.diplomacy, player, picked, treaty);
+  const pendingCompact = compacts.find(({ id }) => id === termination?.compactId);
+  const effectiveRound = realm.diplomacy.round + 2;
+
+  function openNegotiations(factionId: number) {
+    setPicked(factionId);
+    setSection("negotiations");
+  }
 
   function startDraft(intent: NegotiationIntent, treaty?: Agreement) {
     if (realm.tutorial && treaty) { if (send({ type: "offer", target: picked, treaty })) close(); return; }
@@ -84,72 +152,142 @@ export function Council({ realm, send, close, target, notice }: {
     setDraft({ intent, terms });
   }
 
-  return <Dialog title={war ? "Объявление войны" : draft ? (draft.intent === "demand" ? "Ультиматум" : "Условия договора") : "Совет держав"}
-    onClose={close} compact footer={war ? <>
-      <Button onClick={() => setWar(false)}>Назад</Button>
-      <Button primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) close(); }}>Подтвердить войну</Button>
+  return <Dialog title={termination ? "Расторгнуть договор" : war ? "Объявление войны"
+    : draft ? (draft.intent === "demand" ? "Ультиматум" : "Условия договора") : "Совет держав"}
+    headerActions={!war && !draft && !termination && renderRelations
+      ? <nav className="diplomacy-tabs" aria-label="Разделы Совета">
+        <Button aria-pressed={section === "negotiations"} onClick={() => setSection("negotiations")}><Icon name="book" /> Переговоры</Button>
+        <Button aria-pressed={section === "relations"} onClick={() => setSection("relations")}><Icon name="map" /> Связи</Button>
+      </nav> : undefined}
+    onClose={close} wide footer={war ? <>
+      <Button onClick={() => setWar(false)}><Icon name="back" /> Назад</Button>
+      <Button className="diplomacy-danger" primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) close(); }}>
+        <Icon name="sword" /> Подтвердить войну
+      </Button>
+    </> : termination ? <>
+      <Button onClick={() => setTermination(null)}><Icon name="back" /> Назад</Button>
+      <Button primary disabled={!canAct || !terminationQuote(termination.treaty).ok}
+        onClick={() => { if (send({ type: "terminate-treaty", target: picked, treaty: termination.treaty })) setTermination(null); }}>
+        <Icon name="flag" /> Отправить уведомление
+      </Button>
     </> : draft ? <>
-      <Button onClick={() => setDraft(null)}>Назад</Button>
+      <Button onClick={() => setDraft(null)}><Icon name="back" /> Назад</Button>
       <Button primary disabled={!canAct || !quote?.ok}
         onClick={() => { if (send({ type: "negotiate", target: picked, terms: draft.terms, intent: draft.intent })) close(); }}>
+        <Icon name={draft.intent === "demand" ? "flag" : "arrow"} />
         {draft.intent === "demand" ? "Выдвинуть ультиматум" : "Отправить предложение"}
       </Button>
     </> : undefined}>
-    {!targetRealm ? <p>Другие державы выбыли.</p> : <>
-      {!draft && !war && others.length > 1 && <nav className="council-tabs" aria-label="Державы">
-        {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id} onClick={() => setPicked(other.id)}>
-          <Crest id={other.id} /><span>{factionName(other.id)}</span>
-        </Button>)}
-      </nav>}
-      <div className="council-identity">
-        <Crest id={picked} size="large" />
-        <div><h3>{factionName(picked)}</h3><span>{statusNames[targetStatus]} · Известных провинций {knownCities}</span></div>
-        {pair?.truceThrough !== undefined && <span className="council-truce">До раунда {pair.truceThrough}</span>}
-      </div>
-      {war ? <div className="council-confirm">
-        <p>Гостевые армии покинут чужие владения. Защищающаяся держава получит право призвать союзника.</p>
-        {!!(pair?.treaties.length || compacts.length) && <p>Договоры и выплаты прекратятся. Нарушение обязательств ухудшит отношения и снизит честь.</p>}
-      </div> : draft ? <div className="council-draft">
-        {draft.intent === "demand" && <p>{pressureNames[quote?.pressure ?? "unknown"]}. Отказ оставляет решение о войне за вами.</p>}
-        <TermsEditor realm={realm} other={picked} intent={draft.intent} terms={draft.terms} change={(terms) => setDraft({ ...draft, terms })} />
-        {draft.terms.length > 0 && (quote?.error || quote?.warning) && <p className="negotiation-notice" role="status">{quote.error ?? quote.warning}</p>}
-      </div> : <>
-        <dl className="council-stats">
-          <div><dt>Отношение к нам</dt><dd>{attitudeName(attitude)} · {attitude}</dd></div>
-          <div><dt>Наше отношение</dt><dd>{attitudeName(ownAttitude)} · {ownAttitude}</dd></div>
-          {ruler && <div><dt>{ruler.regent ? "Регент" : "Правитель"}</dt><dd>{ruler.name} · {rulerTemperamentNames[ruler.temperament]} · честь {ruler.honor}</dd></div>}
-        </dl>
-        {memories.length > 0 && <details className="council-memory"><summary>Что повлияло на отношения</summary>
-          <ul className="journal-list">{memories.map((entry) => <li key={entry.id}>
-            {memoryNames[entry.kind]} {entry.amount > 0 ? "+" : ""}{entry.amount} · до раунда {entry.through}
-          </li>)}</ul>
-        </details>}
-        {compacts.map((compact) => <details className="council-memory" key={compact.id}>
-          <summary>Договор раунда {compact.signedRound}</summary>
-          <TermsList realm={realm} terms={compact.terms} />
-          {compact.tribute.map((payment) => <p key={payment.index}>Осталось платежей {payment.remaining}</p>)}
-        </details>)}
-        {pair?.treaties.filter((treaty) => !treaty.compactId).map((treaty) => <div className="treaty-row" key={treaty.kind}>
-          <div>{agreementNames[treaty.kind]}<small>{treaty.terminatesAfter ? `Окончание после раунда ${treaty.terminatesAfter}` : `Ратифицирован в раунде ${treaty.signedRound}`}</small></div>
-          <Button disabled={!canAct || treaty.terminatesAfter !== undefined}
-            onClick={() => send({ type: "terminate-treaty", target: picked, treaty: treaty.kind })}>Уведомить</Button>
-        </div>)}
-        <div className="treaty-picks" aria-label="Договоры">
-          {offers.map((agreement) => {
-            const available = agreementAvailability(realm.diplomacy, player, picked, agreement);
-            return <Button key={agreement} title={available.reason && decisionText[available.reason]} disabled={!canAct || !available.ok}
-              onClick={() => startDraft("offer", agreement)}>{agreementNames[agreement]}</Button>;
-          })}
-        </div>
-        {!realm.tutorial && <div className="negotiation-add">
-          <Button disabled={!canAct} onClick={() => startDraft("offer")}>Составить договор</Button>
-          <Button disabled={!canAct} onClick={() => startDraft("demand")}>Выдвинуть требования</Button>
-        </div>}
-        <Button className="council-war" disabled={warClosed} title={warOption.reason && decisionText[warOption.reason]}
-          onClick={() => setWar(true)}>Объявить войну</Button>
-      </>}
-      {notice && <p className="negotiation-notice" role="status">{notice}</p>}
-    </>}
+    <div className="diplomacy-room">
+      {!war && !draft && !termination && section === "relations" && renderRelations ? renderRelations({ target: picked, openNegotiations })
+        : !picked ? <p className="diplomacy-empty">Другие державы выбыли.</p>
+          : termination ? <div className="diplomacy-workspace">
+            <Envoy realm={realm} faction={picked} through={pair?.truceThrough} compact />
+            <div className="diplomacy-war-report">
+              <h3><Icon name="flag" /> {pendingCompact ? "Досрочное прекращение пакета" : agreementNames[termination.treaty]}</h3>
+              <ul>
+                <li>Обязательства действуют до конца раунда {effectiveRound - 1}.</li>
+                <li>{pendingCompact ? "Все условия пакета прекратятся" : "Договор прекратится"} с раунда {effectiveRound}.</li>
+                {!!pendingCompact?.tribute.some(({ remaining }) => remaining > 0) && <li>Оставшиеся выплаты отменятся.</li>}
+                {!!pendingCompact?.hostages?.length && <li>Заложники вернутся домой.</li>}
+                <li>Отношение другой державы ухудшится при уведомлении.</li>
+              </ul>
+              <DiplomaticNotice warning>{notice}</DiplomaticNotice>
+            </div>
+          </div>
+          : war ? <div className="diplomacy-workspace">
+            <Envoy realm={realm} faction={picked} through={pair?.truceThrough} compact />
+            <div className="diplomacy-war-report">
+              <h3><Icon name="sword" /> Последствия войны</h3>
+              <ul><li>Гостевые армии покинут чужие владения.</li>
+                <li>Защищающаяся держава получит право призвать союзника.</li>
+                {!!(pair?.treaties.length || compacts.length) && <li>Договоры и выплаты прекратятся. Нарушение обязательств ухудшит отношения и снизит честь.</li>}
+              </ul>
+              <DiplomaticNotice warning>{notice}</DiplomaticNotice>
+            </div>
+          </div> : draft ? <div className="diplomacy-workspace">
+            <aside className="diplomacy-brief">
+              <Envoy realm={realm} faction={picked} through={pair?.truceThrough} compact />
+              {draft.intent === "demand" && <div className="diplomacy-pressure">
+                <strong><Icon name="flag" /> У границы</strong>
+                <p>{pressureNames[quote?.pressure ?? "unknown"]}. Отказ оставляет решение о войне за вами.</p>
+              </div>}
+              <DiplomaticNotice warning={!!quote?.error}>{notice || (draft.terms.length > 0 && (quote?.error || quote?.warning))}</DiplomaticNotice>
+            </aside>
+            <TermsEditor realm={realm} other={picked} intent={draft.intent} terms={draft.terms} change={(terms) => setDraft({ ...draft, terms })} />
+          </div> : <>
+            {others.length > 1 && <nav className="diplomacy-factions" aria-label="Державы">
+              {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id} onClick={() => setPicked(other.id)} style={heraldry(other.id)}>
+                <Crest id={other.id} /><span><b>{factionName(other.id)}</b>
+                  <small>{statusNames[diplomaticStatus(realm.diplomacy, player, other.id)]}</small></span>
+              </Button>)}
+            </nav>}
+            <div className="diplomacy-overview">
+              <section className="diplomacy-dossier" aria-label="Дипломатические отношения">
+                <Envoy realm={realm} faction={picked} through={pair?.truceThrough} knownCities={knownCities} />
+                <dl className="diplomacy-attitudes">
+                  <Attitude title="Их отношение к нам" value={relationship(realm.diplomacy, picked, player)} />
+                  <Attitude title="Наше отношение к ним" value={relationship(realm.diplomacy, player, picked)} />
+                </dl>
+                {memories.length > 0 && <details className="diplomacy-fold">
+                  <summary><Icon name="book" /> Что повлияло на отношения</summary>
+                  <ul className="diplomacy-memory-list">{memories.map((entry) => <li key={entry.id}>
+                    <span>{memoryNames[entry.kind]}<small>До раунда {entry.through}</small></span>
+                    <b data-negative={entry.amount < 0 || undefined}>{signed(entry.amount)}</b>
+                  </li>)}</ul>
+                </details>}
+              </section>
+              <section className="diplomacy-actions" aria-label="Решения Совета">
+                <div className="diplomacy-actions-heading">
+                  <h3><Icon name="book" /> Договоры</h3>
+                  <div className="diplomacy-war-entry">
+                    <Button className="diplomacy-danger" disabled={warClosed} title={warOption.reason && decisionText[warOption.reason]}
+                      onClick={() => setWar(true)}><Icon name="sword" /> Объявить войну</Button>
+                    <small>{targetStatus === "war" ? "Война уже идёт" : !canAct ? "Доступно в свой ход"
+                      : warRisk ? "Нарушит обязательства" : warOption.reason && decisionText[warOption.reason]}</small>
+                  </div>
+                </div>
+                <div className="diplomacy-treaties" aria-label="Доступные договоры">
+                  {offers.map((agreement) => {
+                    const available = agreementAvailability(realm.diplomacy, player, picked, agreement);
+                    return <Button key={agreement} title={available.reason && decisionText[available.reason]} disabled={!canAct || !available.ok}
+                      onClick={() => startDraft("offer", agreement)}><Icon name={agreementIcons[agreement]} />{agreementNames[agreement]}</Button>;
+                  })}
+                </div>
+                {!realm.tutorial && <div className="diplomacy-primary-actions">
+                  <Button primary disabled={!canAct} onClick={() => startDraft("offer")}><Icon name="book" /> Составить договор</Button>
+                  <Button className="diplomacy-demand" disabled={!canAct} onClick={() => startDraft("demand")}><Icon name="flag" /> Выдвинуть требования</Button>
+                </div>}
+                {(compacts.length > 0 || treaties.length > 0) && <section className="diplomacy-obligations" aria-label="Действующие обязательства">
+                  {compacts.map((compact) => {
+                    const terminable = pair?.treaties.find(({ compactId, kind }) => compactId === compact.id && terminationQuote(kind).ok);
+                    return <details className="diplomacy-fold" key={compact.id}>
+                      <summary><Icon name="guard" /> Договор раунда {compact.signedRound}
+                        {compact.termination && <small>Прекращается в раунде {compact.termination.effectiveRound}</small>}
+                      </summary>
+                      <TermsList realm={realm} terms={compact.terms} />
+                      {compact.tribute.map((payment) => <p key={payment.index}>Осталось платежей {payment.remaining}</p>)}
+                      {compact.termination && <p>Уведомление от державы «{factionName(compact.termination.by)}».</p>}
+                      {terminable && <Button disabled={!canAct} onClick={() => setTermination({ treaty: terminable.kind, compactId: compact.id })}>
+                        Расторгнуть пакет
+                      </Button>}
+                    </details>;
+                  })}
+                  {treaties.map((treaty) => {
+                    const available = terminationQuote(treaty.kind);
+                    return <div className="diplomacy-treaty-active" key={treaty.kind}>
+                      <div><strong>{agreementNames[treaty.kind]}</strong><small>{treaty.terminatesAfter !== undefined
+                        ? `Действует до конца раунда ${treaty.terminatesAfter}` : `Ратифицирован в раунде ${treaty.signedRound}`}</small></div>
+                      <Button disabled={!canAct || !available.ok} title={available.reason && decisionText[available.reason]}
+                        onClick={() => setTermination({ treaty: treaty.kind })}>Расторгнуть</Button>
+                    </div>;
+                  })}
+                </section>}
+                <DiplomaticNotice>{notice}</DiplomaticNotice>
+              </section>
+            </div>
+          </>}
+    </div>
   </Dialog>;
 }
 
@@ -161,20 +299,29 @@ function IncomingNegotiation({ request, realm, send, notice }: {
   const changed = terms && (JSON.stringify(terms) !== JSON.stringify(request.terms) || request.intent === "demand");
   const title = terms ? "Встречное предложение" : request.counterOf ? "Встречные условия"
     : request.intent === "demand" ? "Ультиматум" : "Предложение Совета";
-  return <Dialog title={title} blocked compact footer={terms ? <>
-    <Button onClick={() => setTerms(null)}>Назад</Button>
+  return <Dialog title={title} blocked wide footer={terms ? <>
+    <Button onClick={() => setTerms(null)}><Icon name="back" /> Назад</Button>
     <Button primary disabled={!quote?.ok || !changed} onClick={() => send({
       type: "answer-negotiation", id: request.id, response: { kind: "counter", terms },
-    })}>Отправить встречное</Button>
+    })}><Icon name="arrow" /> Отправить встречное</Button>
   </> : <>
-    <Button onClick={() => send({ type: "answer-negotiation", id: request.id, response: { kind: "reject" } })}>Отклонить</Button>
-    <Button disabled={request.exchange >= MAX_NEGOTIATION_COUNTERS} onClick={() => setTerms(request.terms)}>Встречное</Button>
-    <Button primary onClick={() => send({ type: "answer-negotiation", id: request.id, response: { kind: "accept" } })}>Принять</Button>
+    <Button className="diplomacy-demand" onClick={() => send({ type: "answer-negotiation", id: request.id, response: { kind: "reject" } })}>
+      <Icon name="close" /> Отклонить
+    </Button>
+    <Button disabled={request.exchange >= MAX_NEGOTIATION_COUNTERS} onClick={() => setTerms(request.terms)}><Icon name="book" /> Встречное</Button>
+    <Button primary onClick={() => send({ type: "answer-negotiation", id: request.id, response: { kind: "accept" } })}>
+      <Icon name="check" /> Принять
+    </Button>
   </>}>
-    <p>{factionName(request.from)}</p>
-    {terms ? <TermsEditor realm={realm} other={request.from} intent="offer" terms={terms} change={setTerms} />
-      : <TermsList terms={request.terms} realm={realm} />}
-    {(notice || quote?.error || quote?.warning) && <p className="negotiation-notice" role="status">{notice || quote?.error || quote?.warning}</p>}
+    <div className="diplomacy-room diplomacy-workspace">
+      <aside className="diplomacy-brief">
+        <Envoy realm={realm} faction={request.from} compact />
+        {request.exchange > 0 && <small className="diplomacy-exchange">Встречные предложения {request.exchange} из {MAX_NEGOTIATION_COUNTERS}</small>}
+        <DiplomaticNotice warning={!!quote?.error}>{notice || quote?.error || quote?.warning}</DiplomaticNotice>
+      </aside>
+      {terms ? <TermsEditor realm={realm} other={request.from} intent="offer" terms={terms} change={setTerms} />
+        : <TermsList terms={request.terms} realm={realm} />}
+    </div>
   </Dialog>;
 }
 
@@ -184,22 +331,35 @@ export function IncomingCouncil({ realm, send, notice }: { realm: RealmState; se
   const request = realm.diplomacy.pending;
   if (!request) return null;
   if (request.kind === "offer" && request.to === realm.player) {
-    return <Dialog title="Предложение Совета" blocked>
-      <p>{factionName(request.from)} предлагает договор «{agreementNames[request.treaty]}».</p>
-      {request.treaty === "trade" && <p>Обе стороны получат по 8 золота при действующих торговых путях.</p>}
-      <div className="setup-row"><Button onClick={() => send({ type: "answer-offer", id: request.id, accept: false })}>Отклонить</Button>
-        <Button primary onClick={() => send({ type: "answer-offer", id: request.id, accept: true })}>Принять</Button></div>
-      {notice && <p role="status">{notice}</p>}
+    return <Dialog title="Предложение Совета" blocked wide footer={<>
+      <Button onClick={() => send({ type: "answer-offer", id: request.id, accept: false })}><Icon name="close" /> Отклонить</Button>
+      <Button primary onClick={() => send({ type: "answer-offer", id: request.id, accept: true })}><Icon name="check" /> Принять</Button>
+    </>}>
+      <div className="diplomacy-room diplomacy-workspace">
+        <Envoy realm={realm} faction={request.from} compact />
+        <div className="diplomacy-message"><h3><Icon name={agreementIcons[request.treaty]} />{agreementNames[request.treaty]}</h3>
+          {request.treaty === "trade" && <p>Обе стороны получат по 8 золота при действующих торговых путях.</p>}
+          <DiplomaticNotice>{notice}</DiplomaticNotice>
+        </div>
+      </div>
     </Dialog>;
   }
   if (request.kind === "call" && (request.stage === "invite" ? request.defender : request.ally) === realm.player) {
     const invite = request.stage === "invite";
-    return <Dialog title={invite ? "Призвать союзника?" : "Оборонительный призыв"} blocked>
-      <p>{factionName(request.aggressor)} объявили войну державе «{factionName(request.defender)}». {invite
-        ? `Можно обратиться к державе «${factionName(request.ally)}».` : "Участие означает вступление в войну."}</p>
-      <div className="setup-row"><Button onClick={() => send({ type: "answer-call", id: request.id, accept: false })}>Отказаться</Button>
-        <Button primary onClick={() => send({ type: "answer-call", id: request.id, accept: true, confirmBreach: true })}>{invite ? "Призвать" : "Вступить"}</Button></div>
-      {notice && <p role="status">{notice}</p>}
+    return <Dialog title={invite ? "Призвать союзника?" : "Оборонительный призыв"} blocked wide footer={<>
+      <Button onClick={() => send({ type: "answer-call", id: request.id, accept: false })}>Отказаться</Button>
+      <Button primary onClick={() => send({ type: "answer-call", id: request.id, accept: true, confirmBreach: true })}>
+        <Icon name="guard" />{invite ? "Призвать" : "Вступить"}
+      </Button>
+    </>}>
+      <div className="diplomacy-room diplomacy-workspace">
+        <Envoy realm={realm} faction={invite ? request.ally : request.defender} compact />
+        <div className="diplomacy-message"><h3><Icon name="sword" /> Объявлена война</h3>
+          <p>Держава «{factionName(request.aggressor)}» объявила войну державе «{factionName(request.defender)}». {invite
+            ? `Можно обратиться за помощью к державе «${factionName(request.ally)}».` : "Участие означает вступление в войну."}</p>
+          <DiplomaticNotice>{notice}</DiplomaticNotice>
+        </div>
+      </div>
     </Dialog>;
   }
   return null;

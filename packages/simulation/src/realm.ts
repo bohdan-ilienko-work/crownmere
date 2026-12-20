@@ -1,9 +1,10 @@
-import { landCost } from './atlas';
+import { atlas, landCost } from './atlas';
 import type { Point } from './atlas';
 import { landUnitCanFight } from './battle';
 import {
-  answerAllianceCall, declareWar, evaluateAgreement, evaluateAllianceCall, notifyTreatyTermination, offerAgreement, respondToAgreement,
+  answerAllianceCall, declareWar, diplomaticStatus, hasActiveCompact, notifyTreatyTermination, offerAgreement, respondToAgreement,
 } from './diplomacy';
+import type { DiplomacyDecision } from './diplomacy';
 import { learnSkill, releaseHero, replaceHero } from './heroes';
 import { canBlockade, clearInvalidBlockades, NAVAL_SHIPS, navalContact, waterLineCost } from './naval';
 import type { Fleet } from './naval';
@@ -16,12 +17,13 @@ import { applyRealmAgentAction, regroupRealmAgents, synchronizeRealmAgentAttachm
 import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmMarchPlan, RealmState, RealmUnit, RealmUnitMarchPlan } from './realm-model';
 import { beginRealmEmbark, finishRealmDisembark, planRealmSeaPassage, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, synchronizeRealmCargo, transferRealmCargo } from './realm-transport';
 import { chooseRealmBotAction } from './realm-ai';
+import { acceptRealmBotAgreement, acceptRealmBotAllianceCall } from './realm-ai-council';
 import { changeRealmHonor } from './realm-dynasty';
 import { advanceRealmNegotiations, proposeRealmNegotiation, resolveRealmBotNegotiation, respondRealmNegotiation } from './realm-negotiation';
 import type { RealmNegotiationDecision } from './realm-negotiation';
 import {
   advanceRealmTurn, buildRealmArmy, buildRealmFleet, clearRealmSiege, evictRealmGuests, finishRealmPreparation, fleetAtPort, initializeRealm, leaveRealmCity,
-  nextRealmId, noteRealm, noteRealmBlockade, realmAgreementForecast, realmPorts, removeRealmArmy, removeRealmFleet,
+  nextRealmId, noteRealm, noteRealmBlockade, realmPorts, removeRealmArmy, removeRealmFleet,
 } from './realm-turn';
 
 export * from './realm-model';
@@ -380,16 +382,48 @@ function peaceCleanup(state: RealmState) {
   evictRealmGuests(state);
 }
 
-function finishWarDeclaration(state: RealmState, war: { from: number; to: number; broken: readonly unknown[] }) {
-  const hasCompact = state.diplomacy.compacts?.some(({ parties, status }) =>
-    status === 'active' && parties.includes(war.from) && parties.includes(war.to));
-  if (war.broken.length || hasCompact) changeRealmHonor(state, war.from, -12, 'Нарушенное обязательство');
+const councilFactionName = (id: number) => atlas.factions.find((faction) => faction.id === id)?.name ?? String(id);
+
+function finishWarDeclaration(state: RealmState, war: NonNullable<DiplomacyDecision['war']>) {
+  const betrayed = war.broken.length > 0 || hasActiveCompact(state.diplomacy, war.from, war.to);
+  if (betrayed) changeRealmHonor(state, war.from, -12, 'Нарушенное обязательство');
   advanceRealmNegotiations(state);
   evictRealmGuests(state, war);
+  noteRealm(state, 'diplomacy', `${councilFactionName(war.from)} и ${councilFactionName(war.to)} · ${betrayed ? 'обязательства нарушены, объявлена война' : 'объявлена война'}.`,
+    war.from, state.diplomacy.factionIds);
+}
+
+function announceAlliance(state: RealmState, from: number, to: number) {
+  noteRealm(state, 'diplomacy', `${councilFactionName(from)} и ${councilFactionName(to)} заключили союз.`, from, state.diplomacy.factionIds);
+}
+
+function finishPeace(state: RealmState, peace: NonNullable<DiplomacyDecision['peace']>) {
+  peaceCleanup(state);
+  const { from, to } = peace;
+  const treaty = diplomaticStatus(state.diplomacy, from, to) === 'truce' ? 'перемирие' : 'мир';
+  noteRealm(state, 'diplomacy', `${councilFactionName(from)} и ${councilFactionName(to)} заключили ${treaty}.`, from, state.diplomacy.factionIds);
+}
+
+function announceTermination(state: RealmState, result: DiplomacyDecision) {
+  const termination = result.termination;
+  if (!termination) return;
+  const { from, to, treaty, effectiveRound, compactId } = termination;
+  const immediate = effectiveRound <= state.round;
+  if (immediate) {
+    changeRealmHonor(state, from, -10, 'Отказ помочь союзнику');
+    advanceRealmNegotiations(state);
+    evictRealmGuests(state);
+  } else if (compactId) changeRealmHonor(state, from, -5, 'Досрочный разрыв договора');
+  const audience = treaty === 'alliance' ? state.diplomacy.factionIds : [from, to];
+  const topic = treaty === 'alliance' ? 'союз' : 'договор';
+  noteRealm(state, 'diplomacy', `${councilFactionName(from)} и ${councilFactionName(to)} · ${immediate ? `${topic} расторгнут` : `${topic} расторгается с раунда ${effectiveRound}`}.`, from, audience);
 }
 
 function noteNegotiation(state: RealmState, result: RealmNegotiationDecision, parties: readonly [number, number]) {
-  if (result.peace) peaceCleanup(state);
+  if (result.peace) finishPeace(state, result.peace);
+  if (result.outcome === 'accepted' && state.diplomacy.compacts?.at(-1)?.terms.some((term) => term.kind === 'treaty' && term.treaty === 'alliance')) {
+    announceAlliance(state, ...parties);
+  }
   const message = result.outcome === 'accepted' ? 'Совет принял условия договора.'
     : result.outcome === 'rejected' ? 'Совет отклонил условия договора.'
       : result.outcome === 'countered' ? 'Совет выдвинул встречные условия.' : undefined;
@@ -410,14 +444,15 @@ function resolveBotsInCouncil(state: RealmState): void {
     }
     if (!pending) break;
     if (pending.kind === 'offer') {
-      const forecast = realmAgreementForecast(state, actor, pending.from, pending.treaty);
-      const score = evaluateAgreement(state.diplomacy, actor, pending.from, pending.treaty, forecast);
-      const decision = respondToAgreement(state.diplomacy, actor, pending.id, score.accepted);
-      if (decision.peace) peaceCleanup(state);
+      const accept = acceptRealmBotAgreement(state, actor, pending.from, pending.treaty);
+      const decision = respondToAgreement(state.diplomacy, actor, pending.id, accept);
+      if (decision.peace) finishPeace(state, decision.peace);
+      if (accept && decision.ok && pending.treaty === 'alliance') announceAlliance(state, pending.from, actor);
     } else {
-      const accept = pending.stage === 'invite' || evaluateAllianceCall(state.diplomacy, pending.ally, pending.defender, pending.aggressor).accepted;
+      const accept = pending.stage === 'invite' || acceptRealmBotAllianceCall(state, pending.ally, pending.defender, pending.aggressor);
       const decision = answerAllianceCall(state.diplomacy, actor, pending.id, accept, accept);
       if (decision.war) finishWarDeclaration(state, decision.war);
+      announceTermination(state, decision);
     }
   }
   state.phase = realmDiplomacyActor(state) ? 'interruption' : 'orders';
@@ -439,11 +474,14 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
   }
   if (action.type === 'answer-offer' || action.type === 'answer-call') {
     if (realmDiplomacyActor(state) !== state.player) return 'Совет ждёт другую сторону.';
+    const pending = state.diplomacy.pending;
     const result = action.type === 'answer-offer' ? respondToAgreement(state.diplomacy, state.player, action.id, action.accept)
       : answerAllianceCall(state.diplomacy, state.player, action.id, action.accept, action.confirmBreach);
     if (!result.ok) return result.reason ?? 'Совет не принял решение.';
-    if (result.peace) peaceCleanup(state);
+    if (result.peace) finishPeace(state, result.peace);
     if (result.war) finishWarDeclaration(state, result.war);
+    if (action.accept && pending?.kind === 'offer' && pending.treaty === 'alliance') announceAlliance(state, pending.from, pending.to);
+    announceTermination(state, result);
     noteRealm(state, 'diplomacy', action.accept ? 'Совет принял предложение.' : 'Совет отклонил предложение.', state.player);
     resolveBotsInCouncil(state);
     return;
@@ -462,7 +500,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
       : action.type === 'war' ? declareWar(state.diplomacy, state.turn, action.target, action) : notifyTreatyTermination(state.diplomacy, state.turn, action.target, action.treaty);
     if (!decision.ok) return decision.reason ?? 'Решение недоступно.';
     if (decision.war) finishWarDeclaration(state, decision.war);
-    noteRealm(state, 'diplomacy', action.type === 'war' ? 'Объявлена война.' : 'Совет рассмотрел договор.');
+    announceTermination(state, decision);
     resolveBotsInCouncil(state);
     return;
   }

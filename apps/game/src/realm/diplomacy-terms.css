@@ -1,35 +1,65 @@
-.negotiation-editor { display: grid; gap: 8px; }
-.negotiation-term {
+.diplomacy-room .negotiation-editor { display: grid; min-width: 0; gap: 6px; }
+.diplomacy-room .negotiation-term {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 38px;
   align-items: end;
-  gap: 6px;
+  gap: 5px;
   min-inline-size: 0;
   margin: 0;
-  padding: 6px 8px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #101c20a8;
+  padding: 5px 7px 7px;
+  border: 1px solid #887455;
+  border-radius: 2px;
+  background: linear-gradient(115deg, #2e2f23, #25271f);
 }
-.negotiation-term > legend { padding-inline: 5px; color: var(--gold); font-weight: 700; }
-.negotiation-term label { display: grid; gap: 3px; min-width: 0; font-size: 11px; }
-.negotiation-term select, .negotiation-term input {
+.diplomacy-room .negotiation-term[data-term=treaty] {
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, .75fr) 38px;
+}
+.diplomacy-room .negotiation-term[data-term=treaty]:has(label:nth-of-type(3)) {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, .64fr) minmax(0, 1fr) 38px;
+}
+.diplomacy-room .negotiation-term > legend { padding-inline: 5px; color: #eac57f; font-weight: 800; font-size: 12px; }
+.diplomacy-room .negotiation-term > legend svg { vertical-align: middle; width: 13px; height: 13px; }
+.diplomacy-room .negotiation-term label { display: grid; gap: 3px; min-width: 0; font-size: 11px; color: #dacba9; }
+.diplomacy-room .negotiation-term :is(select, input) {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: 4px 7px;
-  color: inherit;
+  min-height: 39px;
+  padding: 4px 5px;
+  color: #f3e6ca;
   font: inherit;
-  font-size: 14px;
-  background: #182b2d;
-  border: 1px solid #6b7158;
-  border-radius: 4px;
+  font-size: 13px;
+  background: #191f18;
+  border: 1px solid #827255;
+  border-radius: 2px;
 }
-.negotiation-add { display: flex; flex-wrap: wrap; gap: 5px; }
-.negotiation-add > button { flex: 1 1 100px; }
-.remove-negotiation-term { justify-self: end; }
-.negotiation-term-list { display: grid; gap: 4px; margin-block: 4px 9px; padding-inline-start: 18px; }
-.negotiation-notice { margin-block: 4px; color: #eacc99; }
+.diplomacy-room .negotiation-add { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.diplomacy-room .negotiation-add > .action { min-height: 39px; padding-inline: 3px; }
+.diplomacy-room .remove-negotiation-term.action {
+  grid-column: -2 / -1;
+  justify-self: end;
+  width: 38px;
+  min-height: 39px;
+  padding: 0;
+  color: #edcc9d;
+}
+.diplomacy-room .negotiation-term-list { display: grid; align-content: start; gap: 5px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.diplomacy-room .negotiation-term-list li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 6px;
+  border: 1px solid #8d78579c;
+  background: #2c2d23;
+}
+.diplomacy-room .negotiation-term-list li > svg { justify-self: center; width: 20px; height: 20px; color: #e6c382; }
+.diplomacy-room .negotiation-term-list li strong { display: block; color: #f4e4c1; font-size: 13px; }
+.diplomacy-room .negotiation-term-list li small, .diplomacy-room .negotiation-term-detail { color: #d1bb94; font-size: 11px; }
+.diplomacy-room .negotiation-term-list li[data-term=tribute] > svg { color: #f0cb7b; }
+.diplomacy-room .negotiation-term-list li[data-term=hostage] > svg { color: #b9c68a; }
+.diplomacy-room .negotiation-empty { padding: 8px; border: 1px dashed #846f50; color: #d9c6a5; }
+.diplomacy-room .negotiation-payment-note { color: #d5c6a6; font-size: 11px; }
 .dynasty-header { display: grid; gap: 4px; }
 .dynasty-members { margin-block: 0; }
 .dynasty-members small { display: block; opacity: .8; }

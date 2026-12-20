@@ -16,6 +16,7 @@ import type { BoardMarker, BoardSelection, CampaignCityProfile } from "../view/B
 import { CombatView, remainingTime } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { Commander, Council, IncomingCouncil } from "./Council";
+import { ForeignRelations } from "./ForeignRelations";
 import { Dynasty } from "./Dynasty";
 import { CityServices, Deficit, GroupRoster } from "./Services";
 import type { Group } from "./Services";
@@ -791,7 +792,8 @@ export function RealmView({ realm, session, settings, toggle }: {
         <Button onClick={() => setOverlay({ kind: "journal" })}>Журнал кампании</Button></div>
     </Dialog>}
 
-    {activeOverlay?.kind === "council" && <Council realm={realm} send={session.send} close={() => setOverlay(null)} target={activeOverlay.id} notice={session.notice} />}
+    {activeOverlay?.kind === "council" && <Council realm={realm} send={session.send} close={() => setOverlay(null)} target={activeOverlay.id} notice={session.notice}
+      renderRelations={(props) => <ForeignRelations realm={realm} {...props} />} />}
     {activeOverlay?.kind === "dynasty" && <Dynasty realm={realm} close={() => setOverlay(null)} />}
     {focusedHero && <Commander hero={focusedHero} realm={realm} send={session.send} close={() => setOverlay(null)} />}
     {serviceCity && <CityServices realm={realm} city={serviceCity} session={session} close={() => setOverlay(null)} />}

@@ -307,6 +307,10 @@ export function advanceRealmNegotiations(state: RealmState): void {
       endCompact(state, compact, 'dissolved');
       continue;
     }
+    if (compact.termination && compact.termination.effectiveRound <= state.round) {
+      endCompact(state, compact, 'breached');
+      continue;
+    }
     releaseCustody(state, compact, false);
     if (!compactHasObligations(state, compact)) endCompact(state, compact, 'fulfilled');
   }
@@ -350,7 +354,7 @@ export function payRealmTributes(state: RealmState, payer: number): TributeSettl
   return settled;
 }
 
-function scorePackage(state: RealmState, actor: number, other: number, terms: RealmNegotiationTerms, intent: NegotiationIntent): number {
+export function scoreRealmNegotiation(state: RealmState, actor: number, other: number, terms: RealmNegotiationTerms, intent: NegotiationIntent = 'offer'): number {
   const pressure = realmNegotiationPressure(state, actor, other);
   const profile = realmRulerProfile(state, actor);
   const honor = clamp(profile?.honor ?? 50, 0, 100);
@@ -417,7 +421,7 @@ export function resolveRealmBotNegotiation(state: RealmState, actor: number): Re
   const proposal = state.diplomacy.negotiation;
   if (!proposal || proposal.to !== actor || actor === state.player) return failure('Этот участник не может принять решение за другого.');
   const { from, terms, intent } = proposal;
-  if (scorePackage(state, actor, from, terms, intent) >= 10) {
+  if (scoreRealmNegotiation(state, actor, from, terms, intent) >= 10) {
     const result = respondRealmNegotiation(state, actor, proposal.id, { kind: 'accept' });
     if (result.ok) return result;
   }
@@ -425,7 +429,7 @@ export function resolveRealmBotNegotiation(state: RealmState, actor: number): Re
     for (const alternative of counterPackages(state, proposal)) {
       if (termSignature(terms) === termSignature(alternative) || tractableTerms(actor, from, alternative, 'offer')
         || treatyConflict(state, actor, from, alternative) || resourceConflict(state, alternative, actor)
-        || scorePackage(state, actor, from, alternative, 'offer') < 10) continue;
+        || scoreRealmNegotiation(state, actor, from, alternative, 'offer') < 10) continue;
       return respondRealmNegotiation(state, actor, proposal.id, { kind: 'counter', terms: alternative });
     }
   }

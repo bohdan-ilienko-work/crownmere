@@ -17,8 +17,7 @@ import type { RealmAction, RealmArmy, RealmCity, RealmState, RealmUnit } from '.
 import { fleetAtPort, realmAgreementForecast, realmPorts } from './realm-turn';
 import { realmCitiesIntel, realmCityIntel } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
-import { realmRulerProfile } from './realm-dynasty';
-import { realmNegotiationPressure } from './realm-negotiation';
+import { chooseRealmBotCouncil, evaluateRealmWarCost } from './realm-ai-council';
 
 const END: RealmAction = { type: 'end-turn' };
 const values = { capital: 50, marketTown: 40, settlement: 35, hamlet: 30 };
@@ -73,56 +72,43 @@ function relieveDeficit(state: RealmState): RealmAction {
 }
 
 function councilOrder(state: RealmState, intel: CityIntel): RealmAction | undefined {
-  if (state.firstOrder) return;
+  if (state.firstOrder || state.botActions > 0) return;
   const own = state.cities.filter(({ owner }) => owner === state.turn);
+  const negotiation = state.tutorial ? undefined : chooseRealmBotCouncil(state, intel);
+  if (negotiation?.urgent) return negotiation.action;
+  const projected = own.length === 1 && own[0].siegeArmyId ? undefined
+    : projectedWar(state, own.length, intel) ?? projectedSeaWar(state, own.length, intel);
+  if (negotiation && (!projected || negotiation.value >= 25 && (negotiation.action.type === 'terminate-treaty'
+    || negotiation.action.target !== projected.target || negotiation.action.intent === 'demand'))) return negotiation.action;
+  if (projected) return projected;
+  if (!state.tutorial || (state.round + state.turn) % 3 !== 0) return;
   const neighbors = state.factions.filter(({ id, eliminated }) => id !== state.turn && !eliminated)
     .sort((a, b) => knownHoldings(intel, b.id) - knownHoldings(intel, a.id) || a.id - b.id);
-  if (!(own.length === 1 && own[0].siegeArmyId)) {
-    const projected = projectedWar(state, own.length, intel) ?? projectedSeaWar(state, own.length, intel);
-    if (projected) return projected;
+  let best: { score: number; action: RealmAction } | undefined;
+  for (const treaty of AGREEMENTS) for (const neighbor of neighbors) {
+    if (!agreementAvailability(state.diplomacy, state.turn, neighbor.id, treaty).ok) continue;
+    const forecast = realmAgreementForecast(state, state.turn, neighbor.id, treaty);
+    const decision = evaluateAgreement(state.diplomacy, state.turn, neighbor.id, treaty, forecast);
+    if (decision.accepted && (!best || decision.score > best.score)) best = { score: decision.score, action: { type: 'offer', target: neighbor.id, treaty } };
   }
-  if (state.botActions === 0 && (state.round + state.turn) % 3 === 0) {
-    const ruler = realmRulerProfile(state, state.turn);
-    if (!state.tutorial && state.round >= 5 && (ruler?.temperament === 'hotheaded' || ruler?.temperament === 'deceitful')) {
-      const target = neighbors.find(({ id }) => {
-        const pair = getDiplomaticPair(state.diplomacy, state.turn, id);
-        return pair?.status === 'peace' && pair.offeredRound !== state.round && !pair.treaties.length
-          && !state.diplomacy.compacts?.some(({ parties, status }) => status === 'active' && parties.includes(id) && parties.includes(state.turn))
-          && realmNegotiationPressure(state, state.turn, id) === 'ours';
-      });
-      if (target) return { type: 'negotiate', target: target.id, intent: 'demand',
-        terms: [{ kind: 'tribute', from: target.id, to: state.turn, gold: 25, turns: 2 }] };
-    }
-    let best: { score: number; action: RealmAction } | undefined;
-    for (const treaty of AGREEMENTS) {
-      for (const neighbor of neighbors) {
-        if (!agreementAvailability(state.diplomacy, state.turn, neighbor.id, treaty).ok) continue;
-        const forecast = realmAgreementForecast(state, state.turn, neighbor.id, treaty);
-        const decision = evaluateAgreement(state.diplomacy, state.turn, neighbor.id, treaty, forecast);
-        if (!decision.accepted || best && decision.score <= best.score) continue;
-        const action: RealmAction = state.tutorial ? { type: 'offer', target: neighbor.id, treaty }
-          : { type: 'negotiate', target: neighbor.id, terms: [{ kind: 'treaty', treaty, duration: treaty === 'peace' ? 1 : 4,
-            ...(treaty === 'passage' ? { grantor: neighbor.id } : {}) }] };
-        best = { score: decision.score, action };
-      }
-    }
-    return best?.action;
-  }
+  return best?.action;
 }
 
-function projectedWar(state: RealmState, count: number, intel: CityIntel): RealmAction | undefined {
+function projectedWar(state: RealmState, count: number, intel: CityIntel): Extract<RealmAction, { type: 'war' }> | undefined {
   if (state.botActions > 0) return;
   const known = (state.seen[state.turn] ?? []).filter(({ visible }) => visible);
   const armies = state.armies.filter((army) => realmArmyOnLand(army) && army.faction === state.turn && army.units.some(fightingUnit) && !army.siegeCityId);
   const cities = Object.entries(intel).flatMap(([id, report]) => report.status !== 'unknown' && report.owner !== state.turn
     ? [{ id, owner: report.owner, sieged: report.status === 'live' && report.details?.sieged }] : []);
   const projectedStates = new Map<number, RealmState>();
+  const consequences = new Map<number, ReturnType<typeof evaluateRealmWarCost>>();
   for (const opponent of state.factions) {
     if (opponent.eliminated || !warAvailability(state.diplomacy, state.turn, opponent.id, true).ok) continue;
     const pair = getDiplomaticPair(state.diplomacy, state.turn, opponent.id)!;
     const key = Object.keys(state.diplomacy.pairs).find((id) => state.diplomacy.pairs[id] === pair)!;
     const pairs = { ...state.diplomacy.pairs, [key]: { ...pair, status: 'war' as const, treaties: [] } };
     projectedStates.set(opponent.id, { ...state, diplomacy: { ...state.diplomacy, pairs } });
+    consequences.set(opponent.id, evaluateRealmWarCost(state, state.turn, opponent.id));
   }
   let best: { score: number; target: number; breach: boolean } | undefined;
   for (const army of armies) {
@@ -144,9 +130,9 @@ function projectedWar(state: RealmState, count: number, intel: CityIntel): Realm
       const guard = known.find(({ kind, owner, position }) => kind === 'army' && owner === city.owner && distance(position, location.gate) < 0.1)?.strength ?? 0;
       const disrupts = opponent && knownHoldings(intel, opponent.id) === 10;
       const risk = garrison === undefined ? 10 : garrison + guard > ownStrength ? 25 : 0;
-      const breach = Boolean(notAtWar && opponent && getDiplomaticPair(state.diplomacy, state.turn, opponent.id)?.treaties.length);
+      const consequencesForTarget = notAtWar && opponent ? consequences.get(opponent.id) : undefined;
       const victoryBonus = Math.max(count === 9 ? 40 : 0, disrupts ? opponent.streak * 15 : 0);
-      const conflictCost = notAtWar ? breach ? 25 : 10 : 0;
+      const conflictCost = consequencesForTarget?.cost ?? 0;
       const possibleUrgency = notAtWar && disrupts && opponent.streak >= 4 && lowerBound <= army.movement;
       const base = values[location.type] + victoryBonus - risk - conflictCost
         + palaceObjective(city.id, ownStrength, garrison === undefined ? undefined : garrison + guard, count);
@@ -167,7 +153,7 @@ function projectedWar(state: RealmState, count: number, intel: CityIntel): Realm
       if (!notAtWar) bestFree = Math.max(bestFree, score);
       else if (opponent) {
         const urgency = possibleUrgency && path <= army.movement ? 100 : 0;
-        choices.push({ target: opponent.id, score: score + urgency, breach });
+        choices.push({ target: opponent.id, score: score + urgency, breach: consequencesForTarget?.breach ?? false });
       }
     }
     for (const candidate of choices) {
@@ -424,7 +410,7 @@ function navalStrength(fleet: Fleet): number {
   return fleet.ships.reduce((total, { condition }) => total + condition, 0);
 }
 
-function projectedSeaWar(state: RealmState, holdings: number, intel: CityIntel): RealmAction | undefined {
+function projectedSeaWar(state: RealmState, holdings: number, intel: CityIntel): Extract<RealmAction, { type: 'war' }> | undefined {
   if (state.botActions > 0 || state.round < 4 || holdings < 3) return;
   const ports = realmPorts(state, state.turn, true);
   let best: { score: number; target: number; breach: boolean } | undefined;
@@ -440,10 +426,10 @@ function projectedSeaWar(state: RealmState, holdings: number, intel: CityIntel):
         || !warAvailability(state.diplomacy, state.turn, target, true).ok) continue;
       const lower = distance(origin.dock, destination.dock) + HOSTILE_LANDING_COST - 8;
       if (lower > fleet.movement + 120) continue;
-      const breach = Boolean(getDiplomaticPair(state.diplomacy, state.turn, target)?.treaties.length);
+      const { breach, cost } = evaluateRealmWarCost(state, state.turn, target);
       const rival = realmFaction(state, target);
       const pressure = knownHoldings(intel, target) === 10 ? (rival?.streak ?? 0) * 15 : 0;
-      const base = 40 + (holdings >= 8 ? 20 : 10) + pressure - (breach ? 25 : 10);
+      const base = 40 + (holdings >= 8 ? 20 : 10) + pressure - cost;
       const defender = opponentFleetVisible(state, fleet, destination);
       const risk = !defender ? 10 : navalStrength(defender) > navalStrength(fleet) ? 25 : 0;
       if (base - risk - Math.ceil(lower / 25) * 5 <= (best?.score ?? 0)) continue;

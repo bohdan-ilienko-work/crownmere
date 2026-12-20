@@ -10,6 +10,7 @@ export interface Treaty {
   terminatesAfter?: number
   grantor?: number
   compactId?: string
+  noticeBy?: number
 }
 
 export interface DiplomaticPair {
@@ -65,6 +66,7 @@ export interface DiplomaticCompact {
   hostages?: number[]
   status: 'active' | 'fulfilled' | 'breached' | 'dissolved'
   endedRound?: number
+  termination?: { by: number; effectiveRound: number }
 }
 
 export interface DiplomacyState {
@@ -87,6 +89,7 @@ export interface DiplomacyDecision {
   war?: { from: number; to: number; broken: PeaceTreaty[] }
   peace?: { from: number; to: number }
   alliance?: 'available' | 'already-at-war' | 'war-protected'
+  termination?: { from: number; to: number; treaty: PeaceTreaty; effectiveRound: number; compactId?: string }
 }
 
 const denied = (reason: NonNullable<DiplomacyDecision['reason']>): DiplomacyDecision => ({ ok: false, reason })
@@ -150,7 +153,7 @@ export function recordDiplomaticEvent(state: DiplomacyState, kind: string, from:
 const memory = recordDiplomaticMemory
 const record = recordDiplomaticEvent
 
-function hasActiveCompact(state: DiplomacyState, from: number, to: number): boolean {
+export function hasActiveCompact(state: DiplomacyState, from: number, to: number): boolean {
   return state.compacts?.some(({ status, parties }) => status === 'active' && parties.includes(from) && parties.includes(to)) ?? false
 }
 
@@ -225,16 +228,29 @@ export function respondToAgreement(state: DiplomacyState, actor: number, id: str
   return { ok: true }
 }
 
-export function notifyTreatyTermination(state: DiplomacyState, from: number, to: number, kind: PeaceTreaty): DiplomacyDecision {
+export function treatyTerminationAvailability(state: DiplomacyState, from: number, to: number, kind: PeaceTreaty): DiplomacyDecision {
   if (state.pending || state.negotiation) return denied('pending')
   const pair = livePair(state, from, to)
   if (!pair) return denied('invalid-party')
   const treaty = pair.treaties.find((candidate) => candidate.kind === kind)
   if (!treaty) return denied('no-treaty')
-  if (treaty.terminatesAfter !== undefined) return denied('already-ending')
-  treaty.terminatesAfter = state.round + 1
-  record(state, 'termination', from, to, kind)
+  const compact = state.compacts?.find(({ id, status }) => id === treaty.compactId && status === 'active')
+  if (treaty.noticeBy !== undefined || compact?.termination || (treaty.terminatesAfter ?? Infinity) <= state.round + 1) return denied('already-ending')
   return { ok: true }
+}
+
+export function notifyTreatyTermination(state: DiplomacyState, from: number, to: number, kind: PeaceTreaty): DiplomacyDecision {
+  const available = treatyTerminationAvailability(state, from, to, kind)
+  if (!available.ok) return available
+  const treaty = getDiplomaticPair(state, from, to)!.treaties.find((candidate) => candidate.kind === kind)!
+  const compact = state.compacts?.find(({ id, status }) => id === treaty.compactId && status === 'active')
+  treaty.noticeBy = from
+  treaty.terminatesAfter = state.round + 1
+  const effectiveRound = treaty.terminatesAfter + 1
+  if (compact) compact.termination = { by: from, effectiveRound }
+  const id = record(state, 'termination', from, to, kind, compact?.id)
+  memory(state, id, to, from, 'broken-agreement', compact ? -12 : kind === 'alliance' ? -9 : -4, 5)
+  return { ok: true, termination: { from, to, treaty: kind, effectiveRound, ...(compact ? { compactId: compact.id } : {}) } }
 }
 
 export function warAvailability(state: DiplomacyState, from: number, to: number, confirmBreach = false): DiplomacyDecision {
@@ -254,6 +270,7 @@ function startWar(state: DiplomacyState, from: number, to: number, allowCall: bo
   const id = record(state, 'war', from, to)
   memory(state, `${id}/declaration`, to, from, 'declaration', -25, 6)
   if (broken.length || hasActiveCompact(state, from, to)) {
+    record(state, 'betrayal', from, to, undefined, id)
     memory(state, `${id}/broken`, to, from, 'broken-agreement', -30, 8)
     for (const observer of state.factionIds.filter((faction) => faction !== from && faction !== to)) {
       memory(state, `${id}/observer/${observer}`, observer, from, 'reputation', -10, 8)
@@ -295,10 +312,14 @@ export function answerAllianceCall(state: DiplomacyState, actor: number, id: str
   }
   state.pending = null
   const pair = getDiplomaticPair(state, call.defender, call.ally)!
+  const alliance = pair.treaties.find(({ kind }) => kind === 'alliance')
+  const compact = state.compacts?.find(({ id, status }) => id === alliance?.compactId && status === 'active')
   pair.treaties = pair.treaties.filter(({ kind }) => kind !== 'alliance')
-  const response = record(state, 'alliance-refusal', call.ally, call.defender, 'alliance')
+  if (compact) compact.termination = { by: call.ally, effectiveRound: state.round }
+  const response = record(state, 'alliance-refusal', call.ally, call.defender, 'alliance', compact?.id)
   memory(state, response, call.defender, call.ally, 'refusal', -35, 8)
-  return { ok: true }
+  return { ok: true, termination: { from: call.ally, to: call.defender, treaty: 'alliance', effectiveRound: state.round,
+    ...(compact ? { compactId: compact.id } : {}) } }
 }
 
 export function recordCapture(state: DiplomacyState, formerOwner: number | null, occupier: number, eventId: string) {

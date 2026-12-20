@@ -40,9 +40,9 @@ export function Button({ primary, className = "", children, ...props }: ButtonHT
   return <button type="button" className={`action realm-button ${primary ? "primary" : ""} ${className}`} {...props}>{children}</button>;
 }
 
-export function Dialog({ title, children, onClose, wide, compact, blocked, footer }: {
+export function Dialog({ title, children, onClose, wide, compact, blocked, footer, headerActions }: {
   title: string; children: ReactNode; onClose?: () => void; wide?: boolean; compact?: boolean; blocked?: boolean;
-  footer?: ReactNode;
+  footer?: ReactNode; headerActions?: ReactNode;
 }) {
   const element = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -56,6 +56,7 @@ export function Dialog({ title, children, onClose, wide, compact, blocked, foote
     <div className="dialog-card realm-dialog-card">
       <header className="realm-dialog-header">
         <h2>{title}</h2>
+        {headerActions && <div className="realm-dialog-header-actions">{headerActions}</div>}
         {!blocked && onClose && <button className="icon-button" title="Закрыть" aria-label="Закрыть" onClick={onClose}><Icon name="close" /></button>}
       </header>
       <div className="realm-dialog-body">{children}</div>
