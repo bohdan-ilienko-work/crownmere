@@ -3,6 +3,7 @@ import type { BattleWindow, Point } from './atlas';
 import { BATTLE_TICK_MS } from './battle';
 import type { BattleSide } from './battle';
 import { add, compareBattleIds, direction, distance, scale, subtract, tangent } from './battle-navigation';
+import { battleLineDeploymentZone, deploymentZoneFits } from './battle-deployment';
 import { footprintFits, footprintLineFits, nearbyBattlePoints } from './battle-placement';
 import { NAVAL_SHIPS } from './naval-navigation';
 import type { Ship } from './naval-navigation';
@@ -142,13 +143,21 @@ export function createNavalBattle(spec: NavalBattleSpec): NavalBattleState {
   return state;
 }
 
+export function navalDeploymentZone(spec: NavalBattleSpec, side: BattleSide): readonly Point[] {
+  return battleLineDeploymentZone(spec, spec.ships, side, NAVAL_CIRCLE_RADIUS + SHIP_RADIUS);
+}
+
 export function deployNavalShip(state: NavalBattleState, shipId: string, point: Point, terrain = navalTerrain(state.spec)): boolean {
   const ship = state.ships.find(({ id }) => id === shipId);
   if (!ship || ship.condition <= 0 || state.tick || state.result || !shipFits(state.spec, point, terrain)) return false;
+  const zone = navalDeploymentZone(state.spec, ship.side);
+  if (!deploymentZoneFits(zone, point, SHIP_RADIUS)) return false;
   const initial = state.spec.ships.find(({ id }) => id === shipId);
   if (!initial || state.ships.some((other) => other.id !== shipId && other.condition > 0
     && distance(point, other.position) < 2 * SHIP_RADIUS - EPSILON)) return false;
-  const fits = (position: Point) => distance(position, initial.position) <= EPSILON || shipFits(state.spec, position, terrain);
+  const staysInZone = deploymentZoneFits(zone, initial.position);
+  const fits = (position: Point) => distance(position, initial.position) <= EPSILON
+    || ((!staysInZone || deploymentZoneFits(zone, position)) && shipFits(state.spec, position, terrain));
   if (!footprintLineFits(initial.position, point, fits)) {
     const footprintTerrain = { costAt: (position: Point) => fits(position) ? terrain.costAt(position) : Infinity };
     if (!findNavalBattlePath(state.spec, initial.position, point, footprintTerrain, ship.shoalSpeed)) return false;

@@ -1,8 +1,9 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, battleConstructionQuote, BATTLE_TICK_MS, cityCount, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
-  deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
+  actRealm, advanceRealmBot, battleConstructionQuote, battleDeploymentZone, BATTLE_TICK_MS, cityCount, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
+  deployNavalShip, deploymentZoneFits, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalDeploymentZone, navalTerrain,
+  realmBattleTerrain, resetBattleDeployment, resetNavalDeployment,
   realmFactionIdentity, realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
@@ -77,6 +78,26 @@ function setupCombat(realm: RealmState): Combat | null {
   return match.kind === "land"
     ? { kind: "land", stage, auto: match.phase === "auto", state: createBattle(match.battle) }
     : { kind: "naval", stage, auto: match.phase === "auto", state: createNavalBattle(match.spec) };
+}
+
+function restoreSavedDeployment(combat: Combat | null): boolean {
+  if (!combat || combat.stage !== "deployment") return false;
+  const land = combat.kind === "land" ? combat.state : null;
+  const naval = combat.kind === "naval" ? combat.state : null;
+  const units = land?.units ?? naval?.ships ?? [];
+  const initial = land?.spec.units ?? naval?.spec.ships ?? [];
+  const zones = (["attacker", "defender"] as const).map((side) =>
+    land ? battleDeploymentZone(land.spec, side) : navalDeploymentZone(naval!.spec, side));
+  const invalid = units.some((unit) => {
+    if ("wallStationId" in unit && unit.wallStationId) return false;
+    const original = initial.find(({ id }) => id === unit.id)?.position;
+    const moved = original && (original[0] !== unit.position[0] || original[1] !== unit.position[1]);
+    return moved && !deploymentZoneFits(zones[unit.side === "attacker" ? 0 : 1], unit.position);
+  });
+  if (!invalid) return false;
+  if (combat.kind === "land") resetBattleDeployment(combat.state);
+  else resetNavalDeployment(combat.state);
+  return true;
 }
 
 function cloneView(snapshot: RealmSnapshot): RealmSnapshot {
@@ -483,12 +504,12 @@ export function useRealm(reducedMotion = false) {
       if (result.kind === "loaded") {
         const { value, time, recovered } = result.checkpoint;
         if (recovered && !recover) return "recovered";
+        const restoredDeployment = restoreSavedDeployment(value.combat);
         activate(value, time);
         rememberRecent(saveId);
-        if (recovered) {
-          revision.current++;
-          void checkpoint(value);
-        }
+        if (restoredDeployment) message("Восстановлена начальная расстановка. Теперь отряды можно ставить в своей зоне.", false);
+        if (recovered || restoredDeployment) revision.current++;
+        if (recovered) void checkpoint(value);
         return "loaded";
       }
       return result.kind === "empty" ? "missing" : result.kind;
@@ -531,6 +552,9 @@ export function useRealm(reducedMotion = false) {
       const state = current.current;
       const arena = state?.realm.pending;
       if (!state?.combat || state.combat.stage !== "deployment" || !arena) return false;
+      const side = state.realm.player === arena.attackerFaction ? "attacker" : "defender";
+      const forces = state.combat.kind === "land" ? state.combat.state.units : state.combat.state.ships;
+      if (!forces.some((unit) => unit.id === id && unit.side === side)) return false;
       const placed = state.combat.kind === "land" && arena.kind === "land"
         ? deployBattleUnit(state.combat.state, id, point, realmBattleTerrain(arena))
         : state.combat.kind === "naval" && arena.kind === "naval"

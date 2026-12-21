@@ -2,6 +2,7 @@ import { add, BATTLE_FRONT_GATE, battleGateStrength, battlePathCost, battleTrave
   battleWallSectionStrength, battleWidthClear, compareBattleIds, crossesWall, direction, distance, dot, findBattlePassageRoute, findBattleRoute, insideBattleCourt,
   scale, subtract, tangent } from './battle-navigation'
 import { footprintFits, footprintLineFits, nearbyBattlePoints } from './battle-placement'
+import { battleDeploymentZone, deploymentZoneFits } from './battle-deployment'
 import type { SettlementPlan } from './settlement-plan'
 import { unitExperience } from './unit-experience'
 
@@ -408,21 +409,15 @@ export function deployBattleUnit(state: BattleState, unitId: string, point: Batt
   if (post) return deployBattleWallUnit(state, unitId, post.id, terrain)
   const unit = state.units.find(({ id }) => id === unitId)
   if (!unit || !battleUnitCanReceiveOrders(unit) || state.tick || state.result || !formationFits(state, point, terrain)) return false
+  const zone = battleDeploymentZone(state.spec, unit.side)
+  if (!deploymentZoneFits(zone, point, formationRadius(state, point, terrain))) return false
   if (formationsOverlap(state, unit, point, terrain)) return false
   const original = state.spec.units.find(({ id }) => id === unitId)
   if (!original) return false
-  const gate = state.spec.gate
-  if (gate?.depth && state.gateStrength > 0 && !state.spec.siege?.walls?.length) {
-    const axis = direction(gate.position, gate.courtyard)
-    const insideCourt = (position: BattlePoint) => {
-      const local = subtract(position, gate.position)
-      const depth = dot(local, axis)
-      return depth > 0 && depth < gate.depth! && Math.abs(dot(local, tangent(axis))) < (gate.wallWidth ?? 64) / 2
-    }
-    if (insideCourt(original.position) !== insideCourt(point)) return false
-  }
   const routeState = unit.side === 'defender' ? friendlyDeploymentGates(state, original.position, point) : state
-  const fits = (position: BattlePoint) => distance(position, original.position) <= EPSILON || formationFits(routeState, position, terrain)
+  const staysInZone = deploymentZoneFits(zone, original.position)
+  const fits = (position: BattlePoint) => distance(position, original.position) <= EPSILON
+    || ((!staysInZone || deploymentZoneFits(zone, position)) && formationFits(routeState, position, terrain))
   if (crossesWall(routeState, original.position, point) || !footprintLineFits(original.position, point, fits)) {
     const footprintTerrain = { costAt: (position: BattlePoint) => fits(position) ? battleTravelCost(routeState, position, terrain) : Infinity }
     if (!findBattleRoute(routeState, original.position, point, footprintTerrain, 0)) return false

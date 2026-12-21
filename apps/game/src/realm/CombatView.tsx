@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import {
-  atlas, battleArcherInMelee, battleLadderQuote, battleUnitCanAct, battleUnitCanReceiveOrders, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS,
+  atlas, battleArcherInMelee, battleDeploymentZone, battleLadderQuote, battleUnitCanAct, battleUnitCanReceiveOrders, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS,
   BATTLE_ENGINEER_SUPPLIES, BATTLE_TICK_MS, COURTYARD_RADIUS, LAND_UNITS, landUnitCanAttackWallSection, landUnitCanClimb, landUnitIsCavalry,
-  NAVAL_SHIPS, settlementWallMaterial, settlementWallNames, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
+  deploymentZoneFits, navalDeploymentZone, NAVAL_SHIPS, settlementWallMaterial, settlementWallNames, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
 } from "@crownmere/simulation";
 import type {
   battleConstructionQuote, BattleOrder, BattleReinforcement, BattleSide, BattleSpec, BattleState, BattleUnit, BattleWindow,
@@ -12,7 +12,7 @@ import type {
 import { Icon } from "../icons";
 import { UnitPortrait } from "./UnitPortrait";
 import { Board } from "../view/Board";
-import type { BoardMarker, BoardSelection } from "../view/Board";
+import type { BoardDeploymentZone, BoardMarker, BoardSelection } from "../view/Board";
 import { Button, Crest, Dialog, factionColor, factionName } from "./ui";
 import { landUnitRole } from "./landUnitRoles";
 import { unitExperienceLabel } from "./unitExperienceLabel";
@@ -311,6 +311,21 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
   const deploying = combat.stage === "deployment";
   const water = combat.kind === "naval";
   const landBattle = combat.kind === "land" ? combat.state : undefined;
+  const landSpec = landBattle?.spec;
+  const navalSpec = combat.kind === "naval" ? combat.state.spec : undefined;
+  const deployment = useMemo(() => {
+    if (!deploying || combat.auto) return;
+    const zones = (["attacker", "defender"] as const).map((side) => ({
+      friendly: side === location.playerSide,
+      outline: landSpec ? battleDeploymentZone(landSpec, side) : navalDeploymentZone(navalSpec!, side),
+    }));
+    return {
+      friendly: zones.find(({ friendly }) => friendly)!.outline,
+      onBoard: zones.map(({ friendly, outline }): BoardDeploymentZone => ({
+        friendly, outline: outline.map((point) => tacticalToWorld(point, field)),
+      })),
+    };
+  }, [combat.auto, deploying, field, landSpec, location.playerSide, navalSpec]);
   const settlement = landBattle?.spec.settlement;
   const naturalRelief = landBattle?.spec.naturalRelief;
   const fieldCamp = landBattle?.spec.fieldCamp;
@@ -491,6 +506,14 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     if (accepted) setTool(null);
   }
 
+  function deployAt(id: string, point: Point) {
+    const accepted = controls.deploy(id, point);
+    controls.message(accepted ? "Расстановка подтверждена." : deployment && !deploymentZoneFits(deployment.friendly, point)
+      ? "Ставьте войска только в своей зоне расстановки." : "Не хватает места или нет прохода к этой точке.", accepted);
+    if (accepted) setTool(null);
+    return accepted;
+  }
+
   function mapSelect({ point, markerId, wallPoint, wallId, towerId }: BoardSelection) {
     if (combat.auto) return;
     const hit = units.find((unit) => unit.id === markerId);
@@ -520,9 +543,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     } else if (wallPoint && landBattle && canTapWall && (tool === null || tool === "deploy")) {
       manWall(nearestBattleWallPosts(landBattle, siegeSites, worldToTactical(wallPoint, field)));
     } else if (deploying && selected && (tool === "deploy" || !water && !markerId)) {
-      const accepted = controls.deploy(selected.id, tactical);
-      controls.message(accepted ? "Расстановка подтверждена." : "Не хватает места или нет прохода к этой точке.", accepted);
-      if (accepted) setTool(null);
+      deployAt(selected.id, tactical);
     } else if (tool === "move") {
       order({ type: "move", to: tactical });
     } else if (!deploying && !ownDefender && markerId === "combat-gate" && gateStrength !== 0) {
@@ -551,7 +572,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
   function arm(next: OrderTool) {
     setTool(next);
     controls.message(next === "move" ? "Коснитесь точки назначения."
-      : next === "deploy" ? canTapWall ? "Выберите место на земле или коснитесь стены." : "Выберите свободное место на доступной местности."
+      : next === "deploy" ? canTapWall ? "Выберите место в своей зоне или коснитесь стены." : "Выберите свободное место в зелёной зоне."
         : next === "stakes" || next === "earthwork" ? "Коснитесь свободного места рядом с инженерами." : "Выберите цель.");
   }
 
@@ -598,16 +619,14 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
         bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
         markers={markers} settlement={settlement} wallSectionStrengths={landBattle?.wallSectionStrengths} towerStrengths={landBattle?.towerStrengths}
         naturalRelief={naturalRelief} fieldCamp={fieldCamp}
-        route={planned} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
+        route={planned} deploymentZones={deployment?.onBoard} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
         renderProfile={highQuality ? "high" : "basic"} adaptiveQuality
         pickMode={combat.auto ? "none" : tool === "move" || (tool === "deploy" && !canTapWall) || (buildTool && engineer) ? "point"
           : tool === "attack" && (water || ownDefender) ? "target" : siegeAttackers.length ? "siege" : !water ? "direct" : "markers"}
         dragDeployment={deploying && tool === "deploy"}
         onDeploy={deploying && tool === "deploy" && !combat.auto ? ({ markerId, point }) => {
           if (!markerId || !living.some(({ id }) => id === markerId)) return;
-          const placed = controls.deploy(markerId, worldToTactical(point, field));
-          if (placed) { setPicked([markerId]); setTool(null); }
-          controls.message(placed ? "Расстановка подтверждена." : "Не хватает места или нет прохода к этой точке.", placed);
+          if (deployAt(markerId, worldToTactical(point, field))) setPicked([markerId]);
         } : undefined} />
     </div>
     {tutorialHint && <aside className="realm-hint realm-battle-hint">

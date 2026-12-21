@@ -8,10 +8,11 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
-import { atlas, clipLineToWindow, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, planTacticalCamp, settlementElevation,
+import { atlas, clipLineToWindow, deploymentZoneFits, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, planTacticalCamp, settlementElevation,
   settlementObstructs, waterCost, whiteBraidCampCity,
   type BattleSpec, type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
+import { drawDeploymentZones, type BoardDeploymentZone } from './deployment-zones';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
 import { CampaignRoutes, type BoardMarchLeg, type BoardTradeRoute } from './map-routes';
@@ -20,7 +21,7 @@ import { battleBackdrop, boardSurfaceHeight, drawCampaignCities, drawOwnership, 
 import { WorldFog, type FogArea } from './Fog';
 import { tacticalRelief } from './tactical-relief';
 
-export type { BoardBounds, BoardMarker, BoardMarchLeg, BoardTradeRoute, CampaignCityProfile };
+export type { BoardBounds, BoardDeploymentZone, BoardMarker, BoardMarchLeg, BoardTradeRoute, CampaignCityProfile };
 
 export interface BoardSelection {
   point: Point;
@@ -48,6 +49,7 @@ export interface BoardProps {
   towerStrengths?: Readonly<Record<string, number>>;
   naturalRelief?: boolean;
   fieldCamp?: BattleSpec['fieldCamp'];
+  deploymentZones?: readonly BoardDeploymentZone[];
   cityProfiles?: readonly CampaignCityProfile[];
   route?: readonly Point[];
   ownership?: readonly ProvinceColor[];
@@ -206,6 +208,9 @@ class BoardView {
   private ownershipOverlay?: ReturnType<typeof drawOwnership>;
   private ownershipMaterial?: ReturnType<typeof boardMaterial>;
   private ownershipKey?: string;
+  private deploymentZones?: readonly BoardDeploymentZone[];
+  private deploymentOverlay?: ReturnType<typeof drawDeploymentZones>;
+  private deploymentKey?: string;
   private height = 1;
   private width = 1;
   private worldWidth = 240;
@@ -391,6 +396,21 @@ class BoardView {
         this.ownershipMaterial.disableDepthWrite = true;
       }
       this.ownershipOverlay = drawOwnership(this.scene, this.ownershipMaterial, this.bounds, ownership);
+    }
+    this.invalidate();
+  }
+
+  setDeploymentZones(zones?: readonly BoardDeploymentZone[]) {
+    const key = zones?.length ? JSON.stringify(zones) : undefined;
+    if (key === this.deploymentKey) return;
+    this.deploymentZones = zones;
+    this.deploymentKey = key;
+    this.deploymentOverlay?.dispose(false, true);
+    this.deploymentOverlay = undefined;
+    if (key && zones) {
+      const naval = this.markers.some(({ kind, side }) => kind === 'fleet' && Boolean(side));
+      this.deploymentOverlay = drawDeploymentZones(this.scene, this.bounds, zones, this.groundHeight, (point) =>
+        Number.isFinite(naval ? waterCost(point) : landCost(point)) && (!this.settlement || !settlementObstructs(this.settlement, point)));
     }
     this.invalidate();
   }
@@ -989,7 +1009,8 @@ class BoardView {
       const world = this.worldAt(point, true);
       const naval = this.markers.find(({ id }) => id === this.drag?.formation)?.kind === 'fleet';
       this.actors.setDeploymentGhost(world, isWithin(world, this.bounds) && Number.isFinite(naval ? waterCost(world) : landCost(world))
-        && (!this.settlement || !settlementObstructs(this.settlement, world)));
+        && (!this.settlement || !settlementObstructs(this.settlement, world))
+        && (!this.deploymentZones || this.deploymentZones.some((zone) => zone.friendly && deploymentZoneFits(zone.outline, world))));
       this.invalidate();
       return;
     }
@@ -1113,7 +1134,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp, deploymentZones, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
@@ -1192,6 +1213,10 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   useLayoutEffect(() => {
     view.current?.setData(localMarkers, route, paused, wallSectionStrengths, towerStrengths);
   }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp]);
+
+  useLayoutEffect(() => {
+    view.current?.setDeploymentZones(deploymentZones);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, deploymentZones]);
 
   useLayoutEffect(() => {
     view.current?.setCampaignRoutes(tradeRoutes, selectedTradeRoute, marchLegs, pickTradeRoutes);

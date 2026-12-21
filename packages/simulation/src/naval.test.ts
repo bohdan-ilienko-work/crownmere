@@ -36,15 +36,18 @@ function fleet(id: string, faction: number, position: Point, types: ShipKind[] =
 }
 
 describe('naval battles', () => {
-  it('deploys across open water but rejects intersecting hulls and an isolated basin', () => {
+  it('deploys in its own waters but rejects the neutral circle, enemy waters and isolated basins', () => {
     const state = createNavalBattle(battle([
-      ship('a', 'attacker', 'boat', [155, 160]), ship('z', 'defender', 'barge', [310, 160]),
+      ship('a', 'attacker', 'boat', [155, 160]), ship('b', 'attacker', 'boat', [195, 160]),
+      ship('z', 'defender', 'barge', [310, 160]),
     ]));
-    expect(deployNavalShip(state, 'a', [335, 120], openWater)).toBe(true);
-    expect(deployNavalShip(state, 'a', [311, 160], openWater)).toBe(false);
+    expect(deployNavalShip(state, 'a', [200, 120], openWater)).toBe(true);
+    expect(deployNavalShip(state, 'a', [195, 161], openWater)).toBe(false);
+    expect(deployNavalShip(state, 'a', [240, 180], openWater)).toBe(false);
+    expect(deployNavalShip(state, 'a', [335, 110], openWater)).toBe(false);
     expect(deployNavalShip(state, 'a', [1, 120], openWater)).toBe(false);
-    const separated = { costAt: ([x]: Point) => x >= 218 && x <= 228 ? Infinity : 1 };
-    expect(deployNavalShip(state, 'a', [335, 110], separated)).toBe(false);
+    const separated = { costAt: ([x]: Point) => x >= 174 && x <= 184 ? Infinity : 1 };
+    expect(deployNavalShip(state, 'a', [200, 110], separated)).toBe(false);
     resetNavalDeployment(state);
     expect(state.ships[0].position).toEqual([155, 160]);
     advance(state, 1);

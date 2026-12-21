@@ -133,30 +133,40 @@ describe('land combat', () => {
     expect(state.result).toMatchObject({ winner: 'defender', reason: 'attacker-routed', tick: 3600, units: { frogs: 91, carps: 91 } })
   })
 
-  it('deploys across the field while rejecting overlap, an invalid footprint and a disconnected bank', () => {
+  it('deploys on its own side but rejects the neutral ground, enemy rear and disconnected land', () => {
     const state = createBattle(field([
       { id: 'frogs', side: 'attacker', kind: 'L', strength: 100, position: [28, 70] },
+      { id: 'spears', side: 'attacker', kind: 'P', strength: 100, position: [70, 70] },
       { id: 'carps', side: 'defender', kind: 'P', strength: 100, position: [190, 70] },
     ]))
-    expect(deployBattleUnit(state, 'frogs', [190, 30])).toBe(true)
-    expect(deployBattleUnit(state, 'frogs', [190, 66])).toBe(false)
+    expect(deployBattleUnit(state, 'frogs', [70, 30])).toBe(true)
+    expect(deployBattleUnit(state, 'frogs', [190, 30])).toBe(false)
+    expect(deployBattleUnit(state, 'frogs', [110, 30])).toBe(false)
+    expect(deployBattleUnit(state, 'carps', [110, 110])).toBe(false)
+    expect(deployBattleUnit(state, 'carps', [180, 110])).toBe(true)
+    expect(deployBattleUnit(state, 'frogs', [80, 30])).toBe(false)
+    expect(deployBattleUnit(state, 'frogs', [70, 66])).toBe(false)
     expect(deployBattleUnit(state, 'frogs', [0.5, 33])).toBe(false)
-    const river: BattleTerrain = { costAt: ([x]) => x >= 102 && x <= 116 ? Infinity : 1 }
-    expect(deployBattleUnit(state, 'frogs', [180, 90], river)).toBe(false)
-    expect(state.units[0].position).toEqual([190, 30])
+    const river: BattleTerrain = { costAt: ([x]) => x >= 50 && x <= 61 ? Infinity : 1 }
+    expect(deployBattleUnit(state, 'frogs', [70, 90], river)).toBe(false)
+    expect(state.units[0].position).toEqual([70, 30])
     resetBattleDeployment(state)
     expect(state.units[0].position).toEqual([28, 70])
     stepBattle(state)
     expect(deployBattleUnit(state, 'frogs', [25, 30])).toBe(false)
+    expect(issueBattleOrder(state, 'frogs', { type: 'move', to: [110, 30] })).toBe(true)
   })
 
-  it('permits placements anywhere reachable outside an intact wall but rejects its courtyard', () => {
+  it('keeps the defending garrison inside and the attacker on its approach even with open gates', () => {
     const state = createBattle(gateBattle([
       { id: 'frogs', side: 'attacker', kind: 'L', strength: 100, position: [45, 70] },
       { id: 'guard', side: 'defender', kind: 'P', strength: 100, position: [132, 70] },
-    ]))
-    expect(deployBattleUnit(state, 'frogs', [152, 100])).toBe(true)
+    ], 0))
+    expect(deployBattleUnit(state, 'frogs', [95, 100])).toBe(true)
+    expect(deployBattleUnit(state, 'frogs', [152, 100])).toBe(false)
     expect(deployBattleUnit(state, 'frogs', [130, 58])).toBe(false)
+    expect(deployBattleUnit(state, 'guard', [103, 70])).toBe(false)
+    expect(deployBattleUnit(state, 'guard', [136, 58])).toBe(true)
   })
 
   it('waits at a crowded crossing and resumes without replacing the order', () => {
@@ -235,16 +245,16 @@ describe('woodland tactics', () => {
       { id: 'horse', side: 'attacker', kind: 'R', strength: 100, position: [83, 72] },
       { id: 'bow', side: 'defender', kind: 'B', strength: 100, position: [105, 52] },
     ]))
-    const [hidden, horse] = state.units
+    const [hidden, horse, bow] = state.units
     expect(battleUnitVisibleTo(state, hidden, 'attacker', terrain)).toBe(true)
     expect(battleUnitVisibleTo(state, horse, 'defender', terrain)).toBe(true)
     expect(battleUnitVisibleTo(state, hidden, 'defender', terrain)).toBe(false)
     expect(issueBattleOrder(state, 'bow', { type: 'attack', targetId: 'hidden' }, terrain)).toBe(false)
 
-    expect(deployBattleUnit(state, 'bow', [95, 52], terrain)).toBe(true)
+    bow.position = [95, 52]
     expect(battleUnitVisibleTo(state, hidden, 'defender', terrain)).toBe(true)
     expect(battleUnitVisibleTo(state, hidden, 'defender', { ...terrain, blocksSight: () => true })).toBe(false)
-    expect(deployBattleUnit(state, 'bow', [105, 52], terrain)).toBe(true)
+    bow.position = [105, 52]
 
     expect(issueBattleOrder(state, 'hidden', { type: 'move', to: [85, 52] }, terrain)).toBe(true)
     advance(state, 1, terrain)

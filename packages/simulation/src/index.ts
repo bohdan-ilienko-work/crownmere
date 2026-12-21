@@ -1,5 +1,6 @@
 export * from "./atlas";
 export * from "./battle";
+export { battleDeploymentZone, deploymentZoneFits } from "./battle-deployment";
 export * from "./unit-experience";
 export * from "./campaign";
 export * from "./diplomacy";
