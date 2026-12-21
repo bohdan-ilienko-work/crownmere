@@ -43,6 +43,7 @@
   display: grid;
   grid-template-columns: repeat(var(--fr-columns), minmax(0, 1fr));
   grid-auto-rows: var(--fr-row-height);
+  touch-action: pan-y;
 }
 .fr-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .fr-muted-lines { opacity: .29; }
@@ -74,6 +75,7 @@
 .foreign-relations .fr-node[data-related=true] {
   border-color: color-mix(in srgb, var(--fr-bond) 72%, #6c5840);
 }
+.foreign-relations .fr-node[data-link-party=true] { border-color: var(--fr-bond); }
 .foreign-relations .fr-node[aria-pressed=true] {
   border-color: #ffd68d;
   background: #5b4427;
@@ -121,22 +123,66 @@
 .fr-dossier header, .fr-dossier header button, .fr-dossier .fr-open { display: flex; gap: 6px; justify-content: space-between; align-items: center; }
 .fr-dossier header { border-bottom: 1px solid #937850; }
 .fr-dossier header h3 { font: 650 18px Literata, Georgia, serif; margin: 0; }
+.fr-dossier header h3:focus { outline: none; }
 .fr-dossier header button { min-height: 44px; font-weight: 600; color: #e3bd7b; padding-inline: 4px; }
-.fr-list, .fr-log { flex: 1; overflow: auto; overscroll-behavior: contain; }
-.fr-list button {
+.fr-list, .fr-log, .fr-relation-detail, .fr-line-choices { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.fr-neighbor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  border-bottom: 1px solid #886d494f;
+}
+.foreign-relations .fr-neighbor-main {
   display: grid;
   align-items: center;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
   gap: 7px;
   width: 100%;
-  border-bottom: 1px solid #886d494f;
   padding: 5px 3px;
   min-height: 44px;
 }
+.fr-inspect-link { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+.fr-inspect-link svg { width: 18px; height: 18px; }
 .fr-list .envoy-portrait { width: 30px; border-radius: 50%; }
 .fr-list strong, .fr-list span { overflow-wrap: anywhere; }
 .fr-list button > span:not(.envoy-portrait) { max-width: 145px; text-align: right; }
 .fr-list button:active, .fr-list button:hover { background: #d7ae5d14; }
+.fr-relation-detail, .fr-line-choices { scrollbar-width: thin; scrollbar-color: #9c7d52 #242019; }
+.fr-pair-banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 8px 4px 7px;
+  background: #47372345;
+  border-bottom: 1px solid #886d495e;
+}
+.fr-pair-banner > div { display: grid; justify-items: center; gap: 3px; text-align: center; overflow-wrap: anywhere; }
+.fr-pair-banner .envoy-portrait { width: 32px; border-radius: 50%; box-shadow: 0 0 0 1px #a1895d; }
+.fr-pair-banner > svg { width: 18px; height: 18px; }
+.fr-pair-status { padding: 6px 6px 5px; }
+.fr-pair-status > strong { color: #dfc79c; }
+.fr-pair-status[data-status=war] > strong { color: #fc856b; }
+.fr-pair-status[data-status=truce] > strong { color: #a7cff7; }
+.fr-pair-status p, .fr-terms p { margin: 3px 0 0; line-height: 1.35; }
+.fr-terms { list-style: none; margin: 0; padding: 0 3px 3px; display: grid; gap: 4px; }
+.fr-terms li { padding: 6px; border: 1px solid #a68a573f; background: #3b302252; }
+.fr-terms li > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 6px; }
+.fr-terms li b { color: #f2cb87; font-size: calc(var(--realm-label) - 1px); }
+.fr-terms li small { display: block; margin-top: 3px; color: #c9b48e; }
+.foreign-relations .fr-line-choices button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 7px;
+  text-align: start;
+  border-bottom: 1px solid #886d494f;
+}
+.fr-line-choices button:is(:hover, :focus-visible) { background: #d7ae5d14; }
+.fr-line-choices svg { width: 18px; height: 18px; flex: none; }
+.fr-line-choices strong, .fr-line-choices small { display: block; }
+.fr-line-choices small { color: #c9b48e; }
 .fr-dossier .fr-open {
   min-height: 44px;
   justify-content: center;
@@ -153,5 +199,5 @@
   .foreign-relations { grid-template-columns: minmax(0, 1fr); height: auto; }
   .fr-map { height: clamp(237px, 39dvh, 345px); }
   .fr-dossier { padding-left: 0; }
-  .fr-list, .fr-log { flex: auto; max-height: 232px; }
+  .fr-list, .fr-log, .fr-relation-detail, .fr-line-choices { flex: auto; max-height: 248px; }
 }
