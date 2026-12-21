@@ -91,10 +91,22 @@ class PavementFootprints {
 export function settlementPaving(plan: SettlementPlan): SettlementPaving {
   const cached = pavingByPlan.get(plan);
   if (cached) return cached;
-  const approaches = plan.siege?.entries.filter(({ kind }) => kind === 'gate').map((entry) => ({
-    centerline: [...entry.approach, entry.outside, entry.position, entry.inside], width: entry.openingWidth * 0.79,
-  })) ?? [];
-  const lanes = [...plan.lanes, ...approaches].sort((a, b) => b.width - a.width);
+  const gates = plan.siege?.entries.filter(({ kind }) => kind === 'gate') ?? [];
+  const outerGate = gates.find(({ id }) => id === 'gate-front');
+  const wardSquare = gates.find(({ id }) => id === 'gate-inner-front')?.outside;
+  // The paths that flank the avenue reserve space in the ward layout. Leave this
+  // space open and pave the avenue itself, including in stored settlement plans.
+  const streets = outerGate && wardSquare ? plan.lanes.filter(({ centerline, width }) =>
+    width !== 1.6 || centerline.length !== 4
+    || distance(centerline[0], outerGate.inside) > 0.8
+    || distance(centerline[3], wardSquare) > 0.05) : plan.lanes;
+  const approaches = gates.flatMap(({ id, approach, outside, position, inside, openingWidth }) => {
+    const threshold = { centerline: [outside, position, inside], width: openingWidth * 0.79 };
+    if (id === 'gate-inner-front') return [threshold];
+    if (id === 'gate-front') return [{ ...threshold, centerline: [...approach, position, inside] }];
+    return [threshold, { centerline: approach, width: 1.15 }];
+  });
+  const lanes = [...streets, ...approaches].sort((a, b) => b.width - a.width);
   const covered = new PavementFootprints();
   for (const crossing of crossings) if (distance(plan.gate, crossing.center) < 120) {
     const outline = crossingOutline(crossing);
@@ -107,7 +119,7 @@ export function settlementPaving(plan: SettlementPlan): SettlementPaving {
   for (const { centerline, width } of lanes) {
     const stone = width > 1.28;
     const center = stone ? '#C7B38F' : '#B19A75';
-    const ballast = stone ? '#A8906D' : '#9A805D';
+    const ballast = stone ? '#B5A07D' : '#A08965';
     for (let index = 1; index < centerline.length; index += 1) {
       const [from, to] = [centerline[index - 1], centerline[index]];
       const length = distance(from, to);
@@ -120,10 +132,10 @@ export function settlementPaving(plan: SettlementPlan): SettlementPaving {
       for (let row = 0; row < courses; row += 1) {
         const start = row * length / courses;
         const end = (row + 1) * length / courses;
-        const joint = row % 2 ? [-0.5, -0.44, -0.16, 0.14, 0.44, 0.5] : [-0.5, -0.44, -0.12, 0.20, 0.44, 0.5];
+        const joint = row % 2 ? [-0.5, -0.47, -0.16, 0.14, 0.47, 0.5] : [-0.5, -0.47, -0.12, 0.20, 0.47, 0.5];
         for (let tile = 1; tile < joint.length; tile += 1) {
           const margin = tile === 1 || tile === joint.length - 1;
-          const tone = margin ? 1 : 0.935 + ((row * 3 + tile * 7 + index * 2) % 7) * (stone ? 0.017 : 0.011);
+          const tone = margin ? 1 : 0.965 + ((row * 3 + tile * 5 + index * 2) % 7) * (stone ? 0.011 : 0.008);
           fill(band(start, end, joint[tile - 1], joint[tile]), margin ? ballast : center, tone);
         }
       }
