@@ -1,6 +1,6 @@
 import { atlas, imperialCapitalId, landCost, provinceSpecialty, settlementLaneAt, settlementObstructs, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Surface, distance, offset, rng, tint } from './geometry';
-import { drawBeetle, drawIndustry, type WardIndustry, type WardPlot } from './settlement-wards';
+import { drawBeetle, drawIndustry, isTrainingWard, trainingWardColors, type WardIndustry, type WardPlot } from './settlement-wards';
 
 type Building = SettlementPlan['buildings'][number];
 type Plot = WardPlot;
@@ -108,7 +108,7 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
 
   const craft = kind === 'industry' ? uniqueIndustries[plan.unique?.kind ?? role ?? '']
     : kind === 'works' ? provinceSpecialty(plan.cityId).commodity
-      : kind === 'forge' || kind === 'workshop' || kind === 'barracks' ? kind : undefined;
+      : kind === 'forge' || kind === 'workshop' || isTrainingWard(kind) ? kind : undefined;
   if (craft) {
     drawIndustry(surface, plot, base, height, craft, positionInQuarter, rank);
     return;
@@ -511,9 +511,11 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
   const resource = provinceSpecialty(plan.cityId).commodity;
   const industryPaving: Record<WardIndustry, string> = {
     food: '#B7A37B', timber: '#A78A63', stone: '#ACAA94', iron: '#A38974', forge: '#A59281', workshop: '#AA987B',
-    barracks: '#B4A17E', shipyard: '#9C9781', saltworks: '#ACB4A4',
+    barracks: trainingWardColors.barracks.yard, 'sword-school': trainingWardColors['sword-school'].yard,
+    'spear-school': trainingWardColors['spear-school'].yard, shipyard: '#9C9781', saltworks: '#ACB4A4',
   };
   const wardPaving = { works: industryPaving[resource], forge: industryPaving.forge, barracks: industryPaving.barracks, stables: '#B6A478',
+    'sword-school': industryPaving['sword-school'], 'spear-school': industryPaving['spear-school'],
     workshop: industryPaving.workshop, walls: '#AB9978' };
   for (const neighborhood of plan.neighborhoods ?? []) {
     drawNeighborhood(terrain, plan, neighborhood);
@@ -528,7 +530,14 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
       pavedYard(terrain, district.yard, plan.facing, 0.080, tint(paving, 1.06));
       terrain.ribbon([...district.yard, district.yard[0]], 0.12, 0.084, '#948060');
     }
-    if (yard) markQuarter(terrain, yard, district.kind === 'barracks' || district.kind === 'forge' ? '#9D624B' : '#987F50', district.rank);
+    const training = isTrainingWard(district.kind) ? trainingWardColors[district.kind] : undefined;
+    if (yard) {
+      markQuarter(terrain, yard, training?.roof ?? (district.kind === 'forge' ? '#9D624B' : '#987F50'), district.rank);
+      if (training && yard.width >= 1.4 && yard.depth >= 1.6) {
+        const offsets = district.rank > 1 ? [-0.29, 0, 0.29] : [-0.20, 0.20];
+        for (const x of offsets) terrain.ribbon([yard.at(x, -0.29), yard.at(x, 0.29)], 0.048, 0.089, training.trim);
+      }
+    }
     for (const [index, paddock] of (district.paddocks ?? []).entries()) {
       pavedYard(terrain, paddock, plan.facing, 0.086, '#9C995F', 1.1);
       drawPaddock(terrain, wardPlot(paddock), district.rank, index);

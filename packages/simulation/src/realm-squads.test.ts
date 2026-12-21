@@ -44,10 +44,13 @@ describe('separate strategic squads', () => {
     expect(remaining).toMatchObject({ commanderId: originalCommander, units: [{ id: 'scenario-reinforcement', strength: 75 }], cityId: city });
     expect(remaining.movement + charged).toBeCloseTo(source.movement);
     const secondTown = state.cities.find(({ owner, id }) => owner === state.player && id !== city)!;
-    state = commit(state, { type: 'recruit', cityId: secondTown.id, kind: 'L' });
+    state = commit(state, { type: 'recruit', cityId: secondTown.id, kind: 'M' });
+    expect(state.armies.filter(({ faction }) => faction === state.player)).toHaveLength(5);
+    do state = commit(state, { type: 'end-turn' }); while (state.turn !== state.player);
     const owned = state.armies.filter(({ faction }) => faction === state.player);
     expect(owned).toHaveLength(6);
-    expect(new Set(owned.map(({ commanderId }) => commanderId)).size).toBe(6);
+    expect(owned.filter(({ commanderId }) => commanderId).map(({ id }) => id)).toEqual([source.id]);
+    expect(state.heroes.heroes.filter(hero => hero.profession === 'general' && hero.factionId === source.faction)).toHaveLength(1);
 
     const invalid = actRealm(state, { type: 'march-unit', armyId: source.id, unitId: selected[0].id, target: roadPoint(city, 11) });
     expect(invalid.error).toBeDefined();

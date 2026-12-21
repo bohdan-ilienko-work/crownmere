@@ -73,6 +73,8 @@ describe('settlement district levels', () => {
     expect(cityMarketLevel(harbor)).toBe(1);
     expect(commodityTradeQuote(state, offer)).toMatchObject({ amount: 5, payment: 15 });
     expect(beginCityProject(state, harbor.id, { kind: 'market' })).toBeUndefined();
+    expect(advanceCityProject(harbor)).toBeUndefined();
+    expect(advanceCityProject(harbor)).toBeUndefined();
     expect(advanceCityProject(harbor)?.target).toBe(2);
     expect(cityCommodityPackage(harbor)).toBe(7);
     expect(commodityTradeQuote(state, offer)).toMatchObject({ amount: 7, payment: 21, shipping: 2 });
@@ -137,6 +139,7 @@ describe('settlement district levels', () => {
     expect(cityUniqueDistrict(farm).level).toBe(0);
     expect(beginCityProject(state, farm.id, { kind: 'market' })).toContain('уже идёт');
     const restored = city(JSON.parse(JSON.stringify(state)), farm.id);
+    expect(advanceCityProject(restored)).toBeUndefined();
     expect(advanceCityProject(restored)).toMatchObject({ request, target: 1 });
     expect(cityHarvest(restored)).toBe(harvest + 4);
     expect(cityProjectQuote(restored, request)).toMatchObject({ target: 2, reason: 'Нужен уровень города 3.' });

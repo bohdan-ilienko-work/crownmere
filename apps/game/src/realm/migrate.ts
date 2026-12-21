@@ -8,14 +8,14 @@ import type { Point, RealmState } from "@crownmere/simulation";
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 export function migrateCampaignRealm(snapshot: RealmState, previousMap: string, previousRules: number): RealmState | null {
-  const landChanged = previousMap !== worldTerrainVersion;
-  const hasArchipelagoCoasts = [4, 5, 6].some((edition) => previousMap === `${atlas.version}-archipelago-${edition}`);
+  const landChanged = previousMap !== worldTerrainVersion && previousMap !== `${atlas.version}-archipelago-7`;
+  const hasArchipelagoCoasts = [4, 5, 6, 7].some((edition) => previousMap === `${atlas.version}-archipelago-${edition}`);
   const shiftedCoasts = landChanged && !hasArchipelagoCoasts;
   const sameAtlas = previousMap === worldTerrainVersion || previousMap === `${atlas.version}-open-sea-3`
     || hasArchipelagoCoasts
     || previousMap === "crownmere-atlas-v1" || previousMap === String(atlas.version)
     || previousMap.startsWith(`${atlas.version}-relief-`) || previousMap.startsWith(`${atlas.version}-continents-`);
-  if (!sameAtlas || previousRules > 3 || snapshot.pending) return null;
+  if (!sameAtlas || previousRules > 4 || (snapshot.pending && landChanged)) return null;
 
   const realm: RealmState = JSON.parse(JSON.stringify(snapshot));
   const cityIds = new Set(realm.cities.map(({ id }) => id));
@@ -104,6 +104,14 @@ export function migrateCampaignRealm(snapshot: RealmState, previousMap: string, 
   }
 
   const upgraded = migrateRealmDevelopment(realm);
+  if (previousRules < 4 && !upgraded.tutorial) {
+    for (const city of upgraded.cities) {
+      const districts = city.development?.districts;
+      if (!districts || !cityIds.has(city.id)) continue;
+      if (districts.forge || districts.barracks) districts["sword-school"] ??= districts.forge ? 2 : 1;
+      if (districts.barracks) districts["spear-school"] ??= 1;
+    }
+  }
   const needsAgents = !upgraded.agents;
   seedRealmAgents(upgraded);
   if (needsAgents && upgraded.phase === "orders") {

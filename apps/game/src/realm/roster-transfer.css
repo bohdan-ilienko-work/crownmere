@@ -1,0 +1,65 @@
+.realm-roster .roster-unit-card { min-width: 0; align-items: flex-start; }
+.roster-unit-card > .tactical-unit-avatar, .roster-unit-card > svg { margin-block-start: 2px; }
+.roster-unit-info { min-width: 0; }
+.roster-unit-name { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
+.roster-unit-name > small { flex: 0 0 auto; color: var(--campaign-muted, #b9a98e); }
+.roster-unit-experience { display: grid; gap: 1px; color: var(--campaign-muted, #b9a98e); font-size: .73rem; line-height: 1.26; }
+.roster-unit-experience b { color: var(--campaign-ink, #f1e5cc); }
+
+.roster-transfer {
+  min-inline-size: 0;
+  margin: 12px 0 0;
+  padding: 7px;
+  border: 1px solid var(--campaign-line, #776044);
+  color: var(--campaign-ink, #f1e5cc);
+  background: var(--campaign-panel, #201e1a);
+}
+
+.roster-transfer legend {
+  padding: 0 5px;
+  color: var(--campaign-gold, #d5ad68);
+  font: 600 .86rem Literata, Georgia, serif;
+}
+
+.roster-transfer-main { display: grid; grid-template-columns: minmax(0, 1fr) min(39%, 172px); gap: 6px; }
+.roster-transfer-main > .realm-button { height: 100%; }
+.roster-transfer .roster-transfer-pick,
+.roster-transfer-list button {
+  display: grid;
+  min-width: 0;
+  min-height: max(44px, var(--target, 44px));
+  grid-template-columns: 19px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--campaign-line, #776044);
+  border-radius: 2px;
+  color: inherit;
+  background: #312a20;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.roster-transfer button > svg { width: 17px; height: 17px; color: var(--campaign-gold, #d5ad68); }
+.roster-transfer .roster-transfer-chevron { transform: rotate(90deg); }
+.roster-transfer-pick[aria-expanded=true] .roster-transfer-chevron { transform: rotate(-90deg); }
+.roster-transfer button > span:not(.crest) { min-width: 0; }
+.roster-transfer strong, .roster-transfer small { display: block; overflow-wrap: anywhere; }
+.roster-transfer strong { font-size: .83rem; }
+.roster-transfer small { margin-top: 2px; color: var(--campaign-muted, #b9a98e); font-size: .72rem; }
+.roster-transfer-list:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 186px), 1fr));
+  gap: 5px;
+  max-block-size: min(33dvh, 204px);
+  overflow: auto;
+  scrollbar-color: var(--campaign-line, #776044) transparent;
+  overscroll-behavior: contain;
+  margin-top: 6px;
+}
+
+.roster-transfer-list button[aria-pressed=true] { border-color: var(--campaign-gold, #d5ad68); background: #483421; }
+.roster-transfer-list button[data-unavailable=true] small { color: #d1a291; }
+.roster-transfer button:focus-visible { outline: 2px solid #e8c48a; outline-offset: -2px; }

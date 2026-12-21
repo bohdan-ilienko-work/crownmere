@@ -1,6 +1,6 @@
 import { agreementAvailability, diplomaticStatus, evaluateAgreement, evaluateAllianceCall, getDiplomaticPair, hasActiveCompact,
-  relationship, treatyTerminationAvailability, warAvailability } from './diplomacy';
-import type { Agreement, DiplomaticPair, NegotiationTerm } from './diplomacy';
+  independenceAvailability, relationship, treatyTerminationAvailability, vassalageAvailability, warAvailability } from './diplomacy';
+import type { Agreement, DiplomaticPair, DiplomacyPending, NegotiationTerm } from './diplomacy';
 import { realmRulerProfile } from './realm-dynasty';
 import type { RealmCityIntel } from './realm-intel';
 import { realmFaction } from './realm-land';
@@ -9,7 +9,7 @@ import { realmNegotiationPressure, scoreRealmNegotiation } from './realm-negotia
 import { realmAgreementForecast } from './realm-turn';
 
 type CityIntel = Record<string, RealmCityIntel>;
-type CouncilAction = Extract<RealmAction, { type: 'negotiate' | 'terminate-treaty' }>;
+type CouncilAction = Extract<RealmAction, { type: 'negotiate' | 'terminate-treaty' | 'independence' | 'propose-vassalage' | 'war' }>;
 interface CouncilChoice { action: CouncilAction; value: number; urgent: boolean }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -61,6 +61,23 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
     const alliedInterest = commonEnemy(state, actor, target);
     const knownPlaces = Object.values(intel).filter(({ owner }) => owner === target).length;
     const pressure = seenForce ? realmNegotiationPressure(state, actor, target) : 'unknown';
+    const tradeGrievance = state.diplomacy.memories.some(({ from, to, kind, round }) =>
+      from === actor && to === target && kind === 'trade-interception' && state.round - round <= 2);
+    if (tradeGrievance && trust < -25 && enemies.length === 0 && !ownSiege && treasury.gold >= 80
+      && warAvailability(state.diplomacy, actor, target).ok) {
+      const observedFleet = (state.seen[actor] ?? []).filter(({ visible, owner, kind }) => visible && owner === target && kind === 'fleet')
+        .reduce((total, { strength }) => total + strength, 0);
+      const ownFleet = state.fleets.filter(({ faction, held }) => faction === actor && !held).flatMap(({ ships }) => ships)
+        .reduce((total, { condition }) => total + condition, 0);
+      if (pressure === 'ours' || observedFleet > 0 && ownFleet >= observedFleet * 1.25) {
+        return { action: { type: 'war', target }, value: 38, urgent: true };
+      }
+    }
+    const independence = independenceAvailability(state.diplomacy, actor, target, true);
+    if (independence.ok && !enemies.length && (trust < -32 || ruler?.temperament === 'hotheaded')
+      && (pressure === 'ours' || pressure === 'balanced' || (state.round >= 3 && pressure !== 'theirs' && treasury.gold >= 130))) {
+      return { action: { type: 'independence', target, confirmBreach: true }, value: 44, urgent: true };
+    }
     const note = evaluateWithdrawal(state, actor, target, pair, trust, pressure === 'theirs');
     if (note && (!best || note.value > best.value)) best = note;
 
@@ -82,6 +99,13 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
       continue;
     }
     if (pair.status !== 'peace' || !ordinarySlot || !canOpenCouncil(state, pair, target, false)) continue;
+
+    if (state.campaignStart && state.round >= 3 && knownPlaces > 0) {
+      const as = pressure === 'theirs' && trust >= 18 && enemies.length > 0 ? 'vassal'
+        : pressure === 'ours' && trust >= 20 && knownPlaces <= 3 ? 'suzerain' : undefined;
+      if (as && vassalageAvailability(state.diplomacy, as === 'suzerain' ? actor : target, as === 'vassal' ? actor : target).ok
+        && (!best || best.value < 28)) best = { action: { type: 'propose-vassalage', target, as }, value: 28, urgent: false };
+    }
 
     if (state.round >= 4 && pressure === 'ours' && !pair.treaties.length && !hasActiveCompact(state.diplomacy, actor, target)
       && (ruler?.temperament === 'deceitful' || ruler?.temperament === 'hotheaded') && trust < 19 && enemies.length <= 1) {
@@ -109,6 +133,15 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
     }
   }
   return best;
+}
+
+export function acceptRealmBotVassalage(state: RealmState, proposal: Extract<DiplomacyPending, { kind: 'vassalage' }>): boolean {
+  const { from, to, suzerain } = proposal;
+  const attitude = relationship(state.diplomacy, to, from);
+  const pressure = realmNegotiationPressure(state, to, from);
+  if (to === suzerain) return attitude >= -12 && pressure !== 'theirs';
+  const threat = state.diplomacy.factionIds.some((enemy) => enemy !== from && diplomaticStatus(state.diplomacy, to, enemy) === 'war');
+  return attitude >= 14 && pressure === 'theirs' && (threat || attitude >= 34);
 }
 
 export function evaluateRealmWarCost(state: RealmState, actor: number, target: number): { breach: boolean; cost: number } {

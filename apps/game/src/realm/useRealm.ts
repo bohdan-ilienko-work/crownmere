@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import {
   actRealm, advanceRealmBot, battleConstructionQuote, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
   deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
-  stepBattle, stepNavalBattle, withdrawBattleSide, withdrawNavalSide,
+  realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
 import { useEffect, useRef, useState } from "react";
@@ -34,7 +34,6 @@ const store = createCheckpointStore<RealmSnapshot>({
   encounter: (state) => state.realm.pending?.id,
   campaignId: (state) => state.campaignId,
   migrate(state, previous) {
-    if (state.combat) return null;
     const realm = migrateCampaignRealm(state.realm, previous.map, previous.rules);
     return realm ? { ...state, realm, lastBattle: null } : null;
   },
@@ -92,9 +91,26 @@ export function useRealm() {
     if (ok !== undefined) cue(ok ? "accepted" : "invalid", current.current?.realm.player);
   }
 
-  function send(action: RealmAction) {
+  const [trainingDecision, setTrainingDecision] = useState<{
+    gold: number; reserves: number; accept: () => void; cancel: () => void;
+  } | null>(null);
+
+  function send(action: RealmAction, onSuccess?: (next: RealmState) => void): boolean {
     const currentSnapshot = current.current;
     if (!currentSnapshot) return false;
+    const jobs = trainingInterruptedBy(currentSnapshot.realm, action);
+    if (jobs.some(({ order }) => !action.cancelTrainingIds?.includes(order.id))) {
+      setTrainingDecision({
+        gold: jobs.reduce((sum, { order }) => sum + order.refund.gold, 0),
+        reserves: jobs.reduce((sum, { order }) => sum + order.refund.reserves, 0),
+        cancel: () => setTrainingDecision(null),
+        accept: () => {
+          setTrainingDecision(null);
+          send({ ...action, cancelTrainingIds: jobs.map(({ order }) => order.id) }, onSuccess);
+        },
+      });
+      return false;
+    }
     const result = actRealm(currentSnapshot.realm, action);
     if (result.error) {
       message(result.error, false);
@@ -109,6 +125,7 @@ export function useRealm() {
     const missionReport = action.type === "agent-mission" && action.mission === "sabotage-army"
       ? result.state.log.at(-1)?.text : undefined;
     message(missionReport ?? "");
+    onSuccess?.(result.state);
     return true;
   }
 
@@ -155,7 +172,7 @@ export function useRealm() {
   const combat = snapshot?.combat;
   const combatStage = combat?.stage;
 
-  const botTurn = open && realm && realm.turn !== realm.player && !realm.pending && !realm.report
+  const botTurn = open && realm && realm.turn !== realm.player && !realm.pending && !realm.report && !realmPassageDecision(realm)
     && !realm.diplomacy.pending && !realm.diplomacy.negotiation && realm.phase !== "finished" ? `${snapshot.campaignId}/${realm.round}` : null;
 
   useEffect(() => {
@@ -167,7 +184,7 @@ export function useRealm() {
     let closed = false;
 
     function acceptsMoves(state: RealmState) {
-      return state.turn !== state.player && !state.pending && !state.report && !state.diplomacy.pending && !state.diplomacy.negotiation
+      return state.turn !== state.player && !state.pending && !state.report && !realmPassageDecision(state) && !state.diplomacy.pending && !state.diplomacy.negotiation
         && state.phase !== "finished";
     }
 
@@ -335,7 +352,7 @@ export function useRealm() {
   }
 
   return {
-    snapshot, realm, ready, open, playing, save, loadIssue, notice, controls, message, send, finish,
+    snapshot, realm, ready, open, playing, save, loadIssue, notice, controls, message, send, finish, trainingDecision,
     goToMenu,
     continueGame() {
       if (loadIssue === "recovery") checkpoint();
@@ -350,7 +367,9 @@ export function useRealm() {
       setSpeed(1);
       message("");
       setLoadIssue(null);
-      publish({ campaignId: newCampaignId(), realm: createRealm(config), combat: null, opening: null, lastBattle: null, hints: Boolean(config.tutorial), tutorialMarks: [] });
+      const campaign = createRealm(config);
+      if (!config.tutorial) campaign.eventSeed = Math.floor(Math.random() * 0x100000000);
+      publish({ campaignId: newCampaignId(), realm: campaign, combat: null, opening: null, lastBattle: null, hints: Boolean(config.tutorial), tutorialMarks: [] });
     },
     repeat() {
       const state = current.current;

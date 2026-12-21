@@ -1,6 +1,7 @@
 import { add, BATTLE_FRONT_GATE, battleGateStrength, battlePathCost, battleTravelCost, battleWallProjection, battleWidthClear, compareBattleIds, crossesWall, direction, distance, dot, findBattleRoute, insideBattleCourt, scale, subtract, tangent } from './battle-navigation'
 import { footprintFits, footprintLineFits, nearbyBattlePoints } from './battle-placement'
 import type { SettlementPlan } from './settlement-plan'
+import { unitExperience } from './unit-experience'
 
 export const BATTLE_TICK_MS = 50
 const TICKS_PER_SECOND = 1000 / BATTLE_TICK_MS
@@ -27,6 +28,7 @@ const REINFORCEMENT_RETRY_TICKS = 3 * TICKS_PER_SECOND
 const REINFORCEMENT_RALLY_TICKS = 6 * TICKS_PER_SECOND
 
 export const LAND_UNITS = {
+  M: { name: 'Ополчение', figures: 50, speed: 11, attack: 7, defense: 1, morale: 54 },
   L: { name: 'Лёгкие мечники', figures: 50, speed: 12, attack: 11, defense: 2, morale: 70 },
   P: { name: 'Копейщики', figures: 50, speed: 10, attack: 10, defense: 3, morale: 75 },
   H: { name: 'Тяжёлые мечники', figures: 44, speed: 8, attack: 13, defense: 5, morale: 85 },
@@ -68,11 +70,11 @@ export function landUnitCanAttackGate(kind: LandUnitKind): boolean {
 }
 
 export function landUnitCanClimb(kind: LandUnitKind): boolean {
-  return kind === 'L' || kind === 'P' || kind === 'H' || kind === 'B' || kind === 'ENG'
+  return landUnitCanUseWall(kind) || kind === 'ENG'
 }
 
 export function landUnitCanUseWall(kind: LandUnitKind): boolean {
-  return kind === 'B' || kind === 'L' || kind === 'H' || kind === 'P'
+  return kind === 'M' || kind === 'B' || kind === 'L' || kind === 'H' || kind === 'P'
 }
 
 export type BattleOrder =
@@ -93,6 +95,7 @@ export interface BattleUnitSpec {
   allied?: boolean
   kind: LandUnitKind
   strength: number
+  battles?: number
   position: BattlePoint
   facing?: BattlePoint
   morale?: number
@@ -323,11 +326,12 @@ function isCombatant(unit: BattleUnit): boolean {
 
 function setupUnit(spec: BattleSpec, unit: BattleUnitSpec): BattleUnit {
   const face = direction([0, 0], unit.facing ?? scale(spec.approach, unit.side === 'attacker' ? 1 : -1))
+  const bonus = unit.commander ? 0 : unitExperience(unit.battles).rank.morale
   return {
     ...unit,
     facing: face,
     strength: Math.min(100, Math.max(0, Math.round(unit.strength))),
-    morale: unit.morale ?? LAND_UNITS[unit.kind].morale,
+    morale: Math.min(100, (unit.morale ?? LAND_UNITS[unit.kind].morale) + bonus),
     shield: unit.shield ?? 0,
     rallied: false,
     order: HOLD,
@@ -1147,7 +1151,7 @@ function assaultFlankOrder(state: BattleState, unit: BattleUnit, terrain?: Battl
   if (state.tick !== 1 || !state.spec.siege || !landUnitCanClimb(unit.kind)) return null
   const force = state.units.filter((ally) => ally.side === 'attacker' && !ally.commander && isPresent(ally))
   if (force.length < 6 || !force.some(({ kind }) => kind === 'RAM' || kind === 'BAL')) return null
-  const flank = force.filter(({ kind }) => kind === 'L' || kind === 'P' || kind === 'H').sort(compareBattleIds)[0]
+  const flank = force.filter(({ kind }) => kind === 'M' || kind === 'L' || kind === 'P' || kind === 'H').sort(compareBattleIds)[0]
   if (unit !== flank) return null
   const gate = state.spec.gate!
   const entries = state.spec.siege.entries.filter((entry) => entry.kind === 'ladder' && entry.wall !== 'front')
@@ -2032,7 +2036,9 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     if (unit.construction) hold(unit)
     unit.strength -= damage
     const outnumbered = pressure.get(unit) ?? 0
-    const loss = Math.ceil(0.75 * damage) + (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0) + (impact.ambush ? 4 : 0) + outnumbered
+    const positional = (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0)
+    const cohesion = unit.commander ? 0 : unitExperience(unit.battles).rank.cohesion
+    const loss = Math.ceil(0.75 * damage) + Math.max(0, positional - cohesion) + (impact.ambush ? 4 : 0) + outnumbered
     loseMorale(unit, loss)
     // Volley cadence is faster than even an assisted ladder deployment.
     // Arrows wear the builders down, but only contact, artillery or a lost

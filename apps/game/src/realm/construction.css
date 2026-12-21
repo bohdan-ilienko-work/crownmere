@@ -1,0 +1,41 @@
+.construction-tools {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin: 8px 0;
+}
+.realm-root .realm-dialog .construction-tools .realm-button {
+  font-size: clamp(11px, 1.65vw, 14px);
+  white-space: normal;
+  padding: 3px 4px;
+  line-height: 1.15;
+  background: transparent;
+  border-color: #726148;
+}
+.realm-root .realm-dialog .construction-tools .realm-button[aria-pressed=true] {
+  background: #eac886;
+  color: #271d12;
+}
+.city-works .work-supplies { font-size: 13px; color: #cbb898; margin-block: 6px; }
+.city-works .work-supplies b { color: #f0c67b; }
+.construction-queue article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px;
+  border-inline-start: 2px solid #d5ab64;
+  background: #e9c2780d;
+  font-size: 14px;
+}
+.construction-queue article + article {
+  border-top: 1px solid #66553c;
+  border-inline-start-color: #66553c;
+}
+.construction-queue article p { margin: 0.2rem 0; color: #d3b987; }
+.realm-root .realm-dialog .construction-queue article > button { flex: 0 0 auto; width: auto; }
+@media (max-width: 470px) {
+  .construction-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.realm-dialog-card:has(.city-works) { height: min(660px, calc(100dvh - 16px)); }
+.realm-dialog-card:has(.city-works) .realm-buy-list button small { font-size: 12px; }

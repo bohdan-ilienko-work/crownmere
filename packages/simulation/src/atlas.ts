@@ -1,6 +1,6 @@
 import source from './Crownmere-Atlas.json';
 import { archipelagoLandscape } from './archipelago-landscape';
-import { archipelagoRoads, archipelagoSettlements, northernShoreSettlements } from './archipelago-settlements';
+import { archipelagoRoads, archipelagoSettlements, frontierSettlements, northernShoreSettlements } from './archipelago-settlements';
 import {
   buildContinentWorld, easternFactions, previousEasternCoast, provinceLandCell, relocateEasternPoint, shippingExits,
   worldDimensions, worldIslands, type WorldLandmass,
@@ -474,13 +474,13 @@ export function worldContinentAt(point: Point): WorldLandmass | undefined {
 
 // The northern towns follow the established coast and foothills, so rerolling
 // the terrain survey would move unrelated ridges and woods on existing saves.
-const northernSites = new Set(northernShoreSettlements.map(({ id }) => id));
-const landscapeSurvey = atlas.provinces.filter(({ id }) => !northernSites.has(id));
+const addedSites = new Set([...northernShoreSettlements, ...frontierSettlements].map(({ id }) => id));
+const landscapeSurvey = atlas.provinces.filter(({ id }) => !addedSites.has(id));
 export const landscape = generateLandscape({
   width: atlas.coordinates.dimensions[0],
   height: atlas.coordinates.dimensions[1],
   lake: authored.water.lakeOuterRing,
-  roads: roadAnchors.filter(({ from, to }) => !northernSites.has(from) && !northernSites.has(to)).map(({ centerline }) => centerline),
+  roads: roadAnchors.filter(({ from, to }) => !addedSites.has(from) && !addedSites.has(to)).map(({ centerline }) => centerline),
   waterways: atlas.water.tributaries,
   settlements: landscapeSurvey.map(({ gate }) => gate),
   shores: landscapeSurvey.flatMap(({ dock }) => dock ? [dock] : []),
@@ -489,7 +489,7 @@ export const landscape = generateLandscape({
   guide: archipelagoLandscape,
 });
 export const previousWorldTerrainVersion = `${atlas.version}-open-sea-3`;
-export const worldTerrainVersion = `${atlas.version}-archipelago-7`;
+export const worldTerrainVersion = `${atlas.version}-archipelago-8`;
 const rockRegions = indexRegions(landscape.crags.map(({ ring }) => ({
   points: ring, contains: polygon(ring), value: true,
 })));
@@ -621,7 +621,7 @@ export interface LandRoute {
   segmentCosts: number[];
 }
 
-const minLandCost = Math.min(1, ...atlas.roads.map(({ costPerStep }) => costPerStep), ...crossings.map(({ costPerStep }) => costPerStep));
+export const minLandCost = Math.min(1, ...atlas.roads.map(({ costPerStep }) => costPerStep), ...crossings.map(({ costPerStep }) => costPerStep));
 const tolerance = 1e-8;
 
 export interface TerrainRouteOptions {

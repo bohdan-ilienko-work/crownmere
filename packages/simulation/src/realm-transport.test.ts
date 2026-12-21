@@ -188,7 +188,9 @@ describe('naval army transport', () => {
     const dock = port('P01').dock!;
     state.fleets.find(({ faction }) => faction === 1)!.position = [dock[0], dock[1] + 10];
     for (const offset of [2, 4]) buildRealmFleet(state, 1, [dock[0] + offset, dock[1] + 12], [{ id: `reserve-${offset}`, kind: 'boat', condition: 100 }]);
-    state = commit(state, { type: 'recruit-ship', cityId: 'P01', kind: 'barge' });
+    state = commit(state, { type: 'recruit-ship', cityId: 'P01', kind: 'boat' });
+    expect(state.fleets.filter(({ faction }) => faction === 1)).toHaveLength(3);
+    do state = commit(state, { type: 'end-turn' }); while (state.turn !== 1);
     expect(state.fleets.filter(({ faction }) => faction === 1)).toHaveLength(4);
     expect(realmTradeHarborPair(state, 1, 4, false, 'P01')).toMatchObject({ market: 'overseas', portId: 'P01', partnerPortId: 'P13' });
     expect(declareWar(state.diplomacy, 2, 4).ok).toBe(true);

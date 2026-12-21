@@ -1,7 +1,7 @@
 import type { SVGProps } from "react";
 
 type IconName = "brand" | "flag" | "coin" | "reserves" | "city" | "bridge" | "map" | "arrow" |
-  "sword" | "spear" | "bow" | "cavalry" | "cavalry-spear" | "cavalry-bow" | "cavalry-sword" |
+  "sword" | "spear" | "bow" | "militia" | "cavalry" | "cavalry-spear" | "cavalry-bow" | "cavalry-sword" |
   "engineer" | "ram" | "ballista" | "stakes" | "earthwork" | "boot" | "book" | "menu" | "check" |
   "crosshair" | "guard" | "back" | "play" | "pause" | "gate" | "close" | "inspect";
 
@@ -19,6 +19,7 @@ export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGEle
     arrow: <><path d="M4 12h15m-6-6 6 6-6 6" /></>,
     sword: <><path d="m6 18 2-2m-5 5 3-3m0-4 4 4m-2-3L17 4l4-1-1 5-10 9" /></>,
     spear: <><path d="M4 20 17 7m-4 3 1-5 6-2-2 6-5 1Z" /></>,
+    militia: <><path d="m9 16 11-13m-4 3 4-3 1 4M4 12l5-3 5 3v3c0 3-2 5-5 6-3-1-5-3-5-6v-3Zm5 1v5" /></>,
     bow: <><path d="M15 3c5 4 5 13 0 18M15 3 5 12l10 9M3 12h18m-3-3 3 3-3 3" /></>,
     cavalry: <>{beetle}<circle cx="8" cy="7" r="2" /><path d="m9 10 5 3" /></>,
     "cavalry-spear": <>{beetle}<path d="m6 11 11-5m0 0 1-3 4 1-2 3-3-1Z" /></>,
@@ -46,6 +47,7 @@ export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGEle
 
 export function unitIcon(kind: string): IconName {
   switch (kind) {
+    case "M": return "militia";
     case "P": return "spear";
     case "B": return "bow";
     case "R": return "cavalry";

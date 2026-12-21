@@ -15,6 +15,7 @@ import { Board } from "../view/Board";
 import type { BoardMarker, BoardSelection } from "../view/Board";
 import { Button, Crest, Dialog, factionColor, factionName } from "./ui";
 import { landUnitRole } from "./landUnitRoles";
+import { unitExperienceLabel } from "./unitExperienceLabel";
 import { battleSiegeSites, battleUnitWallView, canDefendWall, nearestBattleWallPosts, siegeActionFor, siegeMarkerId,
   siegeSiteMarkers, wallRepulseNotice } from "./battleSiege";
 import type { SiegeSite, WallPost } from "./battleSiege";
@@ -37,6 +38,7 @@ type UnitView = {
   point: Point;
   strength: number;
   morale?: number;
+  battles?: number;
   canAct: boolean;
   figures?: number;
   commander?: string;
@@ -209,6 +211,7 @@ function unitList(combat: Combat, location: CombatLocation): UnitView[] {
       label: unit.commander ? "Личная охрана" : unit.kind === "L" ? "Мечники" : unit.kind === "H" ? "Тяж. мечники" : LAND_UNITS[unit.kind].name,
       side: unit.side, faction: unit.faction ?? battleFaction(unit.side, location), allied: unit.allied,
       point: unit.position, strength: unit.strength, morale: unit.morale,
+      battles: unit.commander ? undefined : unit.battles ?? 0,
       canAct: unit.side === location.playerSide ? battleUnitCanReceiveOrders(unit) : battleUnitCanAct(unit),
       figures: battleUnitFigureLimit(unit), commander: unit.commander?.name, routed: unit.routed,
       cavalry: landUnitIsCavalry(unit.kind),
@@ -611,6 +614,9 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
           <button aria-pressed={grouping} className={grouping ? "active" : ""} onClick={() => setGrouping(!grouping)}>Группа</button>
         </div>
       </div>
+      {selected?.battles !== undefined && selection.length === 1 && <span className="combat-message">
+        {unitExperienceLabel(selected.battles).detail}
+      </span>}
       <div className="unit-cards combat-cards" data-grouping={grouping || undefined} aria-label={water ? "Ваши суда" : "Ваши отряды"}
         onPointerDown={startCardGesture} onPointerMove={extendCardGesture} onPointerUp={finishCardGesture}
         onPointerCancel={finishCardGesture} onPointerLeave={finishCardGesture}>
@@ -618,13 +624,14 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
           const figures = unit.figures && unit.figures >= 20 ? Math.ceil(unit.figures * unit.strength / 100) : undefined;
           const selectedCard = selection.includes(unit.id);
           const daggers = selectedCard && unit.closeCombat;
+          const experience = unit.battles === undefined ? undefined : unitExperienceLabel(unit.battles);
           return <button key={unit.id} data-unit-id={unit.id} className={`unit-card${water ? "" : " combat-card-portrait"}${selectedCard ? " active" : ""}${unit.routed ? " unit-rout" : ""}${unit.commander ? " unit-commander" : ""}`}
             aria-pressed={selectedCard} disabled={!unit.canAct} onClick={() => {
               if (suppressCardClick.current) { suppressCardClick.current = false; return; }
               choose(unit.id);
             }}
-            aria-label={`${unit.label}${unit.commander ? ` · ${unit.commander}` : ""} · ${unit.strength}${figures === undefined ? "" : ` · бойцов ${figures} из ${unit.figures}`}${unit.morale === undefined ? ` · вес ${unit.shipWeight} · ${unit.shipTask}` : ` · мораль ${unit.morale}`}${unit.routed ? " · Бежит" : ""}${daggers ? " · Кинжалы" : ""}`}
-            title={daggers ? "Кинжалы в ближнем бою" : unit.shipTask ? `${unit.shipTask} · вес ${unit.shipWeight}` : unit.commander ?? landUnitRole(unit.type)?.detail}>
+            aria-label={`${unit.label}${unit.commander ? ` · ${unit.commander}` : ""} · ${unit.strength}${figures === undefined ? "" : ` · бойцов ${figures} из ${unit.figures}`}${unit.morale === undefined ? ` · вес ${unit.shipWeight} · ${unit.shipTask}` : ` · мораль ${unit.morale}`}${unit.routed ? " · Бежит" : ""}${daggers ? " · Кинжалы" : ""}${experience ? ` · ${experience.detail}` : ""}`}
+            title={daggers ? "Кинжалы в ближнем бою" : experience?.detail ?? (unit.shipTask ? `${unit.shipTask} · вес ${unit.shipWeight}` : unit.commander ?? landUnitRole(unit.type)?.detail)}>
             {water ? <Icon name="flag" /> : <UnitPortrait kind={unit.type} faction={unit.faction} commander={unit.commander} />}
             {daggers && <span className="combat-card-daggers" aria-hidden="true"><Icon name="sword" /></span>}
             {figures !== undefined && <span className="combat-card-figures" aria-hidden="true">{figures}</span>}

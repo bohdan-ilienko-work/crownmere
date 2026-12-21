@@ -547,8 +547,6 @@ export class Actors {
   private inFight = new Map<string, string>();
   private route?: Mesh;
   private routeKey?: string;
-  private tradeRoute?: Mesh;
-  private tradeRouteKey?: string;
   private deploymentGhost?: { preview: Mesh; blocked: Mesh };
   private readonly matrix = new Matrix();
   private readonly rotation = new Quaternion();
@@ -697,37 +695,6 @@ export class Actors {
     surface.ribbon(joinRing(marker), radius * 0.46, height, ivory);
     surface.disc(target, radius, height, '#E2B161', 6);
     this.route = surface.mesh('planned path', this.scene, this.material);
-  }
-
-  setTradeRoute(points: readonly Point[] | undefined, open: boolean) {
-    const key = points?.length ? `${open}/${points.join('/')}` : undefined;
-    if (key === this.tradeRouteKey) return;
-    this.tradeRouteKey = key;
-    this.tradeRoute?.dispose();
-    if (!points?.length) return;
-    const shade = open ? '#ABDFCD' : '#E5A282';
-    const shadow = open ? '#285649' : '#754438';
-    const surface = new Surface();
-    for (let index = 1; index < points.length; index += 1) {
-      const start = points[index - 1];
-      const end = points[index];
-      const length = distance(start, end);
-      if (!length) continue;
-      const pointAt = (progress: number): Point => [start[0] + (end[0] - start[0]) * progress / length,
-        start[1] + (end[1] - start[1]) * progress / length];
-      for (let walked = 0; walked < length; walked += 5.2) {
-        const segment = [pointAt(walked), pointAt(Math.min(length, walked + 2.85))];
-        surface.ribbon(segment, 0.96, 0.27, shadow, true);
-        surface.ribbon(segment, 0.54, 0.29, shade, true);
-      }
-    }
-    const target = points[points.length - 1];
-    if (open) surface.ribbon(joinRing(ring(1.7, 10).map(([x, y]) => offset(target, x, y))), 0.39, 0.30, shade);
-    else {
-      surface.ribbon([offset(target, -1.6, -1.6), offset(target, 1.6, 1.6)], 0.53, 0.31, shade);
-      surface.ribbon([offset(target, -1.6, 1.6), offset(target, 1.6, -1.6)], 0.53, 0.31, shade);
-    }
-    this.tradeRoute = surface.mesh('shipping lane', this.scene, this.material);
   }
 
   private updateDetail(actor: Actor, pixels: number) {

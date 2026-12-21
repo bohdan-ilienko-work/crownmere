@@ -77,6 +77,13 @@ function newHero(roster: HeroRoster, factionId: number, profession: HeroProfessi
   return hero
 }
 
+/** A distinction creates a new character, never a renamed officer from the reserve. */
+export function commissionGeneral(roster: HeroRoster, faction: number, groupId: string, name: string, trait: HeroTrait) {
+  const general = newHero(roster, faction, 'general')
+  Object.assign(general, { groupId, name, trait, experience: 3 })
+  return general
+}
+
 export function heroRank(hero: Pick<Hero, 'experience'>): 1 | 2 | 3 | 4 {
   if (hero.experience >= 12) return 4
   if (hero.experience >= 7) return 3
@@ -143,7 +150,7 @@ export function replaceHero(roster: HeroRoster, replacement: HeroReplacement): {
   if (!replacement.ownLocation || replacement.movement <= 0 || replacement.besieged ||
       (replacement.profession === 'admiral' && replacement.blocked)) return undefined
   const incumbent = heroForGroup(roster, replacement.groupId)
-  if (!incumbent || incumbent.factionId !== replacement.factionId || incumbent.profession !== replacement.profession) return undefined
+  if (incumbent && (incumbent.factionId !== replacement.factionId || incumbent.profession !== replacement.profession)) return undefined
   const ready = reserveHeroes(roster, replacement).find(({ id }) => id === replacement.heroId)
   if (!ready) return undefined
   releaseHero(roster, replacement.groupId, replacement.ownTurn)

@@ -35,7 +35,7 @@ type ReadResult<T> =
 const databaseName = "crownmere-campaign";
 let database: Promise<IDBDatabase> | undefined;
 const directory = "campaign";
-const supported: Versions = { format: 1, map: worldTerrainVersion, rules: 3 };
+const supported: Versions = { format: 1, map: worldTerrainVersion, rules: 4 };
 
 function digest(body: string) {
   let hash = 2166136261;

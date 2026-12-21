@@ -309,3 +309,5 @@
   .realm-root .realm-dialog:has(.diplomacy-room) .realm-dialog-header-actions { order: 2; flex: 0 0 100%; }
   .diplomacy-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.diplomacy-levy-select { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding-block: 4px; }
+.diplomacy-vassal-actions > small { display: block; }

@@ -6,6 +6,7 @@ import { BATTLE_FRONT_GATE, findBattleRoute, insideBattleCourt } from './battle-
 import { footprintFits } from './battle-placement';
 import { canEnterLand, diplomaticStatus, getDiplomaticPair, treatyPartner } from './diplomacy';
 import { heroBattleEffects, heroForGroup } from './heroes';
+import { battlefieldDrill } from './realm-drill';
 import { realmArmySupport } from './realm-agents';
 import { cityFortification } from './realm-development';
 import { realmCitiesIntel } from './realm-intel';
@@ -143,9 +144,9 @@ function entryFraction(start: Point, end: Point, center: Point): number | undefi
   return t >= 0 && t <= 1 ? t : undefined;
 }
 
-function legalPrefix(state: RealmState, army: RealmArmy, route: LandRoute, visibleOnly: boolean, known?: Record<string, RealmCityIntel>) {
+function legalPrefix(state: RealmState, army: RealmArmy, route: LandRoute, visibleOnly: boolean, known?: Record<string, RealmCityIntel>, stopAtContact = true) {
   let used = 0;
-  const contacts = legalContacts(state, army.faction, visibleOnly, known);
+  const contacts = stopAtContact ? legalContacts(state, army.faction, visibleOnly, known) : [];
   for (let i = 0; i < route.segmentCosts.length; i++) {
     const start = route.points[i];
     const end = route.points[i + 1];
@@ -153,8 +154,13 @@ function legalPrefix(state: RealmState, army: RealmArmy, route: LandRoute, visib
     let fraction = 1;
     let stop: RealmMarchPlan['contact'] = null;
     let explanation: string | undefined;
+    let deniedOwner: number | undefined;
     for (let j = 1; j <= steps; j++) {
-      if (!realmCanEnter(state, army.faction, pointAlong(start, end, j / steps), known)) {
+      const sample = pointAlong(start, end, j / steps);
+      if (!realmCanEnter(state, army.faction, sample, known)) {
+        const area = provinceAt(sample)?.id;
+        const owner = area && (known ? known[area]?.owner : state.cities.find(({ id }) => id === area)?.owner);
+        if (typeof owner === 'number' && !canEnterLand(state.diplomacy, army.faction, owner)) deniedOwner = owner;
         let legal = (j - 1) / steps;
         let denied = j / steps;
         for (let refinement = 0; refinement < 9; refinement++) {
@@ -174,38 +180,57 @@ function legalPrefix(state: RealmState, army: RealmArmy, route: LandRoute, visib
       fraction = entry;
       stop = { kind: contact.kind, id: contact.id };
       explanation = undefined;
+      deniedOwner = undefined;
     }
-    if (fraction < 1 || stop) return { cost: used + route.segmentCosts[i] * fraction, contact: stop, explanation };
+    if (fraction < 1 || stop) return { cost: used + route.segmentCosts[i] * fraction, contact: stop, explanation, deniedOwner };
     used += route.segmentCosts[i];
   }
-  return { cost: route.cost, contact: null, explanation: undefined };
+  return { cost: route.cost, contact: null, explanation: undefined, deniedOwner: undefined };
 }
 
-export function planRealmMarch(state: RealmState, armyId: string, target: Point, visibleOnly = true): RealmMarchPlan | null {
-  const army = state.armies.find(({ id }) => id === armyId);
-  if (!army || !realmArmyOnLand(army) || army.faction !== state.turn || army.movement <= 0 || distance(army.position, target) < EPSILON) return null;
+export function planRealmMarchJourney(state: RealmState, army: RealmArmy, target: Point, visibleOnly: boolean) {
+  if (!realmArmyOnLand(army) || distance(army.position, target) < EPSILON) return null;
   if (state.cities.some(({ id, siegeArmyId }) => id === army.cityId && siegeArmyId)) return null;
   let route = terrainRoute(army.position, target);
   if (!route) return null;
   const known = visibleOnly ? realmCitiesIntel(state, army.faction) : undefined;
-  let prefix = legalPrefix(state, army, route, visibleOnly, known);
+  let prefix = legalPrefix(state, army, route, visibleOnly, known, false);
   if (prefix.explanation && realmCanEnter(state, army.faction, target, known)) {
     const alternative = authorizedRealmRoute(state, army.faction, army.position, target, undefined, known);
     if (alternative) {
-      const rerouted = legalPrefix(state, army, alternative, visibleOnly, known);
+      const rerouted = legalPrefix(state, army, alternative, visibleOnly, known, false);
       if (!rerouted.explanation) {
         route = alternative;
         prefix = rerouted;
       }
     }
   }
+  return { target, route: limitRoute(route, prefix.cost), ...(prefix.explanation ? { reason: prefix.explanation } : {}), deniedOwner: prefix.deniedOwner };
+}
+
+export function realmLandRouteContact(state: RealmState, army: RealmArmy, route: LandRoute, visibleOnly: boolean) {
+  const known = visibleOnly ? realmCitiesIntel(state, army.faction) : undefined;
+  return legalPrefix(state, army, route, visibleOnly, known);
+}
+
+export function clipRealmLandMarch(state: RealmState, army: RealmArmy, journey: { target: Point; route: LandRoute; reason?: string },
+  visibleOnly: boolean): RealmMarchPlan {
+  const { target, route } = journey;
+  const prefix = realmLandRouteContact(state, army, route, visibleOnly);
   const clipped = limitRoute(route, Math.min(army.movement, prefix.cost));
   const march = clipped === route ? { ...route, points: [...route.points], segmentCosts: [...route.segmentCosts] } : clipped;
   return {
     target, route: march, stop: march.points.at(-1) ?? army.position, movement: Math.max(0, army.movement - march.cost),
     contact: prefix.cost <= army.movement + EPSILON ? prefix.contact : null,
-    explanation: prefix.cost > army.movement + EPSILON ? 'Очков пути хватит до отмеченной остановки.' : prefix.explanation,
+    explanation: prefix.cost > army.movement + EPSILON ? 'Очков пути хватит до отмеченной остановки.' : prefix.explanation ?? (!prefix.contact ? journey.reason : undefined),
   };
+}
+
+export function planRealmMarch(state: RealmState, armyId: string, target: Point, visibleOnly = true): RealmMarchPlan | null {
+  const army = state.armies.find(({ id }) => id === armyId);
+  if (!army || army.faction !== state.turn || army.movement <= 0) return null;
+  const journey = planRealmMarchJourney(state, army, target, visibleOnly);
+  return journey && clipRealmLandMarch(state, army, journey, visibleOnly);
 }
 
 export function landRetreatOptions(state: RealmState, army: RealmArmy, opponent: Point, ignoredId?: string, fallback?: Point): Point[] {
@@ -320,10 +345,11 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
     if (!point) return null;
     const faction = attacker ? encounter.attackerFaction : encounter.defenderFaction;
     const fortShield = !attacker && city?.garrison.some(({ id }) => id === unit.id) ? cityFortification(city).garrisonShield : 0;
+    const drill = battlefieldDrill(state, faction, unit.kind);
     const effects = heroBattleEffects(hero, {
-      strength: unit.strength, morale: LAND_UNITS[unit.kind].morale + (own?.units.includes(unit) ? morale : 0),
+      strength: unit.strength, morale: LAND_UNITS[unit.kind].morale + drill.morale + (own?.units.includes(unit) ? morale : 0),
       defendingHome,
-      factionShield: fortShield + (unit.id === shieldId ? 8 : 0),
+      factionShield: fortShield + drill.shield + (unit.id === shieldId ? 8 : 0),
     });
     deployed.push({ ...unit, side, position: point, facing: add([0, 0], approach, -sign), ...effects,
       rally: faction === 1 && (unit.kind === 'L' || unit.kind === 'P') });
@@ -428,12 +454,16 @@ function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter):
     if (positions.length !== troops.length + Number(!!guard)) continue;
     occupied.push(...positions);
     const morale = realmArmySupport(state, army.id).morale;
-    const effects = (strength: number, baseMorale: number) => heroBattleEffects(hero, {
-      strength, morale: baseMorale + morale, defendingHome: !allied && !attacking && encounter.mode === 'assault',
-    });
+    const effects = (strength: number, baseMorale: number, unit?: RealmUnit) => {
+      const drill = unit && battlefieldDrill(state, army.faction, unit.kind);
+      return heroBattleEffects(hero, {
+        strength, morale: baseMorale + morale + (drill?.morale ?? 0), factionShield: drill?.shield,
+        defendingHome: !allied && !attacking && encounter.mode === 'assault',
+      });
+    };
     const units: BattleUnitSpec[] = troops.map((unit, i) => ({
       ...unit, side, position: positions[i], facing: direction(positions[i], battle.meeting!),
-      ...effects(unit.strength, LAND_UNITS[unit.kind].morale),
+      ...effects(unit.strength, LAND_UNITS[unit.kind].morale, unit),
       rally: army.faction === 1 && (unit.kind === 'L' || unit.kind === 'P'),
     }));
     if (guard) {
@@ -452,11 +482,16 @@ function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter):
 export function prepareRealmLandBattle(state: RealmState, id: string, attacker: RealmArmy,
   mode: RealmLandEncounter['mode'], defender?: RealmArmy, city?: RealmCity): RealmLandEncounter | null {
   if (!realmArmyOnLand(attacker) || (defender && !realmArmyOnLand(defender))) return null;
+  const exit = mode === 'sortie' && city ? province(city.id).gate : undefined;
+  const attackerPosition = exit ?? attacker.position;
   const defenderPosition = mode === 'assault' && city ? province(city.id).gate : defender?.position;
   if (!defenderPosition) return null;
-  const point = mode === 'assault' ? defenderPosition : pointAlong(attacker.position, defenderPosition, 0.5);
-  const axis = distance(attacker.position, defenderPosition) > EPSILON
-    ? direction(attacker.position, defenderPosition) : attacker.lastApproach ?? [1, 0];
+  const point = exit ?? (mode === 'assault' ? defenderPosition : pointAlong(attackerPosition, defenderPosition, 0.5));
+  let axis = distance(attackerPosition, defenderPosition) > EPSILON ? direction(attackerPosition, defenderPosition) : attacker.lastApproach ?? [1, 0];
+  if (exit && city && distance(exit, defenderPosition) <= EPSILON) {
+    const court = cityCourtyard(province(city.id));
+    axis = direction(pointAlong(court[2], court[3], 0.5), exit);
+  }
   const settlement = mode === 'assault' && city && !state.tutorial ? planSettlement(city) : undefined;
   let courtAxis = axis;
   if (mode === 'assault' && city) {
@@ -504,7 +539,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     const encounter: RealmLandEncounter = {
       kind: 'land', phase: 'choice', mode, id, attackerId: attacker.id, defenderId: defender?.id ?? null,
       attackerFaction: attacker.faction, defenderFaction: mode === 'assault' ? city?.owner ?? null : defender?.faction ?? null,
-      cityId: city?.id, point, field, battle, attackerPosition: attacker.position, defenderPosition,
+      cityId: city?.id, point, field, battle, attackerPosition, defenderPosition,
       canRetreat: mode === 'field' && defender && !defender.retreated ? landRetreatOptions(state, defender, attacker.position, attacker.id, axis) : [],
     };
     const attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city);

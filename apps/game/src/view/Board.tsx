@@ -12,15 +12,17 @@ import { atlas, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, settlementElev
 import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
+import { CampaignRoutes, type BoardMarchLeg, type BoardTradeRoute } from './map-routes';
 import { battleBackdrop, boardSurfaceHeight, drawCampaignCities, drawOwnership, drawTerrain, WORLD_BOUNDS,
   type CampaignCityProfile, type ProvinceColor } from './terrain';
 import { WorldFog, type FogArea } from './Fog';
 
-export type { BoardBounds, BoardMarker, CampaignCityProfile };
+export type { BoardBounds, BoardMarker, BoardMarchLeg, BoardTradeRoute, CampaignCityProfile };
 
 export interface BoardSelection {
   point: Point;
   markerId?: string;
+  tradeRouteId?: string;
   wallPoint?: Point;
 }
 
@@ -40,8 +42,10 @@ export interface BoardProps {
   cityProfiles?: readonly CampaignCityProfile[];
   route?: readonly Point[];
   ownership?: readonly ProvinceColor[];
-  tradeRoute?: readonly Point[];
-  tradeRouteOpen?: boolean;
+  tradeRoutes?: readonly BoardTradeRoute[];
+  selectedTradeRoute?: string;
+  pickTradeRoutes?: boolean;
+  marchLegs?: readonly BoardMarchLeg[];
   fog?: readonly FogArea[];
   paused?: boolean;
   renderProfile?: RenderProfile;
@@ -179,6 +183,8 @@ class BoardView {
   private gates: ReturnType<typeof drawTerrain>;
   private readonly groundHeight: (point: Point) => number;
   private readonly terrainMaterial: ReturnType<typeof boardMaterial>;
+  private readonly campaignRoutes?: CampaignRoutes;
+  private pickTradeRoutes = false;
   private campaignCities?: ReturnType<typeof drawCampaignCities>;
   private cityProfileKey?: string;
   private ownershipOverlay?: ReturnType<typeof drawOwnership>;
@@ -251,6 +257,7 @@ class BoardView {
     this.groundHeight = settlement ? (point) => boardSurfaceHeight(point) + settlementElevation(settlement, point) : boardSurfaceHeight;
     this.actors = new Actors(this.scene, material, this.groundHeight, settlement);
     const tactical = mode === 'battle';
+    if (!tactical) this.campaignRoutes = new CampaignRoutes(this.scene, material, bounds, this.groundHeight);
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
     this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical);
@@ -309,8 +316,7 @@ class BoardView {
     this.engine.dispose();
   }
 
-  setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean,
-    tradeRoute?: readonly Point[], tradeRouteOpen = true) {
+  setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean) {
     if (paused && !this.paused) {
       this.clearGesture();
       this.takeTouchTap();
@@ -319,7 +325,6 @@ class BoardView {
     this.paused = paused;
     this.actors.setMarkers(markers.filter(({ annotation }) => !annotation));
     this.actors.setRoute(route, this.mode === 'campaign');
-    this.actors.setTradeRoute(this.mode === 'campaign' ? tradeRoute : undefined, tradeRouteOpen);
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);
     for (const gate of this.gates) {
       const marker = gate.id ? activeGates.find(({ gateId }) => gateId === gate.id)
@@ -328,6 +333,15 @@ class BoardView {
       gate.closed.setEnabled(!open);
       gate.opened.setEnabled(open);
     }
+    this.invalidate();
+  }
+
+  setCampaignRoutes(routes: readonly BoardTradeRoute[] | undefined, selected: string | undefined,
+    marchLegs: readonly BoardMarchLeg[] | undefined, canPick: boolean) {
+    if (!this.campaignRoutes) return;
+    this.pickTradeRoutes = canPick;
+    this.campaignRoutes.movement(marchLegs);
+    this.campaignRoutes.trade(routes, selected);
     this.invalidate();
   }
 
@@ -735,6 +749,12 @@ class BoardView {
     return hit;
   }
 
+  private tradeRouteAt(pixel: Point, world = this.worldAt(pixel)) {
+    if (!this.pickTradeRoutes) return;
+    const worldPadding = 12 * this.worldWidth / this.width / sin + 1.4;
+    return this.campaignRoutes?.hit(pixel, world, worldPadding, (point, height) => this.pixelAt(point, height));
+  }
+
   private tap(pixel: Point) {
     const mode = this.pickMode();
     if (mode === 'none') return;
@@ -748,7 +768,10 @@ class BoardView {
         distance(hit.point, closest.point) <= 23);
       if (overlap.length) this.showChoices({ point: pixel, options: [closest.marker, ...overlap.map(({ marker }) => marker)] });
       else this.confirmSelection({ markerId: closest.marker.id, point: closest.marker.point });
-    } else if (isWithin(point, this.bounds)) this.confirmSelection({ point });
+    } else if (isWithin(point, this.bounds)) {
+      const trade = mode === 'markers' ? this.tradeRouteAt(pixel, point) : undefined;
+      this.confirmSelection(trade ? { point: trade.point, tradeRouteId: trade.id } : { point });
+    }
   }
 
   confirmSelection(selection: BoardSelection) {
@@ -800,7 +823,8 @@ class BoardView {
   private canDoubleTapZoom(first: Point, second: Point) {
     const mode = this.pickMode();
     return mode !== 'point' && mode !== 'target' && !this.deploy()
-      && !this.markerHits(first).length && !this.markerHits(second).length;
+      && !this.markerHits(first).length && !this.markerHits(second).length
+      && !this.tradeRouteAt(first) && !this.tradeRouteAt(second);
   }
 
   private down = (event: PointerEvent) => {
@@ -987,7 +1011,8 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, cityProfiles, route, ownership, tradeRoute, tradeRouteOpen, fog,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+  pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
   pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
@@ -1024,7 +1049,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   useLayoutEffect(() => {
     if (view.current) view.current.interruptGesture();
     else setChoices(null);
-  }, [mode, cameraKey, viewKey, pickMode, dragDeployment]);
+  }, [mode, cameraKey, viewKey, pickMode, dragDeployment, pickTradeRoutes]);
 
   useLayoutEffect(() => {
     if (!canvas.current) return;
@@ -1057,8 +1082,12 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement]);
 
   useLayoutEffect(() => {
-    view.current?.setData(localMarkers, route, paused, tradeRoute, tradeRouteOpen);
-  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, tradeRoute, tradeRouteOpen, settlement]);
+    view.current?.setData(localMarkers, route, paused);
+  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement]);
+
+  useLayoutEffect(() => {
+    view.current?.setCampaignRoutes(tradeRoutes, selectedTradeRoute, marchLegs, pickTradeRoutes);
+  }, [mode, minX, minY, maxX, maxY, tradeRoutes, selectedTradeRoute, marchLegs, pickTradeRoutes, settlement]);
 
   useLayoutEffect(() => {
     view.current?.setOwnership(ownership);

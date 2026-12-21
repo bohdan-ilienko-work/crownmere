@@ -22,8 +22,8 @@ function development(portLevel: number): CityDevelopment {
 }
 
 describe('tactical port plans', () => {
-  it('covers the 25 atlas ports and leaves inland cities without port structures', () => {
-    expect(coastal).toHaveLength(25);
+  it('covers the 28 atlas ports and leaves inland cities without port structures', () => {
+    expect(coastal).toHaveLength(28);
     for (const inland of atlas.provinces.filter(({ dock }) => !dock)) {
       expect(planSettlementPort(inland, { id: inland.id, development: development(3) }, cityCourtyard(inland))).toBeUndefined();
     }

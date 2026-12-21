@@ -6,6 +6,19 @@ export const northernShoreSettlements = [
   { id: 'P50', name: 'Ольховый берег', sector: 6, landmassId: 'west', type: 'hamlet', gate: [119, 42], dock: [119, 13] },
 ] satisfies readonly Omit<Province, 'unclippedLandCell'>[];
 
+export const frontierSettlements = [
+  { id: 'P51', name: 'Липовая долина', sector: 1, landmassId: 'west', type: 'settlement', gate: [240, 136], dock: null },
+  { id: 'P52', name: 'Волчья балка', sector: 5, landmassId: 'west', type: 'hamlet', gate: [136, 356], dock: null },
+  { id: 'P53', name: 'Смоляные ряды', sector: 1, landmassId: 'west', type: 'marketTown', gate: [208, 92], dock: null },
+  { id: 'P54', name: 'Чёрный ельник', sector: 6, landmassId: 'west', type: 'settlement', gate: [104, 260], dock: null },
+  { id: 'P55', name: 'Залив туманов', sector: 2, landmassId: 'east', type: 'marketTown', gate: [784, 400], dock: [741, 400] },
+  { id: 'P56', name: 'Пшеничное поле', sector: 4, landmassId: 'east', type: 'hamlet', gate: [800, 536], dock: null },
+  { id: 'P57', name: 'Звонкий лог', sector: 3, landmassId: 'east', type: 'settlement', gate: [1020, 448], dock: null },
+  { id: 'P58', name: 'Южная коса', sector: 3, landmassId: 'east', type: 'marketTown', gate: [1124, 660], dock: [1124, 685] },
+  { id: 'P59', name: 'Ореховая роща', sector: 4, landmassId: 'east', type: 'settlement', gate: [760, 592], dock: null },
+  { id: 'P60', name: 'Яшмовая пристань', sector: 2, landmassId: 'east', type: 'marketTown', gate: [1000, 300], dock: [1000, 274] },
+] satisfies readonly Omit<Province, 'unclippedLandCell'>[];
+
 export const archipelagoSettlements = [
   { id: 'P28', name: 'Вересковый порт', sector: 6, landmassId: 'west', type: 'marketTown', gate: [60, 103], dock: [15, 97] },
   { id: 'P29', name: 'Серебряный бор', sector: 6, landmassId: 'west', type: 'settlement', gate: [121, 104], dock: null },
@@ -28,6 +41,7 @@ export const archipelagoSettlements = [
   { id: 'P46', name: 'Багряный берег', sector: 4, landmassId: 'east', type: 'marketTown', gate: [733, 654], dock: [702, 655] },
   { id: 'P47', name: 'Тихие кедры', sector: 4, landmassId: 'east', type: 'settlement', gate: [881, 650], dock: null },
   ...northernShoreSettlements,
+  ...frontierSettlements,
 ] satisfies readonly Omit<Province, 'unclippedLandCell'>[];
 
 export const archipelagoRoads: readonly (readonly [string, string, readonly Point[]])[] = [
@@ -67,4 +81,25 @@ export const archipelagoRoads: readonly (readonly [string, string, readonly Poin
   ['P49', 'P37', [[940, 263], [922, 265], [907, 275]]],
   ['P49', 'P41', [[971, 273], [981, 290], [991, 315], [1011, 333]]],
   ['P28', 'P50', [[51, 91], [43, 74], [46, 61], [59, 53], [84, 51], [102, 52], [111, 46]]],
+  ['P21', 'P51', [[188, 176], [180, 166], [184, 150], [201, 146], [228, 140]]],
+  ['P51', 'P31', [[264, 117], [288, 120]]],
+  ['P34', 'P52', [[139, 313], [140.2, 323], [140.6, 331], [138, 340]]],
+  ['P52', 'P18', [[141, 380], [154, 396]]],
+  ['P23', 'P53', [[176, 115], [193, 104]]],
+  ['P53', 'P51', [[216, 112], [231, 122]]],
+  ['P53', 'P30', [[224, 88], [233, 76]]],
+  ['P33', 'P54', [[76, 254], [89, 253]]],
+  ['P54', 'P34', [[119, 276], [137, 281]]],
+  ['P39', 'P55', [[802, 335], [814, 349], [814, 358], [797, 383]]],
+  ['P55', 'P09', [[800, 418], [815, 446]]],
+  ['P13', 'P56', [[742, 523], [760, 526], [787, 540]]],
+  ['P56', 'P14', [[807, 555], [826, 576]]],
+  ['P10', 'P57', [[965, 461], [986, 447], [1001, 445]]],
+  ['P57', 'P42', [[1046, 455], [1066, 471]]],
+  ['P45', 'P58', [[1055, 690], [1078, 685], [1093, 678], [1108, 665]]],
+  ['P15', 'P59', [[718, 611], [726, 612], [740, 599]]],
+  ['P59', 'P16', [[785, 610], [791, 632]]],
+  ['P59', 'P56', [[775, 565], [787, 561]]],
+  ['P49', 'P60', [[966, 270], [987, 283]]],
+  ['P60', 'P41', [[1008, 319], [1026, 333]]],
 ];

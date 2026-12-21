@@ -10,7 +10,18 @@ export interface WardPlot {
   vertex(x: number, y: number, height: number): readonly [number, number, number];
 }
 
-export type WardIndustry = ProvinceCommodity | 'forge' | 'workshop' | 'barracks' | 'shipyard' | 'saltworks';
+export const trainingWardColors = {
+  barracks: { roof: '#748C70', yard: '#A8A17B', trim: '#E4CC9A' },
+  'sword-school': { roof: '#A45D46', yard: '#B69D80', trim: '#E3B37F' },
+  'spear-school': { roof: '#5E787C', yard: '#A2A297', trim: '#C6D0BA' },
+} as const;
+
+export type TrainingWard = keyof typeof trainingWardColors;
+export type WardIndustry = ProvinceCommodity | 'forge' | 'workshop' | TrainingWard | 'shipyard' | 'saltworks';
+
+export function isTrainingWard(kind: string): kind is TrainingWard {
+  return kind === 'barracks' || kind === 'sword-school' || kind === 'spear-school';
+}
 
 const timber = '#806049';
 const clay = '#B79260';
@@ -58,6 +69,11 @@ export function drawIndustry(surface: Surface, plot: WardPlot, base: number, hei
   const anchor = index === 0;
   const open = index % 3 === 1;
   box(0, 0, 0.99, 0.99, 0, 0.065, industry === 'stone' ? '#9D9584' : '#9A7956');
+
+  if (isTrainingWard(industry)) {
+    drawTrainingWard(surface, plot, base, height, industry, index, rank);
+    return;
+  }
 
   if (industry === 'saltworks') {
     if (anchor) {
@@ -206,16 +222,57 @@ export function drawIndustry(surface: Surface, plot: WardPlot, base: number, hei
     return;
   }
 
-  box(0, 0.1, 0.91, 0.77, 0.07, 0.76, anchor ? '#BA8A70' : '#AD9272');
-  roof(0, 0.09, 0.49, 0.41, 0.74, 1.03, '#925747');
-  for (const u of [-0.33, 0, 0.33]) {
-    box(u, -0.33, 0.115, 0.045, 0.24, 0.61, '#664A3E');
-    box(u, -0.358, 0.145, 0.039, 0.55, 0.61, '#C9A882');
+}
+
+function drawTrainingWard(surface: Surface, plot: WardPlot, base: number, height: number, kind: TrainingWard, index: number, rank: number) {
+  const { box, vertex, tube, roof, shelter, pennant } = workshop(surface, plot, base, height);
+  const { roof: shade, yard, trim } = trainingWardColors[kind];
+  const hall = index % 3 === 0;
+  if (kind === 'barracks') {
+    if (hall) {
+      shelter(0, 0.24, 0.94, 0.48, 0.78, shade);
+      box(0, 0.39, 0.83, 0.12, 0.07, 0.65, '#AA9B76');
+    } else box(0, 0.42, 0.85, 0.104, 0.07, 0.44, '#827456');
+    const targets = rank >= 2 ? [-0.31, 0, 0.31] : [-0.23, 0.23];
+    for (const u of targets) {
+      const y = hall ? -0.07 : 0.21;
+      const front = (a: number, z: number) => vertex(u + a, y - 0.03, z);
+      box(u, y, 0.04, 0.06, 0.08, 0.48, timber);
+      surface.quad(front(-0.064, 0.29), front(0.064, 0.29), front(0.088, 0.47), front(-0.09, 0.47), '#D9B87F');
+      surface.triangle(front(-0.09, 0.47), front(0.088, 0.47), front(0, 0.55), '#E7CA93');
+      box(u, y - 0.042, 0.047, 0.018, 0.377, 0.456, '#AD6141');
+      box(u, -0.36, 0.12, 0.04, 0.065, 0.078, trim);
+    }
+  } else if (kind === 'sword-school') {
+    box(0, 0.04, 0.84, 0.83, 0.07, 0.17, '#B39970');
+    if (hall) {
+      shelter(0, 0.15, 0.96, 0.66, rank >= 2 ? 0.86 : 0.72, shade);
+      box(0, 0.42, 0.77, 0.09, 0.19, 0.70, '#BB8F72');
+      box(0, -0.21, 0.52, 0.12, 0.13, 0.22, '#D4B385');
+    } else {
+      box(0, 0.02, 0.76, 0.66, 0.17, 0.195, yard);
+      for (const side of [-1, 1]) box(side * 0.35, 0.02, 0.056, 0.66, 0.18, 0.225, trim);
+      for (const [u, y] of [[-0.18, -0.16], [0.20, 0.19]]) {
+        tube(u, y, 0.195, 0.53, 0.027, 0.025, timber);
+        tube(u, y, 0.51, 0.71, 0.11, 0.096, '#BD985A');
+        box(u, y, 0.29, 0.045, 0.55, 0.60, '#8D6647');
+      }
+    }
+  } else {
+    if (hall) {
+      roof(0, 0.27, 0.49, 0.21, 0.71, 0.95, shade);
+      for (const u of [-0.41, -0.14, 0.14, 0.41]) box(u, 0.13, 0.055, 0.065, 0.07, 0.72, timber);
+      box(0, 0.43, 0.88, 0.10, 0.08, 0.68, '#9C9584');
+    }
+    const poles = rank >= 2 ? [-0.29, -0.10, 0.10, 0.29] : [-0.24, 0, 0.24];
+    box(0, -0.21, 0.81, 0.17, 0.072, 0.18, timber);
+    box(0, -0.19, 0.82, 0.09, 0.37, 0.44, '#7F6951');
+    for (const u of poles) {
+      box(u, -0.235, 0.033, 0.041, 0.115, 0.66, '#AE8153');
+      surface.triangle(vertex(u - 0.034, -0.252, 0.63), vertex(u + 0.034, -0.252, 0.63), vertex(u + 0.015, -0.268, 0.79), trim);
+    }
   }
-  if (anchor || rank > 1 && open) {
-    shelter(0, -0.39, 0.9, 0.23, 0.54, '#B16B55');
-    pennant(-0.31, 0.12, 0.95, '#AF5E48');
-  }
+  if (hall && rank >= 2) pennant(-0.29, 0.26, 0.95, shade);
 }
 
 export function drawBeetle(surface: Surface, point: Point, size: number, angle: number, shell: string) {

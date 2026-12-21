@@ -1,5 +1,6 @@
 import { atlas, findTerrainRoute, limitRoute, waterCost } from './atlas';
 import type { BattleWindow, LandRoute, Point } from './atlas';
+import type { RealmMarchOrder } from './realm-model';
 import { add, direction, distance, dot, scale, subtract } from './battle-navigation';
 
 export const FLEET_MOVEMENT = 120;
@@ -30,6 +31,7 @@ export interface Fleet {
   transportPortId?: string;
   position: Point;
   marchPath?: Point[];
+  marchOrder?: RealmMarchOrder;
   movement: number;
   retreated: boolean;
   ships: Ship[];
@@ -120,7 +122,7 @@ export interface FleetMarch {
   movement: number;
 }
 
-function clipFleetRoute(fleet: Fleet, route: LandRoute, options: WaterRouteOptions): FleetMarch | null {
+export function clipFleetRoute(fleet: Fleet, route: LandRoute, options: WaterRouteOptions): FleetMarch | null {
   let budget = Math.min(fleet.movement, route.cost);
   let clipped = limitRoute(route, budget);
   while (budget > 0 && unavailableStop(clipped.points.at(-1)!, options)) {

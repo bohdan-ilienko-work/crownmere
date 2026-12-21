@@ -10,13 +10,13 @@ import { findWaterRoute } from './naval-navigation';
 
 describe('campaign atlas', () => {
   it('populates both mainlands and retains the three settlements on offshore islands', () => {
-    expect(atlas.provinces).toHaveLength(50);
-    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(25);
+    expect(atlas.provinces).toHaveLength(60);
+    expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(28);
     expect(atlas.factions).toHaveLength(6);
-    expect(atlas.roads).toHaveLength(65);
+    expect(atlas.roads).toHaveLength(86);
     expect(worldIslands).toHaveLength(3);
     expect(['west', 'east', 'cedar', 'amber'].map((landmass) =>
-      atlas.provinces.filter(({ landmassId }) => landmassId === landmass).length)).toEqual([21, 26, 2, 1]);
+      atlas.provinces.filter(({ landmassId }) => landmassId === landmass).length)).toEqual([25, 32, 2, 1]);
     expect(atlas.provinces.every((city) => provinceAt(city.gate)?.id === city.id)).toBe(true);
     expect(provinceAt([360, 270])).toBeUndefined();
     expect(provinceAt([179.5, 375.5])?.id).toBe('P17'); // Exactly between P17 and P18.

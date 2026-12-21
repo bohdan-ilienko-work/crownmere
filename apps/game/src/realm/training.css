@@ -1,0 +1,54 @@
+.realm-root .realm-dialog-card:has(.training) {
+  height: min(525px, calc(100dvh - 16px));
+  --dialog-space: 13px;
+}
+.realm-root .realm-dialog-card:has(.training) .realm-dialog-header { margin: 0 0 4px; padding-block: 2px; }
+.realm-dialog-body:has(.training) { display: flex; flex-direction: column; padding-bottom: 8px; overflow: hidden; }
+.realm-dialog-body:has(.training) > .realm-segments { flex: none; overflow-x: auto; }
+.realm-dialog-body:has(.training) > .realm-segments button { padding: 4px 8px; min-width: max-content; }
+.training, .training-detail { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.training { font-size: max(12px, var(--realm-label)); color: #e6d9bf; }
+.training p { font-size: inherit; margin: 0 0 4px; line-height: 1.36; }
+.training .training-date { color: #eabe77; font-weight: 750; }
+.training .training-reason { color: #f7b990; }
+.training-tools, .training-militia { flex: none; display: flex; align-items: center; gap: 5px; overflow-x: auto; }
+.realm-root .training-tools button, .realm-root .training-militia button {
+  background: none; border: 0; border-radius: 0; box-shadow: none; padding: 3px 8px; flex: none; width: auto;
+  min-height: 44px; color: #d3c3a9;
+}
+.realm-root .training-tools button[aria-pressed=true], .realm-root .training-militia button[aria-pressed=true] {
+  box-shadow: inset 0 -2px #e6b56d; color: #f7cd8b;
+}
+.training-tools span { font-size: max(11px, var(--realm-label)); margin-left: auto; color: #c3d3ad; text-align: right; line-height: 1.2; }
+.training-main { flex: 1; display: grid; grid-template-columns: 39% minmax(0, 1fr); min-height: 0; border-top: 1px solid #735b3c; }
+.training-picks, .training-scroll, .training-orders { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.training-picks { background: #171613; border-right: 1px solid #755e40; }
+.training-picks button, .training-orders article {
+  display: flex; text-align: left; gap: 10px; align-items: center; padding: 6px 9px;
+  min-height: 52px; border: 0; border-bottom: 1px solid #91724352; background: transparent;
+  width: 100%; font: inherit; color: #eadfc8;
+}
+.training-picks button[aria-pressed=true] {
+  background: linear-gradient(90deg, #674d2d, #3e3122); box-shadow: inset 3px 0 #f3c379;
+}
+.training-picks small { display: block; color: #c9b698; font-size: max(.88em, 11px); }
+.training-picks button[aria-pressed=true] small { color: #f5d399; }
+.training .tactical-unit-avatar, .training-picks button > svg, .training-orders article > svg {
+  width: 39px; height: 39px; flex: 0 0 auto; border: 1px solid #ae8c54; color: #ddb26c;
+  border-radius: 4px; background-color: #1d271b;
+}
+.training-detail { padding: 5px 0 0 12px; }
+.training-scroll { flex: 1; padding-right: 5px; }
+.training h3 { font-family: Literata, Georgia, serif; margin: 1px 0 6px; font-size: 1.24em; }
+.training-detail > button { flex: none; margin-top: 4px; }
+.training-detail > small { color: #cedbac; font-size: .92em; text-align: center; }
+.training-orders { padding: 7px 0; }
+.training-orders article > div { flex: 1; }
+.realm-root .training-orders article > button { flex: none; width: auto; }
+.training-orders p { color: #d0c3ac; margin: 1px 0; }
+@media (max-width: 700px) {
+  .realm-root .realm-dialog-card:has(.training) { --dialog-space: 7px; }
+  .training-detail { padding-left: 7px; }
+  .training-picks button { padding-inline: 5px; gap: 6px; }
+  .training-picks .tactical-unit-avatar { width: 32px; height: 32px; }
+}

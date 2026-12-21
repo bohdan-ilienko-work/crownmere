@@ -1,0 +1,20 @@
+.market-services { display: grid; gap: 7px; }
+.market-services p { margin: 0; }
+.market-order-options { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, auto); gap: 6px; }
+.market-order-options label { min-width: 0; display: grid; gap: 3px; }
+.market-order-options select { min-width: 0; }
+.market-capacity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.market-capacity .realm-button { padding-inline: 5px; min-height: 36px; }
+.market-capacity b { white-space: nowrap; color: #e8ca85; }
+.market-contracts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 5px; }
+.market-contract { display: grid; gap: 4px; padding: 5px 7px; background: #a8782e13; border: 1px solid #987a4e70; min-width: 0; }
+.market-contract header { display: flex; justify-content: space-between; gap: 5px; align-items: baseline; flex-wrap: wrap; }
+.market-contract header span { font-size: .82em; font-weight: 800; }
+.market-contract[data-status="paused"] header span { color: #e7b674; }
+.market-contract .realm-button { justify-self: start; min-height: 34px; }
+.market-contract-history summary { cursor: pointer; margin-bottom: 5px; padding: 7px; min-height: 0; background: #a8782e22; }
+.market-shipping-note { font-size: .88em; }
+@media (max-width: 440px) and (orientation: portrait) {
+  .market-order-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .market-order-options label:first-child { grid-column: 1 / -1; }
+}

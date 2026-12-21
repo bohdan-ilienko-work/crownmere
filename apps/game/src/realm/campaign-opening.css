@@ -1,0 +1,71 @@
+.start-screen[data-opening-setup] {
+  --opening-left: clamp(288px, 40vw, 490px);
+  height: 100dvh;
+  background: #211a12;
+  display: grid;
+  grid-template-columns: var(--opening-left) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) min(39%, 195px);
+}
+.start-screen[data-opening-setup] .start-map { position: relative; grid-column: 2; grid-row: 1; min-height: 0; }
+.realm-root .start-screen[data-opening-setup] .start-shade {
+  grid-column: 1; grid-row: 1 / -1; min-height: 0; display: block; overflow: auto;
+  padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: linear-gradient(150deg, #2e2618, #1d1811);
+  border-right: 1px solid #987a4e;
+}
+.start-screen[data-opening-setup] .start-card { padding: 0; max-width: none; }
+.start-screen[data-opening-setup] .start-brand { display: none; }
+.opening-mode { display: grid; grid-template-columns: 1.15fr 1fr; gap: 5px; margin-block: 0 7px; }
+.opening-mode .realm-button { padding-inline: 5px; font-size: clamp(11px, 1.4vw, 15px); text-align: center; }
+.opening-preview-dock {
+  grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; z-index: 1;
+  align-self: stretch; position: relative; display: grid;
+  background: #2a2116; border-top: 1px solid #987a4e;
+  padding: 5px max(7px, env(safe-area-inset-right)) env(safe-area-inset-bottom) 7px;
+  color: #f0dfb9;
+}
+.opening-preview-dock .opening-reroll { position: absolute; right: max(7px, env(safe-area-inset-right)); bottom: calc(100% + 6px); background: #302316f2; }
+.opening-preview { display: grid; min-height: 0; grid-template-rows: auto minmax(0, 1fr); gap: 5px; }
+.opening-preview-factions { display: flex; gap: 4px; justify-content: flex-start; }
+.opening-preview-factions .realm-button { flex: 0 1 54px; min-width: 35px; min-height: 32px; padding: 2px 4px; gap: 3px; }
+.opening-preview-factions .crest { height: 20px; width: 20px; font-size: 15px; flex: 0 0 auto; }
+.opening-preview-notes { overflow: auto; scrollbar-color: #a88653 transparent; padding: 1px 5px 6px 0; }
+.opening-preview-notes h2 { font: 600 17px/1.1 Literata, Georgia, serif; color: #f2d89e; margin: 0 0 4px; }
+.opening-preview-notes h2 small { margin-left: 5px; font: 600 11px/1.2 Manrope, sans-serif; color: #d3b480; }
+.opening-preview-notes h3 { margin: 6px 0 3px; font-size: 12px; }
+.opening-relation-list, .opening-dispute-list { display: grid; list-style: none; margin: 0; padding: 0; gap: 5px; }
+.opening-relation-list li, .opening-dispute-list li { padding: 5px 7px; border: 1px solid #9a7a4e70; background: #a8782e13; min-width: 0; }
+.opening-relation-list li > div, .opening-dispute-list li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.opening-relation-list .crest { width: 20px; height: 20px; font-size: 14px; }
+.opening-relation-list li > small, .opening-dispute-list li > small { display: block; }
+.opening-relation-list [data-status] { font-size: 11px; font-weight: 800; }
+.opening-relation-list [data-status="war"] { color: #ad3b23; }
+.opening-preview .opening-relation-list [data-status="war"] { color: #ff9a76; }
+.opening-relation-list [data-status="truce"] { color: #856122; }
+.opening-preview .opening-relation-list [data-status="truce"] { color: #edbe66; }
+.opening-preview-notes li, .opening-preview-notes p { font-size: 11px; }
+.opening-dispute-list p { margin: 3px 0 4px; }
+.opening-independence { font-weight: 800; }
+.opening-relation-list .realm-button, .opening-dispute-list .realm-button { margin-top: 3px; min-height: 30px; }
+.opening-banner { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; }
+.opening-banner :is(h3,p) { margin: 0; }
+.opening-briefing-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.opening-briefing-columns section > h3 { font-size: 14px; display: flex; gap: 5px; align-items: center; margin: 0 0 5px; }
+.opening-briefing-columns section > h3 svg { width: 16px; height: 16px; }
+@media (max-height: 480px) {
+  .start-screen[data-opening-setup] .faction-dossier { margin-block: 3px; padding-block: 3px; }
+  .start-screen[data-opening-setup] .faction-dossier-portrait { max-height: 41px; }
+  .start-screen[data-opening-setup] .setup-row { margin-top: 3px; }
+}
+@media (orientation: portrait) and (max-width: 600px) {
+  .start-screen[data-opening-setup] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, .66fr); }
+  .start-screen[data-opening-setup] .start-map { grid-column: 1; grid-row: 2; }
+  .realm-root .start-screen[data-opening-setup] .start-shade { grid-column: 1; grid-row: 1; border-right: 0; border-bottom: 1px solid #987a4e; }
+  .opening-preview-dock { grid-column: 1; grid-row: 3; }
+  .opening-briefing-columns { grid-template-columns: minmax(0, 1fr); }
+}
+.diplomacy-vassal-seal { display: flex; align-items: center; gap: 5px; margin: 4px 0; color: #885725; font-weight: 800; }
+.diplomacy-vassal-seal svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.diplomacy-vassal-actions > .realm-button { display: inline-flex; margin: 3px 4px 3px 0; }
+.opening-territory-map { display: block; width: 100%; height: 100%; cursor: crosshair; }
+.opening-preview-dock .opening-reroll { width: auto; min-height: 34px; }

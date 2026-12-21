@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { battleWindow } from './atlas';
-import { createBattle } from './battle';
+import { autoResolveBattle, createBattle, withdrawBattleSide } from './battle';
 import type { BattleSide, BattleSpec, BattleUnitSpec } from './battle';
 import { declareWar } from './diplomacy';
 import { heroForGroup } from './heroes';
@@ -62,6 +62,7 @@ it('applies only the losses and movement of deployed support, with a coherent re
   const { state, spec, support, late, counter, attacker } = fixture();
   const supportingUnit = support.units[0];
   const enemyUnit = counter.units[0];
+  supportingUnit.battles = 2;
   const pending = state.pending!;
   if (pending.kind !== 'land') throw new Error('Expected land battle');
   const retreat = landRetreatOptions(state, counter, pending.attackerPosition, attacker.id)[0];
@@ -71,15 +72,23 @@ it('applies only the losses and movement of deployed support, with a coherent re
   const result = actRealm(state, { type: 'apply-land-battle', battle });
   expect(result.error).toBeUndefined();
   expect(result.state.armies.find(({ id }) => id === support.id)).toMatchObject({
-    position: support.position, movement: 0, units: [{ ...supportingUnit, strength: 42 }, support.units[1]],
+    position: support.position, movement: 0, units: [{ ...supportingUnit, strength: 42, battles: 3 }, support.units[1]],
   });
   expect(result.state.armies.find(({ id }) => id === counter.id)).toMatchObject({
-    position: retreat, retreated: true, movement: 0, units: [{ ...enemyUnit, strength: 63 }, counter.units[1]],
+    position: retreat, retreated: true, movement: 0, units: [{ ...enemyUnit, strength: 63, battles: 1 }, counter.units[1]],
   });
+  expect(result.state.armies.find(({ id }) => id === support.id)?.units[1].battles).toBeUndefined();
+  expect(result.state.armies.find(({ id }) => id === counter.id)?.units[1].battles).toBeUndefined();
   expect(result.state.armies.find(({ id }) => id === late.id)).toEqual(late);
   expect(result.state.report?.remaining).toMatchObject({ [supportingUnit.id]: 42, [enemyUnit.id]: 63 });
   expect(result.state.report?.remaining).not.toHaveProperty(late.units[0].id);
-  expect(actRealm(result.state, { type: 'apply-land-battle', battle }).state.armies).toEqual(result.state.armies);
+  expect(result.state.report?.promotions).toContainEqual({
+    unitId: supportingUnit.id, faction: 1, kind: supportingUnit.kind, battles: 3, previousRank: 'experienced', rank: 'veteran',
+  });
+  const reloaded = JSON.parse(JSON.stringify(result.state)) as typeof result.state;
+  const repeated = actRealm(reloaded, { type: 'apply-land-battle', battle });
+  expect(repeated.state.armies).toEqual(result.state.armies);
+  expect(repeated.state.report).toEqual(result.state.report);
 });
 
 it('lets the surviving supporting army occupy a city after the original attackers fall', () => {
@@ -97,4 +106,46 @@ it('lets the surviving supporting army occupy a city after the original attacker
   expect(result.state.armies.some(({ id }) => id === attacker.id || id === counter.id)).toBe(false);
   expect(heroForGroup(result.state.heroes, counter.id)).toBeUndefined();
   expect(result.state.heroes.heroes.find(({ id }) => id === hero.id)?.woundedUntil).toBeDefined();
+});
+
+it('awards defending city guards and resets training for a guard restored after complete destruction', () => {
+  const { state, spec, town } = fixture('assault');
+  const veteran = { id: 'veteran-guard', kind: 'P' as const, strength: 100, battles: 2 };
+  const lost = { id: 'lost-guard', kind: 'B' as const, strength: 100, battles: 4 };
+  town.garrison = [veteran, lost];
+  spec.units.push({ ...veteran, side: 'defender', position: [110, 75] }, { ...lost, side: 'defender', position: [110, 90] });
+  const battle = resolved(spec, [], (id, before) => id === lost.id ? 0 : before);
+  battle.result = { ...battle.result!, winner: 'defender', reason: 'timeout' };
+  const outcome = actRealm(state, { type: 'apply-land-battle', battle });
+  expect(outcome.error).toBeUndefined();
+  expect(outcome.state.cities.find(({ id }) => id === town.id)?.garrison).toEqual([
+    { ...veteran, battles: 3 }, { id: lost.id, kind: lost.kind, strength: 0 },
+  ]);
+  expect(outcome.state.report?.promotions).toContainEqual({
+    unitId: veteran.id, faction: town.owner, kind: veteran.kind, battles: 3, previousRank: 'experienced', rank: 'veteran', garrison: true,
+  });
+  expect(outcome.state.report?.promotions?.some(({ unitId }) => unitId === lost.id)).toBe(false);
+});
+
+it('awards the auto-resolved roster and skips a withdrawal before the first tick', () => {
+  const { state, spec, defender } = fixture();
+  spec.reinforcements = [];
+  const pending = state.pending!;
+  if (pending.kind !== 'land') throw new Error('Expected land battle');
+  pending.phase = 'auto';
+  const automatic = autoResolveBattle(spec);
+  expect(automatic.result?.tick).toBeGreaterThan(0);
+  const settled = actRealm(state, { type: 'apply-land-battle', battle: automatic });
+  expect(settled.error).toBeUndefined();
+  const winningArmy = automatic.result?.winner === 'attacker' ? pending.attackerId : pending.defenderId;
+  const survivors = settled.state.armies.find(({ id }) => id === winningArmy)!.units;
+  expect(survivors.length).toBeGreaterThan(0);
+  expect(survivors.every(({ id, battles }) => battles === 1 && automatic.result!.units[id] > 0)).toBe(true);
+
+  const withdrew = createBattle(spec);
+  withdrawBattleSide(withdrew, 'attacker');
+  const retreated = actRealm(state, { type: 'apply-land-battle', battle: withdrew });
+  expect(retreated.error).toBeUndefined();
+  expect(retreated.state.armies.find(({ id }) => id === defender.id)?.units).toEqual(defender.units);
+  expect(retreated.state.report?.promotions).toBeUndefined();
 });

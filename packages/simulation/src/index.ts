@@ -1,5 +1,6 @@
 export * from "./atlas";
 export * from "./battle";
+export * from "./unit-experience";
 export * from "./campaign";
 export * from "./diplomacy";
 export * from "./heroes";
@@ -15,6 +16,23 @@ export { MAX_NEGOTIATION_COUNTERS, MAX_NEGOTIATION_GOLD, MAX_NEGOTIATION_TERMS, 
   realmNegotiationPressure, realmNegotiationQuote } from "./realm-negotiation";
 export type { NegotiationPressure, NegotiationResponse, RealmNegotiationQuote } from "./realm-negotiation";
 export * from "./settlement-plan";
+export { planRealmStart, realmStartDisputes, realmStartRanges } from "./realm-start";
+export type { RealmStartDispute, RealmStartMode, RealmStartOptions, RealmStartPlan, RealmStartRecord, RealmStartRole } from "./realm-start";
 export { realmCitiesIntel, realmCityIntel, realmSightAreas, realmVisibleLog, refreshRealmSight } from "./realm-intel";
 export { seedRealmAgents } from "./realm-agents";
 export type { RealmCityIntel, RealmCityObservation, RealmIntelSource, RealmSightArea } from "./realm-intel";
+export * from "./realm-training";
+
+export * from "./realm-dispatch";
+export { realmPassageDecision, realmPassageLocked, realmPassageWarAllowed } from "./realm-passage";
+export { realmTradeRoutes, realmTradeRouteOptions, realmVassalTradeLevy, realmVassalTradeRates, tradeInterceptCargoShare,
+  tradeInterceptDiplomacy, tradeInterceptRange, tradeInterceptTributeShare } from "./realm-trade-routes";
+export type { RealmTradeInterception, RealmTradeInterceptionMethod, RealmTradeRoute, RealmTradeRouteOptions, RealmVassalTradeRate } from "./realm-trade-routes";
+export { forecastRealmMarch, forecastRealmFleetMarch } from "./realm-movement";
+export type { RealmTravelForecast, RealmTravelLeg } from "./realm-movement";
+export { realmCityConstruction, realmConstructionQuote } from "./realm-construction";
+export type { RealmConstructionOrderView, RealmConstructionQuote } from "./realm-construction";
+export { realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceEffectValue } from "./realm-events";
+export type { RealmProvinceEventChoice, RealmProvinceEventEffect } from "./realm-events";
+export type { RealmProvinceEffect, RealmProvinceEffectKind } from "./realm-event-catalog";
+export { immediateProvinceEffects } from "./realm-event-catalog";

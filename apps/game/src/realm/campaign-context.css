@@ -177,7 +177,7 @@
   padding-inline: 2px;
 }
 
-.campaign-context .context-roster span {
+.campaign-context .context-roster > :is(span, button) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -186,7 +186,16 @@
   font-weight: 700;
 }
 
-.campaign-context .context-roster span + span { border-inline-start: 1px solid var(--paper-rule); }
+.campaign-context .context-roster > button {
+  min-height: 44px;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  border: none;
+  background: transparent;
+}
+.campaign-context .context-roster > button:active { background: #87511230; }
+.campaign-context .context-roster > * + * { border-inline-start: 1px solid var(--paper-rule); }
 .campaign-context .context-roster svg { width: 14px; height: 14px; color: var(--paper-muted); }
 .campaign-context .context-roster + .context-facts { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--paper-rule); }
 .campaign-context .context-agent-status { margin: 0; }
@@ -271,3 +280,27 @@
   .campaign-context .context-paper { padding: 5px; }
   .campaign-context .context-facts > div { padding-block: 3px; }
 }
+
+.campaign-context .context-roster > button {
+  flex: 0 0 25%;
+  min-width: 44px;
+  padding-inline: 1px;
+  justify-content: center;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.campaign-context .context-roster > button .tactical-unit-avatar {
+  width: clamp(20px, 2.5vw, 25px);
+  height: clamp(20px, 2.5vw, 25px);
+}
+@media (max-width: 742px) {
+  .campaign-context .context-roster > button { flex-direction: column; font-size: 11px; }
+}
+.campaign-context .context-roster:has(.guard-card) > button {
+  flex: 0 0 20%;
+  flex-direction: column;
+  line-height: 1;
+  font-size: 11px;
+}
+.campaign-context .context-roster > .guard-card { color: #694412; background: #d3a45444; }
+.campaign-context .context-march > span { font-size: 12px; }

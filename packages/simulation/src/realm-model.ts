@@ -5,6 +5,7 @@ import type { Agreement, DiplomacyState, PeaceTreaty } from './diplomacy';
 import type { HeroBranch, HeroRoster } from './heroes';
 import type { Blockade, Fleet, NavalBattleResult, NavalEncounter, ShipKind, TradeVoyage } from './naval';
 import type { CityDevelopment, CityProjectRequest, ProvinceCommodity, ProvinceStock } from './realm-development';
+import type { UnitRank } from './unit-experience';
 
 export type RealmDifficulty = 'calm' | 'current' | 'flood';
 
@@ -14,12 +15,14 @@ export interface RealmConfig {
   opponentCount?: number;
   difficulty?: RealmDifficulty;
   tutorial?: boolean;
+  campaignStart?: import('./realm-start').RealmStartOptions;
 }
 
 export interface RealmUnit {
   id: string;
   kind: LandUnitKind;
   strength: number;
+  battles?: number;
 }
 
 export type RealmAgentKind = 'ninja' | 'monk' | 'lawyer';
@@ -62,8 +65,10 @@ export interface RealmArmy {
   held?: true;
   embarkedOn?: string;
   position: Point;
+  dispatch?: { cityId?: string; destinationArmyId: string; departureTurn: number; replacementCommander?: string; route?: LandRoute };
   lastApproach?: Point;
   marchPath?: Point[];
+  marchOrder?: RealmMarchOrder;
   movement: number;
   retreated: boolean;
   commanderId: string;
@@ -73,6 +78,13 @@ export interface RealmArmy {
   loyalty?: number;
   agentInfluenceRound?: number;
   agentSabotageTurn?: number;
+}
+
+export interface RealmMarchOrder {
+  target: Point;
+  route: LandRoute;
+  reason?: string;
+  dockId?: string;
 }
 
 export function realmArmyOnLand(army: RealmArmy): boolean {
@@ -98,10 +110,30 @@ export interface RealmCity {
   servicesBlocked: boolean;
   marineBlocked: boolean;
   development?: CityDevelopment;
+  training?: RealmTrainingOrder[];
   loyalty?: number;
   agentInfluenceRound?: number;
   agentProtectedThrough?: number;
   agentRecruitTurn?: number;
+}
+
+export type CityTrainingRequest = { type: 'recruit'; kind: LandUnitKind; destinationArmyId?: string } | { type: 'retrain'; kind: LandUnitKind; unitId: string }
+  | { type: 'ship'; kind: ShipKind };
+
+export interface RealmTrainingPayment {
+  gold: number;
+  reserves: number;
+  materials?: Partial<ProvinceStock>;
+}
+
+export interface RealmTrainingOrder {
+  id: string;
+  faction: number;
+  request: CityTrainingRequest;
+  turns: number;
+  remainingTurns: number;
+  paid?: RealmTrainingPayment;
+  lastProgressTurn?: number;
 }
 
 export interface RealmLedger {
@@ -117,6 +149,8 @@ export interface RealmLedger {
   foodUse?: number;
   foodShortage?: number;
   tributePaid?: number;
+  tradeTributePaid?: number;
+  tradeLevyPaid?: number;
   supportGold?: number;
   supportReserves?: number;
   voyages?: TradeVoyage[];
@@ -149,9 +183,12 @@ export interface RealmLogEntry {
   sequence: number;
   round: number;
   faction: number | null;
-  type: 'turn' | 'income' | 'march' | 'recruit' | 'refill' | 'disband' | 'battle' | 'siege' | 'capture' | 'elimination' | 'streak' | 'victory' | 'diplomacy' | 'naval' | 'construction';
+  type: 'turn' | 'income' | 'march' | 'recruit' | 'refill' | 'disband' | 'battle' | 'siege' | 'capture' | 'elimination' | 'streak' | 'victory' | 'diplomacy' | 'naval' | 'construction' | 'event' | 'promotion';
   text: string;
   visibleTo?: number[];
+  details?: string;
+  provinceId?: string;
+  eventKind?: string;
 }
 
 export interface RealmLandEncounter {
@@ -191,6 +228,15 @@ export interface RealmBattleReport {
   ticks: number;
   remaining: Record<string, number>;
   cityId?: string;
+  promotions?: {
+    unitId: string;
+    faction: number | null;
+    kind: LandUnitKind;
+    battles: number;
+    previousRank: UnitRank;
+    rank: UnitRank;
+    garrison?: true;
+  }[];
 }
 
 export const BOT_NAVAL_RETRY_TURNS = 3;
@@ -207,12 +253,27 @@ export interface RealmNavalTimeout {
   attackerTurn: number;
 }
 
+export interface RealmPassage {
+  id: string;
+  fleet?: true;
+  armyId: string;
+  visitor: number;
+  owner: number;
+  stage: 'notice' | 'visitor' | 'owner' | 'ultimatum' | 'refused' | 'standing' | 'withdrawing';
+  provinceId?: string;
+  exit?: LandRoute;
+}
+
 export interface RealmState {
+  /** Kept separate from authored holdings so two campaigns need not repeat their events. */
+  eventSeed?: number;
+  passages?: RealmPassage[];
   format: 1;
   mapVersion: string;
   player: number;
   difficulty: RealmDifficulty;
   tutorial: boolean;
+  campaignStart?: import('./realm-start').RealmStartRecord;
   round: number;
   opener: number;
   turn: number;
@@ -227,6 +288,12 @@ export interface RealmState {
   blockades: Blockade[];
   freeBlockade?: Blockade;
   diplomacy: DiplomacyState;
+  tradeContracts?: import('./realm-commerce').RealmTradeContract[];
+  tradeInterceptions?: import('./realm-trade-routes').RealmTradeInterception[];
+  tradeSettlements?: Record<number, number>;
+  eventsPending?: import('./realm-events').RealmProvinceEventOffer[];
+  provinceEffects?: import('./realm-events').RealmProvinceEventEffect[];
+  provinceEventMemory?: Record<number, import('./realm-events').RealmProvinceEventMemory>;
   heroes: HeroRoster;
   dynasties?: import('./realm-dynasty').RealmDynasty[];
   agents?: RealmAgent[];
@@ -238,26 +305,43 @@ export interface RealmState {
   seen: Record<number, RealmSighting[]>;
   cityIntel?: Record<number, Record<string, import('./realm-intel').RealmCityObservation>>;
   log: RealmLogEntry[];
+  lastNominationTurn?: Record<number, number>;
+  fieldPromotions?: import('./realm-distinction').FieldPromotion[];
   applied: string[];
   serial: number;
   botActions: number;
   botGroups: Record<string, number>;
 }
 
-export type RealmAction = RealmAgentAction
+export type RealmAction = (RealmAgentAction
+  | { type: 'answer-field-promotion'; id: string; choice: 'accept' | 'decline' }
   | { type: 'end-turn' }
+  | { type: 'answer-passage'; id: string; choice: 'acknowledge' | 'withdraw' | 'ignore' | 'ultimatum' | 'refuse' | 'tolerate' | 'war' }
+  | { type: 'stop-dispatch'; armyId: string }
+  | { type: 'cancel-march'; groupId: string }
   | { type: 'march'; armyId: string; target: Point }
   | { type: 'march-unit'; armyId: string; unitId: string; target: Point }
   | { type: 'engage'; armyId: string; targetId: string }
   | { type: 'assault' | 'siege'; armyId: string; cityId: string }
   | { type: 'sortie'; cityId: string }
   | { type: 'lift-siege'; armyId: string }
-  | { type: 'recruit'; cityId: string; kind: LandUnitKind }
-  | { type: 'build-city'; cityId: string; project: CityProjectRequest }
+  | { type: 'recruit'; cityId: string; kind: LandUnitKind; queue?: boolean; destinationArmyId?: string }
+  | { type: 'retrain'; cityId: string; kind: LandUnitKind; unitId: string; queue?: boolean }
+  | { type: 'cancel-training'; cityId: string; orderId: string }
+  | { type: 'build-city'; cityId: string; project: CityProjectRequest; queue?: boolean }
+  | { type: 'cancel-construction'; cityId: string; orderId: string }
   | { type: 'trade-commodity'; cityId: string; partnerId: number; commodity: ProvinceCommodity; direction: 'buy' | 'sell' }
+  | ({ type: 'sign-trade-contract'; deliveries: import('./realm-commerce').RealmTradeContractTerm; partnerPortId?: string }
+    & import('./realm-commerce').CommodityOrder)
+  | { type: 'cancel-trade-contract'; contractId: string }
+  | { type: 'intercept-trade-route'; routeId: string; groupId: string; method: import('./realm-trade-routes').RealmTradeInterceptionMethod }
+  | { type: 'lift-trade-interception'; routeId: string }
+  | { type: 'set-vassal-trade-levy'; target: number; percent: import('./realm-trade-routes').RealmVassalTradeRate }
+  | { type: 'answer-province-event'; eventId: string; choice: 'accept' | 'decline' }
   | { type: 'refill'; cityId: string; unitId: string }
   | { type: 'disband'; unitIds: string[] }
   | { type: 'transfer'; armyId: string; unitIds: string[]; targetArmyId?: string; target?: Point; replacementCommander?: string }
+  | { type: 'reconsider-assault'; choice: 'withdraw' | 'siege' }
   | { type: 'answer-battle'; choice: 'manual' | 'auto' | 'retreat' | 'decline-relief'; target?: Point }
   | { type: 'apply-land-battle'; battle: BattleState }
   | { type: 'apply-naval-battle'; result: NavalBattleResult; stayAtPort?: boolean }
@@ -269,18 +353,23 @@ export type RealmAction = RealmAgentAction
   | { type: 'engage-fleet'; fleetId: string; targetId: string }
   | { type: 'blockade'; fleetId: string; portId: string }
   | { type: 'lift-blockade'; fleetId: string }
-  | { type: 'recruit-ship'; cityId: string; kind: ShipKind }
+  | { type: 'recruit-ship'; cityId: string; kind: ShipKind; queue?: boolean }
   | { type: 'repair-ship'; cityId: string; shipId: string }
   | { type: 'transfer-ships'; fleetId: string; shipIds: string[]; targetFleetId?: string; target?: Point; replacementCommander?: string }
   | { type: 'offer'; target: number; treaty: Agreement }
   | { type: 'answer-offer'; id: string; accept: boolean }
+  | { type: 'propose-vassalage'; target: number; as: 'suzerain' | 'vassal' }
+  | { type: 'answer-vassalage'; id: string; accept: boolean }
+  | { type: 'release-vassal'; target: number }
+  | { type: 'independence'; target: number; confirmBreach?: boolean }
+  | { type: 'acknowledge-campaign-start' }
   | { type: 'negotiate'; target: number; terms: import('./realm-negotiation').RealmNegotiationTerms; intent?: import('./diplomacy').NegotiationIntent }
   | { type: 'answer-negotiation'; id: string; response: import('./realm-negotiation').NegotiationResponse }
   | { type: 'war'; target: number; confirmBreach?: boolean }
   | { type: 'answer-call'; id: string; accept: boolean; confirmBreach?: boolean }
   | { type: 'terminate-treaty'; target: number; treaty: PeaceTreaty }
   | { type: 'learn-skill'; heroId: string; branch: HeroBranch }
-  | { type: 'appoint'; groupId: string; heroId: string };
+  | { type: 'appoint'; groupId: string; heroId: string }) & { cancelTrainingIds?: string[] };
 
 export interface RealmMarchPlan {
   target: Point;
@@ -292,6 +381,7 @@ export interface RealmMarchPlan {
 }
 
 export interface RealmUnitMarchPlan extends RealmMarchPlan {
+  journey: RealmMarchOrder;
   detaches: boolean;
   parentMovement: number | null;
 }
@@ -300,7 +390,10 @@ export const realmCityYield: Record<Province['type'], readonly [number, number]>
   capital: [55, 8], settlement: [25, 16], marketTown: [55, 4], hamlet: [15, 22],
 };
 
-export const realmRecruitOptions: Record<LandUnitKind, { gold: number; reserves: number; upkeep: number }> = {
+export const realmRecruitOptions: Record<LandUnitKind, {
+  gold: number; reserves: number; upkeep: number; materials?: Partial<ProvinceStock>;
+}> = {
+  M: { gold: 35, reserves: 8, upkeep: 2, materials: { food: 2, timber: 1 } },
   L: { gold: 55, reserves: 12, upkeep: 4 }, P: { gold: 65, reserves: 12, upkeep: 5 },
   H: { gold: 95, reserves: 16, upkeep: 8 }, B: { gold: 75, reserves: 12, upkeep: 6 },
   R: { gold: 105, reserves: 15, upkeep: 9 }, S: { gold: 110, reserves: 18, upkeep: 10 },
@@ -310,8 +403,8 @@ export const realmRecruitOptions: Record<LandUnitKind, { gold: number; reserves:
 };
 
 const coreRecruits = ['L', 'P', 'H', 'B'] as const;
-const campaignRecruits = [...coreRecruits, 'RS', 'RW', 'RB', 'ENG', 'RAM', 'BAL'] as const;
-const tutorialRecruits = [...coreRecruits, 'R', 'S'] as const;
+const campaignRecruits = ['M', ...coreRecruits, 'R', 'RS', 'RW', 'RB', 'ENG', 'S', 'RAM', 'BAL'] as const;
+const tutorialRecruits = ['M', ...coreRecruits, 'R', 'S'] as const;
 
 export function realmRecruitKinds(tutorial = false): readonly LandUnitKind[] {
   return tutorial ? tutorialRecruits : campaignRecruits;

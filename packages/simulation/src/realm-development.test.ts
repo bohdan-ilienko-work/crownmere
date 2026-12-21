@@ -6,6 +6,7 @@ import { autoResolveBattle, createBattle, withdrawBattleSide } from './battle';
 import { battleGateStrength, BATTLE_FRONT_GATE } from './battle-navigation';
 import { getDiplomaticPair } from './diplomacy';
 import { commodityTradeQuote } from './realm-commerce';
+import { realmProvinceEventChoices } from './realm-events';
 import {
   cityDevelopment, cityFortification, cityGateCapacity, cityProduction, cityProjectQuote, cityRecruitQuote, cityRecruitmentRequirement,
   developmentIncome, migrateRealmDevelopment, provinceStock,
@@ -15,6 +16,9 @@ import { actRealm, createRealm, realmIncome, realmRecruitKinds } from './realm';
 import type { RealmAction, RealmState } from './realm';
 
 function act(state: RealmState, action: RealmAction) {
+  if (action.type === 'end-turn' && state.turn === state.player) {
+    for (const { id } of realmProvinceEventChoices(state)) state = act(state, { type: 'answer-province-event', eventId: id, choice: 'decline' });
+  }
   const result = actRealm(state, action);
   expect(result.error).toBeUndefined();
   return result.state;
@@ -47,34 +51,39 @@ it('assigns asymmetrical starting territories, productive districts and chartere
 it('queues one upgrade, deducts materials immediately, and unlocks elite recruitment only after the new district opens', () => {
   let state = createRealm({ player: 1, opponents: [4] });
   const city = () => state.cities.find(({ id }) => id === 'P01')!;
-  const forge = { kind: 'district', district: 'forge' } as const;
-  const order = { type: 'build-city', cityId: 'P01', project: forge } as const;
+  city().development!.districts['sword-school'] = 1;
+  const school = { kind: 'district', district: 'sword-school' } as const;
+  const order = { type: 'build-city', cityId: 'P01', project: school } as const;
   expect(cityDevelopment(city()).level).toBe(3);
   expect(cityProjectQuote(city(), { kind: 'district', district: 'stables' })?.reason).toContain('4');
-  expect(cityRecruitmentRequirement(city(), 'H')).toBe('Оружейная');
-  expect(actRealm(state, { type: 'recruit', cityId: 'P01', kind: 'H' }).error).toContain('Оружейная');
+  expect(cityRecruitmentRequirement(city(), 'H')).toBe('Школа мечников ур. 2');
+  expect(actRealm(state, { type: 'recruit', cityId: 'P01', kind: 'H' }).error).toContain('Школа мечников');
   const before = state.factions[0];
+  const price = cityProjectQuote(city(), school)!;
   state = act(state, order);
-  expect(state.factions[0].gold).toBe(before.gold - 110);
-  expect(provinceStock(state.factions[0]).stone).toBe(provinceStock(before).stone - 12);
-  expect(provinceStock(state.factions[0]).iron).toBe(provinceStock(before).iron - 6);
-  expect(cityDevelopment(city()).project?.remainingTurns).toBe(2);
-  expect(actRealm(state, { type: 'build-city', cityId: 'P01', project: { kind: 'level' } }).error).toContain('уже');
+  expect(state.factions[0].gold).toBe(before.gold - price.gold);
+  expect(provinceStock(state.factions[0]).timber).toBe(provinceStock(before).timber - price.supplies.timber!);
+  expect(provinceStock(state.factions[0]).iron).toBe(provinceStock(before).iron - price.supplies.iron!);
+  expect(cityDevelopment(city()).project?.remainingTurns).toBe(3);
+  expect(actRealm(state, { type: 'build-city', cityId: 'P01', project: { kind: 'level' } }).error).toMatch(/уже/i);
   state = nextOwnTurn(JSON.parse(JSON.stringify(state)), 1);
-  expect(cityDevelopment(city()).project?.remainingTurns).toBe(1);
-  state = nextOwnTurn(state, 1);
-  expect(cityDevelopment(city())).toMatchObject({ districts: { forge: 1 }, project: null });
+  expect(cityDevelopment(city()).project?.remainingTurns).toBe(2);
+  expect(cityRecruitmentRequirement(city(), 'H')).toBeDefined();
+  state = nextOwnTurn(nextOwnTurn(state, 1), 1);
+  expect(cityDevelopment(city())).toMatchObject({ districts: { 'sword-school': 2 }, project: null });
   state = act(state, { type: 'recruit', cityId: 'P01', kind: 'H' });
+  expect(state.armies.find(({ id }) => id === city().armyId)?.units.some(({ kind }) => kind === 'H')).toBe(false);
+  state = nextOwnTurn(nextOwnTurn(state, 1), 1);
   expect(state.armies.find(({ id }) => id === city().armyId)?.units.some(({ kind }) => kind === 'H')).toBe(true);
 });
 
 it.each([
   ['RS', 4, { stables: 1 }, 'Конюшни', 105, 15, 9],
   ['RW', 4, { stables: 1, forge: 1 }, 'Конюшни', 115, 16, 10],
-  ['RB', 5, { stables: 2 }, 'Конюшни ур. 2', 115, 17, 10],
+  ['RB', 5, { stables: 2 }, 'Конюшни', 115, 17, 10],
   ['ENG', 3, { forge: 1 }, 'Оружейная', 90, 14, 7],
-  ['RAM', 5, { forge: 1, workshop: 1 }, 'Осадный двор', 110, 18, 10],
-  ['BAL', 6, { forge: 1, workshop: 2 }, 'Осадный двор ур. 2', 143, 22, 12],
+  ['RAM', 5, { forge: 1, workshop: 1 }, 'Осадная мастерская', 110, 18, 10],
+  ['BAL', 6, { forge: 1, workshop: 2 }, 'Осадная мастерская', 143, 22, 12],
 ] as const)('unlocks %s at the right district rank, charging the quoted recruitment and upkeep', (kind, level, districts, requirement, gold, reserves, upkeep) => {
   const state = createRealm({ player: 1, opponents: [4] });
   const city = state.cities.find(({ id }) => id === 'P01')!;
@@ -92,11 +101,14 @@ it.each([
   Object.assign(city.development!.districts, districts);
   expect(cityRecruitmentRequirement(city, kind)).toBeUndefined();
   expect(cityRecruitQuote(city, kind)).toEqual({ gold, reserves, upkeep });
-  const trained = act(state, action);
+  let trained = act(state, action);
   const paying = trained.factions.find(({ id }) => id === owner.id)!;
   expect(paying).toMatchObject({ gold: owner.gold - gold, reserves: owner.reserves - reserves });
+  expect(trained.armies.find(({ id }) => id === army.id)).toMatchObject({ movement: army.movement, units: army.units });
+  const turns = trained.cities.find(({ id }) => id === city.id)!.training![0].turns;
+  for (let turn = 0; turn < turns; turn++) trained = nextOwnTurn(trained, 1);
   expect(trained.armies.find(({ id }) => id === army.id)).toMatchObject({
-    movement: 0, units: [...army.units, expect.objectContaining({ kind, strength: 100 })],
+    units: [...army.units, expect.objectContaining({ kind, strength: 100 })],
   });
   expect(realmIncome(trained, 1).landUpkeep - realmIncome(state, 1).landUpkeep).toBe(upkeep);
 });
@@ -106,10 +118,11 @@ it('keeps First Bell and the upkeep of saved legacy units while recruiting speci
   const city = regular.cities.find(({ id }) => id === 'P01')!;
   const starting = regular.armies.find(({ id }) => id === city.armyId)!;
   expect(starting.units.map(({ kind }) => kind)).toEqual(['L', 'L', 'P', 'B']);
-  expect(realmRecruitKinds()).toEqual(['L', 'P', 'H', 'B', 'RS', 'RW', 'RB', 'ENG', 'RAM', 'BAL']);
+  expect(realmRecruitKinds()).toEqual(['M', 'L', 'P', 'H', 'B', 'R', 'RS', 'RW', 'RB', 'ENG', 'S', 'RAM', 'BAL']);
   city.development!.districts = { ...city.development!.districts, stables: 1, workshop: 1 };
   for (const kind of ['R', 'S'] as const) {
-    expect(actRealm(regular, { type: 'recruit', cityId: city.id, kind }).state).toBe(regular);
+    const ordered = act(regular, { type: 'recruit', cityId: city.id, kind });
+    expect(ordered.cities.find(({ id }) => id === city.id)?.training?.[0]).toMatchObject({ request: { kind }, paid: expect.anything() });
   }
   starting.units[2].kind = 'R';
   starting.units[3].kind = 'S';
@@ -118,9 +131,14 @@ it('keeps First Bell and the upkeep of saved legacy units while recruiting speci
   expect(nextOwnTurn(saved, 1).armies.find(({ id }) => id === starting.id)?.units).toEqual(starting.units);
 
   const tutorial = createRealm({ player: 1, tutorial: true });
-  expect(realmRecruitKinds(true)).toEqual(['L', 'P', 'H', 'B', 'R', 'S']);
+  expect(realmRecruitKinds(true)).toEqual(['M', 'L', 'P', 'H', 'B', 'R', 'S']);
   expect(actRealm(tutorial, { type: 'recruit', cityId: city.id, kind: 'RAM' }).state).toBe(tutorial);
-  const trained = act(tutorial, { type: 'recruit', cityId: city.id, kind: 'S' });
+  const militia = act(tutorial, { type: 'recruit', cityId: city.id, kind: 'M' });
+  expect(militia.armies[0].units).toEqual(tutorial.armies[0].units);
+  expect(nextOwnTurn(militia, 1).armies[0].units.at(-1)?.kind).toBe('M');
+  const ordered = act(tutorial, { type: 'recruit', cityId: city.id, kind: 'S' });
+  expect(ordered.armies[0].units).toEqual(tutorial.armies[0].units);
+  const trained = nextOwnTurn(nextOwnTurn(ordered, 1), 1);
   expect(trained.armies[0].units.at(-1)?.kind).toBe('S');
 });
 

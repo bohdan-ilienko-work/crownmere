@@ -1,0 +1,24 @@
+.trade-atlas {
+  display: grid;
+  grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
+  height: min(335px, calc(100dvh - 118px));
+  min-height: 145px;
+  color: #e7d4b0;
+  gap: 12px;
+}
+.trade-sheet, .trade-index { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.realm-root .trade-index > button { display: flex; padding: 8px; align-items: center; gap: 9px; text-align: left; justify-content: flex-start; }
+.trade-index > button + button { margin-top: 4px; }
+.trade-index svg { flex: 0 0 18px; color: #dec17c; }
+.trade-index small { display: block; margin-top: 3px; color: #cbbba3; }
+.trade-sheet p { font-size: max(12px, var(--realm-label)); line-height: 1.4; margin: 4px 0; }
+.trade-sheet .trade-flow { padding: 6px 0; border-block: 1px solid #816441; font-weight: 800; color: #f3cb85; }
+.trade-sheet > button { margin-top: 6px; }
+.trade-groups { display: flex; gap: 3px; overflow-x: auto; }
+.trade-groups > button { flex: 0 0 auto; width: auto; }
+.realm-root .campaign-context .context-march { display: flex; align-items: center; justify-content: space-between; gap: 7px; color: #f3cb85; }
+.context-march .realm-button { flex: none; width: auto; }
+@media (orientation: portrait) {
+  .trade-atlas { height: min(680px, calc(100dvh - 118px)); grid-template-columns: 1fr; grid-template-rows: 40% 1fr; }
+}
+.campaign-context .context-recruit .realm-button { white-space: normal; line-height: 1.15; }

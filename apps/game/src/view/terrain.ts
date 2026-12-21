@@ -12,6 +12,7 @@ import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type B
 import { drawDirtRoad } from './roads';
 import { drawHarbor } from './harbor';
 import { drawSettlement } from './settlements';
+import { isTrainingWard, trainingWardColors } from './settlement-wards';
 import { palisadeFinish, pointedPalisade, timberCurtain, timberFinish, timberRoof, woodenWatchtower,
   type WallFinish, type WallWalk } from './wooden-fortifications';
 
@@ -948,7 +949,8 @@ function campaignDistrict(surface: Surface, center: Point, angle: number, distri
   rank: number, available = 1) {
   const size = (0.88 + rank * 0.11) * available;
   const at = (x: number, depth: number) => offset(center, x * size, depth * size, angle);
-  surface.box(center, 3.9 * size, 2.70 * size, 0.061, 0.096, district === 'stables' ? '#AE975F' : '#B5A384', angle);
+  const training = isTrainingWard(district) ? trainingWardColors[district] : undefined;
+  surface.box(center, 3.9 * size, 2.70 * size, 0.061, 0.096, training?.yard ?? (district === 'stables' ? '#AE975F' : '#B5A384'), angle);
   if (district === 'market') {
     stripedTent(surface, at(-0.88, 0.18), 1.64 * size, 1.48 * size, angle, '#AE6247', '#EDC79A');
     stripedTent(surface, at(0.94, 0.17), 1.59 * size, 1.46 * size, angle, '#578785', '#EBD19D');
@@ -959,9 +961,28 @@ function campaignDistrict(surface: Surface, center: Point, angle: number, distri
   } else if (district === 'works') {
     farmhouse(surface, at(-0.62, 0.10), 1.82 * size, 1.56 * size, 1.47, angle, '#98713F');
     for (const y of [-0.56, 0.60]) surface.tower(at(1.02, y), 0.11, 1.56 + rank * 0.18, 0.43 * size, 0.14, '#C7A064', 6);
-  } else if (district === 'barracks') {
-    farmhouse(surface, at(-0.83, 0.18), 1.53 * size, 1.74 * size, 1.65 + rank * 0.20, angle, '#995447');
-    farmhouse(surface, at(0.90, 0.20), 1.50 * size, 1.62 * size, 1.37 + rank * 0.20, angle, '#AD6B50');
+  } else if (training) {
+    farmhouse(surface, at(-0.83, 0.18), 1.59 * size, 1.75 * size, 1.43 + rank * 0.19, angle, training.roof);
+    if (district === 'barracks') {
+      surface.box(at(0.84, 0.67), 1.38 * size, 0.21 * size, 0.10, 0.43, '#7F694C', angle);
+      for (const x of rank > 1 ? [0.33, 0.84, 1.35] : [0.52, 1.16]) {
+        surface.box(at(x, 0.57), 0.38 * size, 0.14 * size, 0.32, 0.89, training.trim, angle);
+        surface.box(at(x, 0.48), 0.14 * size, 0.08 * size, 0.51, 0.70, '#9C533E', angle);
+      }
+    } else if (district === 'sword-school') {
+      surface.box(at(0.87, 0.02), 1.61 * size, 1.57 * size, 0.10, 0.26, '#8D694D', angle);
+      surface.box(at(0.87, 0.02), 1.40 * size, 1.36 * size, 0.26, 0.275, training.trim, angle);
+      for (const x of [0.53, 1.21]) {
+        surface.tower(at(x, 0.11), 0.27, 0.77, 0.10 * size, 0.09 * size, '#8D694D', 4);
+        surface.tower(at(x, 0.11), 0.71, 0.98, 0.23 * size, 0.19 * size, '#BA8B54', 5);
+      }
+    } else {
+      surface.box(at(0.86, 0.54), 1.40 * size, 0.25 * size, 0.10, 0.53, '#82684E', angle);
+      for (const x of rank > 1 ? [0.34, 0.68, 1.02, 1.36] : [0.44, 0.85, 1.26]) {
+        surface.tower(at(x, 0.44), 0.11, 0.97, 0.043 * size, 0.031 * size, '#977854', 4);
+        surface.tower(at(x, 0.44), 0.97, 1.20, 0.09 * size, 0.008, training.trim, 4);
+      }
+    }
   } else if (district === 'forge') {
     farmhouse(surface, at(-0.37, 0.05), 2.45 * size, 1.76 * size, 1.65 + rank * 0.15, angle, '#615B61');
     surface.tower(at(0.52, -0.36), 0.12, 2.56 + rank * 0.23, 0.29 * size, 0.21, '#76695D', 5);
@@ -1037,7 +1058,7 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
     else campaignKeep(surface, at(0, 5.79), angle, profile.level);
     if (!profile) continue;
 
-    const districts = (['barracks', 'forge', 'stables', 'workshop', 'works'] as const).flatMap((district) => {
+    const districts = (['barracks', 'sword-school', 'spear-school', 'forge', 'stables', 'workshop', 'works'] as const).flatMap((district) => {
       const rank = profile.districts[district];
       return rank ? [{ district, rank }] : [];
     });

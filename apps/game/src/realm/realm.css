@@ -438,3 +438,9 @@
 @media (max-width: 760px) {
   .combat-top .combat-relief-stack { position: absolute; top: 54px; left: 0; }
 }
+
+.militia-portrait { position: relative; filter: saturate(.72); }
+.realm-root .militia-portrait > svg {
+  position: absolute; bottom: 0; right: 0; height: 50%; width: 50%; padding: 1px;
+  color: #ffe2a3; background: #492e16; border-radius: 50% 0 0 0;
+}

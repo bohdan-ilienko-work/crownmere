@@ -8,7 +8,7 @@ import { calculateTrade, clearInvalidBlockades, fleetDockedAt, NAVAL_SHIPS, near
 import type { Blockade, Fleet, NavalPort, TradeIncome } from './naval';
 import { atWar, authorizedRealmRoute, cityCount, directLegal, distance, province, realmArmyInContact, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
 import { realmCityYield, realmRecruitOptions } from './realm-model';
-import { advanceCityProject, cityFortification, cityGateCapacity, cityGuardKinds, cityPortTradeCapacity, cityProjectName, cityProjectResultLabel, cityProvision, developmentIncome, emptyProvinceStock,
+import { cityFortification, cityGateCapacity, cityGuardKinds, cityPortTradeCapacity, cityProvision, developmentIncome, emptyProvinceStock,
   initialCityDevelopment, provinceCommodities, startingProvinceStock, syncCityGarrison } from './realm-development';
 import type { CityDevelopment } from './realm-development';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
@@ -18,8 +18,22 @@ import { consumeRealmArmyMovementAdjustment, prepareRealmAgents, releaseRealmArm
 import { realmCitiesIntel, realmEventWitnesses } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
 import { initializeRealmDynasties, prepareRealmDynastyTurn } from './realm-dynasty';
-import { advanceRealmProvinceEvents, applyRealmFoodAndGrowth } from './realm-events';
+import { realmProvinceEventCatalog } from './realm-event-catalog';
+import { adjustRealmProvinceEconomy, advanceRealmProvinceEvents, applyRealmFoodAndGrowth, realmProvinceEffectValue,
+  reconcileRealmProvinceEvents, resolveBotProvinceEventChoices } from './realm-events';
+import type { RealmProvinceNotice } from './realm-events';
 import { advanceRealmNegotiations, payRealmTributes } from './realm-negotiation';
+import { advanceRealmTradeContracts, realmTradeContractText } from './realm-commerce';
+import { collectRealmTradeRoutes } from './realm-trade-routes';
+import { advanceRealmDepartures, interruptRealmFleetPassage, interruptRealmPassage } from './realm-passage';
+import { reconcileRealmMarchPermissions } from './realm-movement';
+import { advanceRealmDispatches } from './realm-dispatch';
+import { advanceRealmMarches } from './realm-movement';
+import { advanceRealmConstruction, refreshRealmConstruction } from './realm-construction';
+import { refreshRealmTraining } from './realm-training';
+import { planRealmStart, selectRealmOpponents } from './realm-start';
+
+export { selectRealmOpponents } from './realm-start';
 
 // The footprint is fixed by province, keep level and wall rank. A long siege
 // should not rebuild a whole tactical map every time the armies end a turn.
@@ -44,8 +58,8 @@ export function nextRealmId(state: RealmState, prefix: string): string {
 }
 
 export function noteRealm(state: RealmState, type: RealmLogEntry['type'], text: string,
-  faction: number | null = state.turn, visibleTo?: number[]): void {
-  state.log.push({ sequence: state.log.length + 1, round: state.round, faction, type, text, visibleTo });
+  faction: number | null = state.turn, visibleTo?: number[], details?: string): void {
+  state.log.push({ sequence: state.log.length + 1, round: state.round, faction, type, text, visibleTo, ...(details ? { details } : {}) });
 }
 
 export function makeGarrison(city: string, strength: number, development?: CityDevelopment): RealmUnit[] {
@@ -54,9 +68,16 @@ export function makeGarrison(city: string, strength: number, development?: CityD
   }));
 }
 
-export function buildRealmArmy(state: RealmState, faction: number, position: RealmArmy['position'], units: RealmUnit[], cityId: string | null): RealmArmy {
+export function noteRealmProvinceEvent(state: RealmState, event: RealmProvinceNotice, faction: number) {
+  const entry = event.kind && realmProvinceEventCatalog.find(item => item.kind === event.kind);
+  const details = entry ? [entry.description, ...(entry.cost ? entry.effects.map(e => e.label) : [])].join(' · ') : undefined;
+  state.log.push({ sequence: state.log.length + 1, round: state.round, faction, type: 'event', text: event.text,
+    visibleTo: [faction], provinceId: event.cityId, eventKind: event.kind, details });
+}
+
+export function buildRealmArmy(state: RealmState, faction: number, position: RealmArmy['position'], units: RealmUnit[], cityId: string | null, founding = false): RealmArmy {
   const id = nextRealmId(state, 'army');
-  const hero = assignHero(state.heroes, { factionId: faction, profession: 'general', groupId: id, ownTurn: realmFaction(state, faction)?.turns ?? 0 });
+  const hero = founding ? assignHero(state.heroes, { factionId: faction, profession: 'general', groupId: id, ownTurn: realmFaction(state, faction)?.turns ?? 0 }) : undefined;
   const army: RealmArmy = { id, faction, position, movement: 0, retreated: false, units, cityId, siegeCityId: null, commanderId: hero?.id ?? '' };
   state.armies.push(army);
   return army;
@@ -142,6 +163,7 @@ export function relocateRealmPortFleet(state: RealmState, fleet: Fleet): void {
 }
 
 export function evictRealmGuests(state: RealmState, departing?: { from: number; to: number }): void {
+  reconcileRealmMarchPermissions(state);
   const ownerAt = (point: Point) => {
     const region = provinceAt(point)?.id;
     return state.cities.find(({ id }) => id === region)?.owner ?? null;
@@ -152,7 +174,13 @@ export function evictRealmGuests(state: RealmState, departing?: { from: number; 
     const originOwner = ownerAt(army.position);
     const leavingWarPartner = departing && ((army.faction === departing.from && originOwner === departing.to)
       || (army.faction === departing.to && originOwner === departing.from));
-    if (!leavingWarPartner && realmCanEnter(state, army.faction, army.position)) continue;
+    if (!leavingWarPartner) {
+      if (originOwner && !canEnterLand(state.diplomacy, army.faction, originOwner)) interruptRealmPassage(state, army, originOwner);
+      continue;
+    }
+    // A surprise declaration still separates former partners before hostilities.
+    delete army.marchOrder;
+    delete army.dispatch;
     const hostile = state.armies.filter((other) => realmArmyOnLand(other) && other.id !== army.id && !other.cityId && other.faction !== originOwner
       && atWar(state, army.faction, other.faction));
     const allowed = (point: Point) => realmCanEnter(state, army.faction, point)
@@ -188,7 +216,10 @@ export function evictRealmGuests(state: RealmState, departing?: { from: number; 
   }
   const ports = realmPorts(state);
   for (const fleet of state.fleets) {
-    if (fleet.held || !ports.some(({ owner, dock }) => fleetDockedAt(fleet, dock) && !allowsRealmDock(state, fleet.faction, owner))) continue;
+    const closed = ports.find(({ owner, dock }) => fleetDockedAt(fleet, dock) && !allowsRealmDock(state, fleet.faction, owner));
+    if (fleet.held || !closed) continue;
+    if (closed.owner && !departing) interruptRealmFleetPassage(state, fleet, closed.owner, closed.id);
+    delete fleet.marchOrder;
     relocateRealmPortFleet(state, fleet);
   }
 }
@@ -252,7 +283,7 @@ export function forecastRealmTrade(state: RealmState, faction: number, observer 
 }
 
 function incomeLedger(state: RealmState, faction: number, trade: TradeIncome): RealmLedger {
-  const development = developmentIncome(state, faction);
+  const development = adjustRealmProvinceEconomy(state, faction, developmentIncome(state, faction));
   const gold = state.cities.filter(({ owner }) => owner === faction).reduce((sum, city) => sum + realmCityYield[province(city.id).type][0], development.levelIncome);
   const reserves = state.cities.filter(({ owner }) => owner === faction).reduce((sum, city) => sum + realmCityYield[province(city.id).type][1], 0);
   const landUpkeep = state.armies.filter((army) => army.faction === faction).flatMap(({ units }) => units)
@@ -325,9 +356,10 @@ export function realmIncome(state: RealmState, faction: number, recordPayout = f
   return incomeLedger(state, faction, trade);
 }
 
-function repairCity(city: RealmCity) {
+function repairCity(state: RealmState, city: RealmCity) {
   if (city.siegeArmyId) return;
-  const repair = cityFortification(city).repair;
+  const bonus = city.owner === null ? 0 : realmProvinceEffectValue(state, city.owner, city.id, 'gate-repair');
+  const repair = Math.max(0, cityFortification(city).repair + bonus);
   city.gate = Math.min(cityGateCapacity(city), city.gate + repair);
   if (city.flankGateDamage) {
     for (const [id, damage] of Object.entries(city.flankGateDamage)) {
@@ -337,7 +369,8 @@ function repairCity(city: RealmCity) {
     if (!Object.keys(city.flankGateDamage).length) delete city.flankGateDamage;
   }
   const { hunger, weather } = cityProvision(city);
-  if (weather !== 'illness' && !hunger) for (const unit of city.garrison) unit.strength = Math.min(100, unit.strength + 25);
+  const care = city.owner === null ? 0 : realmProvinceEffectValue(state, city.owner, city.id, 'garrison-recovery');
+  if ((weather !== 'illness' || care > 0) && !hunger) for (const unit of city.garrison) unit.strength = Math.min(100, unit.strength + 25 + care);
 }
 
 export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): void {
@@ -361,7 +394,9 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
       delete army.held;
       noteRealm(state, 'march', 'Армия вернулась на карту.', army.faction, [army.faction]);
     }
-    army.movement = 100 + consumeRealmArmyMovementAdjustment(state, army, faction.turns);
+    const region = army.cityId ?? (state.provinceEffects?.length ? provinceAt(army.position)?.id : undefined);
+    const localReadiness = region ? realmProvinceEffectValue(state, faction.id, region, 'army-movement') : 0;
+    army.movement = 100 + consumeRealmArmyMovementAdjustment(state, army, faction.turns) + localReadiness;
     army.retreated = false;
     const city = state.cities.find(({ id }) => id === army.siegeCityId);
     if (!city) continue;
@@ -385,11 +420,13 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
   for (const fleet of state.fleets.filter((fleet) => fleet.faction === faction.id)) {
     if (fleet.held) relocateRealmPortFleet(state, fleet);
     if (fleet.held) continue;
-    fleet.movement = 120;
+    const harbor = state.provinceEffects?.length ? state.cities.find((city) => city.owner === faction.id
+      && province(city.id).dock && fleetDockedAt(fleet, province(city.id).dock!)) : undefined;
+    fleet.movement = 120 + (harbor ? realmProvinceEffectValue(state, faction.id, harbor.id, 'fleet-movement') : 0);
     fleet.retreated = false;
   }
   for (const city of state.cities.filter(({ owner }) => owner === faction.id)) {
-    repairCity(city);
+    repairCity(state, city);
     if (!city.siegeArmyId) syncCityGarrison(city, state.armies.find(({ id }) => id === city.armyId)?.units.length ?? 0);
     city.servicesTurn = state.turnSerial;
     city.servicesBlocked = Boolean(city.siegeArmyId);
@@ -399,8 +436,21 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
     city.shipRefillUsed = false;
   }
   state.phase = 'orders';
+  for (const event of resolveBotProvinceEventChoices(state)) noteRealmProvinceEvent(state, event, faction.id);
+  advanceRealmDepartures(state, faction.id);
+  advanceRealmMarches(state, faction.id);
+  advanceRealmDispatches(state, faction.id);
+  refreshRealmTraining(state, true);
+  refreshRealmConstruction(state);
   prepareRealmAgents(state, faction.id);
   refreshRealmSight(state);
+  for (const { contract, gold } of advanceRealmTradeContracts(state, faction.id)) {
+    ledger.net += gold;
+    const status = contract.status === 'paused' ? 'Поставка приостановлена'
+      : contract.status === 'terminated' ? 'Контракт прекращён'
+        : contract.status === 'completed' ? 'Контракт выполнен' : 'Поставка завершена';
+    noteRealm(state, 'naval', `${status} · ${realmTradeContractText(contract)}`, contract.faction, [contract.faction, contract.partnerId]);
+  }
   noteRealm(state, 'income', `Казна ${ledger.net >= 0 ? '+' : ''}${ledger.net}, резервы +${ledger.reserves + (ledger.supportReserves ?? 0)}.`, faction.id, [faction.id]);
 }
 
@@ -411,11 +461,11 @@ function beginRealmTurn(state: RealmState) {
   state.botGroups = {};
   state.firstOrder = false;
   faction.turns++;
+  reconcileRealmProvinceEvents(state);
   prepareRealmDynastyTurn(state, faction.id);
-  for (const { text } of advanceRealmProvinceEvents(state, faction.id)) noteRealm(state, 'turn', text, faction.id, [faction.id]);
+  for (const event of advanceRealmProvinceEvents(state, faction.id)) noteRealmProvinceEvent(state, event, faction.id);
   for (const city of state.cities.filter(({ owner }) => owner === faction.id)) {
-    const completed = advanceCityProject(city);
-    if (completed) noteRealm(state, 'construction', `${province(city.id).name} · ${cityProjectName(city.id, completed.request)} ${cityProjectResultLabel(completed.request, completed.target)}.`, faction.id, [faction.id]);
+    advanceRealmConstruction(state, city);
   }
   const ledger = realmIncome(state, faction.id, true);
   faction.ledger = ledger;
@@ -425,7 +475,8 @@ function beginRealmTurn(state: RealmState) {
     const stock = faction.stock ??= emptyProvinceStock();
     for (const item of provinceCommodities) stock[item] += ledger.production[item];
   }
-  for (const { text } of applyRealmFoodAndGrowth(state, faction.id)) noteRealm(state, 'income', text, faction.id, [faction.id]);
+  collectRealmTradeRoutes(state, faction.id, ledger);
+  for (const event of applyRealmFoodAndGrowth(state, faction.id)) noteRealmProvinceEvent(state, event, faction.id);
   const tributes = payRealmTributes(state, faction.id);
   if (tributes.length) {
     ledger.tributePaid = tributes.reduce((sum, payment) => sum + (payment.paid ? payment.gold : 0), 0);
@@ -452,7 +503,7 @@ export function nextRealmOpener(state: RealmState): number {
 }
 
 function finishRealmRound(state: RealmState): boolean {
-  for (const city of state.cities.filter(({ owner }) => owner === null)) repairCity(city);
+  for (const city of state.cities.filter(({ owner }) => owner === null)) repairCity(state, city);
   for (const faction of state.factions.filter(({ eliminated }) => !eliminated)) {
     if (!holdsRealmObjective(state, faction.id)) {
       faction.streak = 0;
@@ -496,39 +547,27 @@ export function advanceRealmTurn(state: RealmState): void {
   beginRealmTurn(state);
 }
 
-export function selectRealmOpponents(player: number, explicit: number[] = [], count = explicit.length || 5): number[] {
-  const candidates = atlas.factions.map(({ id }) => id).filter((id) => id !== player);
-  const desired = Math.min(5, Math.max(1, Math.trunc(count) || 1));
-  const picked = [...new Set(explicit.filter((id) => candidates.includes(id)))].slice(0, desired);
-  const clockwise = (id: number) => (id - player + 6) % 6;
-  const spacing = (a: number, b: number) => Math.min(Math.abs(a - b), 6 - Math.abs(a - b));
-  while (picked.length < desired) {
-    const chosen = [player, ...picked];
-    const rank = (id: number) => Math.min(...chosen.map((other) => spacing(id, other)));
-    const [available] = candidates.filter((id) => !picked.includes(id)).sort((a, b) => rank(b) - rank(a) || clockwise(a) - clockwise(b));
-    picked.push(available);
-  }
-  return picked;
-}
-
 export function initializeRealm(config: RealmConfig): RealmState {
   const player = config.tutorial ? 1 : config.player;
   if (!atlas.factions.some(({ id }) => id === player)) throw new RangeError(`Unknown faction ${player}`);
   const opponents = config.tutorial ? [4] : selectRealmOpponents(player, config.opponents, config.opponentCount);
   const roster = [player, ...opponents].sort((a, b) => a - b);
+  const opening = planRealmStart(config);
+  const queue = opening ? [...roster.filter((id) => id >= player), ...roster.filter((id) => id < player)] : roster;
   const factions: RealmFaction[] = roster.map((id) => ({ id, gold: 260, reserves: 55, streak: 0, streakSince: null, eliminated: false, turns: 0, ledger: null,
     ...(config.tutorial ? {} : { stock: startingProvinceStock() }) }));
   const cityOwners = new Map(atlas.factions.filter(({ id }) => roster.includes(id))
     .flatMap((faction) => (config.tutorial ? faction.startIfActive : startingRealmProvinces(faction.id)).map((id) => [id, faction.id] as const)));
   const cities: RealmCity[] = atlas.provinces.map(({ id }) => {
     const development = config.tutorial ? undefined : initialCityDevelopment(id);
-    return { id, owner: cityOwners.get(id) ?? null, gate: cityGateCapacity({ id }), garrison: makeGarrison(id, 100, development), armyId: null, siegeArmyId: null,
+    return { id, owner: opening ? opening.owners[id] : cityOwners.get(id) ?? null, gate: cityGateCapacity({ id }), garrison: makeGarrison(id, 100, development), armyId: null, siegeArmyId: null,
       servicesTurn: 0, recruitUsed: false, refillUsed: false, shipRefillUsed: false, servicesBlocked: false, marineBlocked: false, development };
   });
   const state: RealmState = {
     format: 1, mapVersion: worldTerrainVersion, player, difficulty: config.tutorial ? 'calm' : config.difficulty ?? 'current', tutorial: config.tutorial ?? false,
-    round: 1, opener: roster[0], turn: roster[0], queue: roster, turnSerial: 0, phase: 'orders', firstOrder: false,
-    factions, cities, armies: [], fleets: [], blockades: [], diplomacy: createDiplomacy(roster), heroes: createHeroRoster(roster),
+    ...(opening ? { campaignStart: opening.start } : {}),
+    round: 1, opener: queue[0], turn: queue[0], queue, turnSerial: 0, phase: 'orders', firstOrder: false,
+    factions, cities, armies: [], fleets: [], blockades: [], diplomacy: opening?.diplomacy ?? createDiplomacy(roster), heroes: createHeroRoster(roster),
     pending: null, report: null, winner: null, seen: {},
     cityIntel: config.tutorial ? { [player]: { P03: { owner: null, round: 1, source: 'vision' } } } : {},
     log: [], applied: [], serial: 1, botActions: 0, botGroups: {},
@@ -537,7 +576,7 @@ export function initializeRealm(config: RealmConfig): RealmState {
     const capital = province(faction.capital);
     const town = state.cities.find(({ id }) => id === capital.id)!;
     const army = buildRealmArmy(state, faction.id, capital.gate, (['L', 'L', 'P', 'B'] as const)
-      .map((kind) => ({ id: nextRealmId(state, 'unit'), kind, strength: 100 })), capital.id);
+      .map((kind) => ({ id: nextRealmId(state, 'unit'), kind, strength: 100 })), capital.id, true);
     town.armyId = army.id;
     buildRealmFleet(state, faction.id, capital.dock!, Array.from({ length: 2 }, () => ({ id: nextRealmId(state, 'ship'), kind: 'boat', condition: 100 })));
   }

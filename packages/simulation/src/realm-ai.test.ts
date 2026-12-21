@@ -81,10 +81,14 @@ it('recruits a fifth independent field army when the frontier has no support', (
   }];
   state.botActions = 1;
   const action = chooseRealmBotAction(state);
-  expect(action).toEqual({ type: 'recruit', cityId: town.id, kind: 'L' });
-  const recruited = actRealm(state, action);
+  expect(action).toEqual({ type: 'recruit', cityId: town.id, kind: 'M' });
+  const side = state.turn;
+  let recruited = actRealm(state, action);
   expect(recruited.error).toBeUndefined();
-  expect(recruited.state.armies.filter(({ faction }) => faction === state.turn)).toHaveLength(5);
+  expect(recruited.state.armies.filter(({ faction }) => faction === side)).toHaveLength(4);
+  do recruited = actRealm(recruited.state, { type: 'end-turn' }); while (!recruited.error && recruited.state.turn !== side);
+  expect(recruited.error).toBeUndefined();
+  expect(recruited.state.armies.filter(({ faction }) => faction === side)).toHaveLength(5);
 });
 
 it('starts one affordable core-city project while preserving gold for the army', () => {
@@ -110,6 +114,8 @@ it('starts the stables before more expensive siege workshops when the capital ca
   faction.stock = { food: 80, timber: 80, stone: 80, iron: 80 };
   capital.development!.level = 4;
   capital.development!.districts.forge = 1;
+  capital.development!.districts['sword-school'] = 1;
+  capital.development!.districts['spear-school'] = 1;
   state.round = 4;
   const action = chooseRealmBotAction(state);
   expect(action).toEqual({ type: 'build-city', cityId: capital.id, project: { kind: 'district', district: 'stables' } });

@@ -135,6 +135,11 @@ function headgear(figure: Figure, style: TrooperStyle, livery: Livery) {
   const { triangle, quad, tower, strut, box } = figure;
   const high = faction === 4 ? 1.8 : 1.59;
   const brim = faction === 4 ? 0.222 : faction === 1 ? 0.30 : 0.271;
+  if (kind === 'M') {
+    tower([0, 0.054], high - 0.025, high + 0.034, brim, brim, livery.dark, 5);
+    tower([-0.025, 0.071], high + 0.029, high + 0.162, brim * 0.86, brim * 0.64, '#A59872', 5);
+    return;
+  }
   if (kind === 'ENG') {
     tower([0, 0.052], high - 0.018, high + 0.17, brim * 0.85, brim * 0.57, '#A3714A', 5);
     for (const x of [-0.106, 0.106]) {
@@ -235,6 +240,7 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
   const archer = kind === 'B' || kind === 'RB';
   const drawnBlade = archer && style.closeCombat;
   const spear = kind === 'P' || kind === 'RS';
+  const militia = kind === 'M';
   const engineer = kind === 'ENG';
   const climbing = style.climbing && !mounted;
   const shoulder = heavy ? 0.35 : archer ? 0.245 : 0.279;
@@ -295,9 +301,10 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
     dagger(figure, bladeHand);
   } else if (climbing) {
     // Both hands stay on the ladder until front-rank contact.
-    const end: Vertex = spear ? [-0.30, 0.41, 2.08] : [-0.24, 0.37, 1.39];
+    const polearm = spear || militia;
+    const end: Vertex = polearm ? [-0.30, 0.41, militia ? 1.8 : 2.08] : [-0.24, 0.37, 1.39];
     if (archer) slungBow(figure, detailed);
-    else strut([0.36, 0.42, 0.30], end, spear ? 0.035 : 0.075, 0.024, spear ? '#AC7E51' : '#686256');
+    else strut([0.36, 0.42, 0.30], end, polearm ? 0.035 : 0.075, 0.024, polearm ? '#AC7E51' : '#686256');
   } else if (spear) {
     const butt: Vertex = [0.35, 0.14, 0.34];
     const neck: Vertex = mounted ? [0.49, -1.60, 1.48] : [0.52, -0.45, 2.30];
@@ -315,6 +322,15 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
     strut([0.366, -0.286, 0.55], [0.456, -0.296, 1.33], 0.045, 0.037, '#AA7C4C');
     box([0.456, -0.296], 0.31, 0.117, 1.27, 1.43, brass, -0.08);
     if (detailed) box([0, -0.24], 0.315, 0.02, 0.42, 0.82, '#B58655');
+  } else if (militia) {
+    strut([0.31, 0.025, 0.26], [0.56, -0.59, 1.72], 0.045, 0.039, '#9C744E');
+    triangle([0.50, -0.59, 1.66], [0.60, -0.59, 1.64], [0.60, -0.68, 1.94], '#A6A39A');
+    const center: Vertex = [-0.35, -0.398, 0.86];
+    const rim: Vertex[] = [[-0.60, -0.383, 0.86], [-0.46, -0.397, 1.09], [-0.22, -0.414, 1.07],
+      [-0.105, -0.42, 0.85], [-0.25, -0.414, 0.63], [-0.47, -0.395, 0.65]];
+    for (let side = 0; side < rim.length; side++) triangle(center, rim[side], rim[(side + 1) % rim.length],
+      side % 2 ? '#94704D' : '#A5815A');
+    if (detailed) box([-0.35, -0.418], 0.114, 0.041, 0.807, 0.925, '#71624D');
   } else {
     const hand: Vertex = [0.392, -0.3, 0.81];
     strut([0.36, -0.237, 0.68], hand, 0.052, 0.039, hide);

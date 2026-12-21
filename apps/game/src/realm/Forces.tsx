@@ -62,7 +62,7 @@ export function Forces({ groups, realm, selected, type, changeType, close, choos
               aria-pressed={selected === group.id} onClick={() => choose(group)}>
               <span className="forces-drawer-glyph"><Icon name={group.type === "army" ? "sword" : "flag"} /></span>
               <span className="forces-drawer-unit">
-                <b>{commander?.name ?? group.commanderId}</b>
+                <b>{commander?.name ?? (group.type === "army" ? "Отряд " + group.id.split("-").at(-1) : "Флот")}</b>
                 <small>{location} · {count} {group.type === "army" ? "отр." : "суд."}</small>
               </span>
               <strong>{Math.floor(group.movement)} ОП</strong>

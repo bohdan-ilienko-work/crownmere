@@ -233,6 +233,7 @@ export interface RealmTradeHarborPair {
 
 export function realmTradeHarborPair(
   state: RealmState, factionId: number, partnerId: number, visibleOnly = false, requiredPortId?: string,
+  partnerPortEligible?: (portId: string) => boolean,
 ): RealmTradeHarborPair | null {
   if (factionId === partnerId || atWar(state, factionId, partnerId) || realmFaction(state, factionId)?.eliminated
     || realmFaction(state, partnerId)?.eliminated) return null;
@@ -243,7 +244,7 @@ export function realmTradeHarborPair(
       .filter(({ income, route }) => income > 0 && route)
       .sort((a, b) => a.route!.cost - b.route!.cost || a.portId.localeCompare(b.portId));
   const from = openHarbors(factionId).find(({ portId }) => !requiredPortId || portId === requiredPortId);
-  const to = from ? openHarbors(partnerId)[0] : undefined;
+  const to = from ? openHarbors(partnerId).find(({ portId }) => !partnerPortEligible || partnerPortEligible(portId)) : undefined;
   if (!from || !to) return null;
   const home = worldContinentAt(province(from.portId).gate)?.id;
   const destination = worldContinentAt(province(to.portId).gate)?.id;

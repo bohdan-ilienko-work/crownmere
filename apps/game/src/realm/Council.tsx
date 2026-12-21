@@ -4,13 +4,14 @@ import {
   AGREEMENTS, agreementAvailability, availableSkills, diplomaticStatus, realmCitiesIntel,
   getDiplomaticPair, HERO_TRAITS, heroAvailability, heroBattleEffects, heroRank, heroSight, LAND_UNITS,
   MAX_NEGOTIATION_COUNTERS, NAVAL_SHIPS, realmNegotiationQuote, realmRulerProfile, relationship, rulerTemperamentNames,
-  treatyTerminationAvailability, warAvailability,
+  independenceAvailability, realmStartDisputes, realmVassalTradeLevy, realmVassalTradeRates, treatyTerminationAvailability,
+  vassalageAvailability, vassalageBetween, warAvailability,
 } from "@crownmere/simulation";
 import type { Agreement, DiplomaticStatus, Hero, HeroBranch, NegotiationIntent, NegotiationOffer, NegotiationTerm,
-  PeaceTreaty, RealmState } from "@crownmere/simulation";
+  PeaceTreaty, RealmState, RealmVassalTradeRate } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { EnvoyPortrait } from "./EnvoyPortrait";
-import { Button, Crest, Dialog, factionColor, factionName, GulkaPortrait } from "./ui";
+import { Button, Crest, Dialog, factionColor, factionName, GulkaPortrait, provinceName } from "./ui";
 import type { RealmSession } from "./useRealm";
 import { agreementIcons, agreementNames, pressureNames, TermsEditor, TermsList } from "./DiplomacyTerms";
 import "./diplomacy-council.css";
@@ -27,12 +28,17 @@ const decisionText = {
   "too-few-factions": "Для союза нужны хотя бы три державы.",
   "stale-request": "Предложение уже рассмотрено.",
   "war-protected": "Перемирие защищает от объявления войны.",
+  vassalage: "Действующая вассальная связь препятствует этому действию.",
+  "vassal-cycle": "Договор привёл бы к взаимному подчинению.",
+  "suzerain-at-peace": "Сюзерен должен воевать с третьей державой.",
   "confirm-breach": "Война нарушит действующие обязательства.",
   "no-treaty": "У этой пары нет такого договора.",
   "already-ending": "Срок уже истекает или уведомление отправлено.",
 };
 
 const memoryNames: Record<string, string> = {
+  history: "История держав",
+  "trade-interception": "Перехват торговли",
   trade: "Торговая выплата", peace: "Подписание мира", declaration: "Объявление войны",
   "broken-agreement": "Нарушенное обязательство", reputation: "Репутация", capture: "Утраченный город",
   blockade: "Блокада", help: "Помощь союзника", refusal: "Отказ от предложения",
@@ -110,9 +116,10 @@ export interface CouncilRelationsContext {
   openNegotiations: (factionId: number) => void;
 }
 
-export function Council({ realm, send, close, target, notice, renderRelations }: {
+export function Council({ realm, send, close, target, notice, renderRelations, onDispute }: {
   realm: RealmState; send: RealmSession["send"]; close: () => void; target?: number; notice: string;
   renderRelations?: (context: CouncilRelationsContext) => ReactNode;
+  onDispute?: (provinceId: string) => void;
 }) {
   const others = realm.factions.filter(({ id, eliminated }) => id !== realm.player && !eliminated);
   const [pickedFaction, setPicked] = useState(target);
@@ -126,7 +133,11 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
   const canAct = realm.turn === player && realm.phase === "orders";
   const quote = draft ? realmNegotiationQuote(realm, player, picked, draft.terms, draft.intent) : null;
   const memories = realm.diplomacy.memories.filter(({ from, to }) => from === picked && to === player);
-  const warOption = warAvailability(realm.diplomacy, player, picked);
+  const vassalage = vassalageBetween(realm.diplomacy, player, picked);
+  const ourSuzerain = vassalage?.suzerain === picked;
+  const ourVassal = vassalage?.vassal === picked;
+  const independence = ourSuzerain && vassalage.independenceSince === undefined;
+  const warOption = independence ? independenceAvailability(realm.diplomacy, player, picked) : warAvailability(realm.diplomacy, player, picked);
   const targetStatus = diplomaticStatus(realm.diplomacy, player, picked);
   const knownCities = Object.values(realmCitiesIntel(realm, player)).filter((intel) => intel.status === "live" && intel.owner === picked).length;
   const compacts = (realm.diplomacy.compacts ?? []).filter(({ parties, status }) => status === "active" && parties.includes(player) && parties.includes(picked));
@@ -138,6 +149,10 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
   const terminationQuote = (treaty: PeaceTreaty) => treatyTerminationAvailability(realm.diplomacy, player, picked, treaty);
   const pendingCompact = compacts.find(({ id }) => id === termination?.compactId);
   const effectiveRound = realm.diplomacy.round + 2;
+  const disputes = realmStartDisputes(realm.campaignStart, player, picked);
+  const asSuzerain = vassalageAvailability(realm.diplomacy, player, picked);
+  const asVassal = vassalageAvailability(realm.diplomacy, picked, player);
+  const tradeLevy = realmVassalTradeLevy(realm, picked, player);
 
   function openNegotiations(factionId: number) {
     setPicked(factionId);
@@ -152,7 +167,7 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
     setDraft({ intent, terms });
   }
 
-  return <Dialog title={termination ? "Расторгнуть договор" : war ? "Объявление войны"
+  return <Dialog title={termination ? "Расторгнуть договор" : war ? (independence ? "Война за независимость" : "Объявление войны")
     : draft ? (draft.intent === "demand" ? "Ультиматум" : "Условия договора") : "Совет держав"}
     headerActions={!war && !draft && !termination && renderRelations
       ? <nav className="diplomacy-tabs" aria-label="Разделы Совета">
@@ -161,8 +176,10 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
       </nav> : undefined}
     onClose={close} wide footer={war ? <>
       <Button onClick={() => setWar(false)}><Icon name="back" /> Назад</Button>
-      <Button className="diplomacy-danger" primary onClick={() => { if (send({ type: "war", target: picked, confirmBreach: true })) close(); }}>
-        <Icon name="sword" /> Подтвердить войну
+      <Button className="diplomacy-danger" primary onClick={() => {
+        if (send({ type: independence ? "independence" : "war", target: picked, confirmBreach: true })) close();
+      }}>
+        <Icon name="sword" /> {independence ? "Начать восстание" : "Подтвердить войну"}
       </Button>
     </> : termination ? <>
       <Button onClick={() => setTermination(null)}><Icon name="back" /> Назад</Button>
@@ -200,6 +217,7 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
             <div className="diplomacy-war-report">
               <h3><Icon name="sword" /> Последствия войны</h3>
               <ul><li>Гостевые армии покинут чужие владения.</li>
+                {independence && <li>Заключите мир или перемирие с сюзереном после начала войны, чтобы закрепить независимость.</li>}
                 <li>Защитник сможет призвать союзника. Если тот вступит в войну, его ближайшие армии смогут прийти на помощь.</li>
                 {!!(pair?.treaties.length || compacts.length) && <li>Договоры и выплаты прекратятся. Нарушение обязательств ухудшит отношения и снизит честь.</li>}
               </ul>
@@ -217,14 +235,22 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
             <TermsEditor realm={realm} other={picked} intent={draft.intent} terms={draft.terms} change={(terms) => setDraft({ ...draft, terms })} />
           </div> : <>
             {others.length > 1 && <nav className="diplomacy-factions" aria-label="Державы">
-              {others.map((other) => <Button key={other.id} aria-pressed={picked === other.id} onClick={() => setPicked(other.id)} style={heraldry(other.id)}>
-                <Crest id={other.id} /><span><b>{factionName(other.id)}</b>
-                  <small>{statusNames[diplomaticStatus(realm.diplomacy, player, other.id)]}</small></span>
-              </Button>)}
+              {others.map((other) => {
+                const relation = vassalageBetween(realm.diplomacy, player, other.id);
+                const label = relation?.suzerain === other.id ? "Ваш сюзерен" : relation?.vassal === other.id ? "Ваш вассал"
+                  : statusNames[diplomaticStatus(realm.diplomacy, player, other.id)];
+                return <Button key={other.id} aria-pressed={picked === other.id} onClick={() => setPicked(other.id)} style={heraldry(other.id)}>
+                  <Crest id={other.id} /><span><b>{factionName(other.id)}</b><small>{label}</small></span>
+                </Button>;
+              })}
             </nav>}
             <div className="diplomacy-overview">
               <section className="diplomacy-dossier" aria-label="Дипломатические отношения">
                 <Envoy realm={realm} faction={picked} through={pair?.truceThrough} knownCities={knownCities} />
+                {vassalage && <p className="diplomacy-vassal-seal"><Icon name="flag" /> {ourSuzerain ? "Ваш сюзерен" : "Ваш вассал"}
+                  {vassalage.independenceSince !== undefined && " · Война за независимость"}</p>}
+                {ourSuzerain && !!vassalage?.tradeLevy && vassalage.independenceSince === undefined
+                  && <p>Дань с выручки от торговли · {vassalage.tradeLevy}%</p>}
                 <dl className="diplomacy-attitudes">
                   <Attitude title="Их отношение к нам" value={relationship(realm.diplomacy, picked, player)} />
                   <Attitude title="Наше отношение к ним" value={relationship(realm.diplomacy, player, picked)} />
@@ -236,13 +262,20 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
                     <b data-negative={entry.amount < 0 || undefined}>{signed(entry.amount)}</b>
                   </li>)}</ul>
                 </details>}
+                {disputes.length > 0 && <details className="diplomacy-fold">
+                  <summary><Icon name="map" /> Нерешённые споры</summary>
+                  <ul className="opening-dispute-list">{disputes.map(({ id, from, against, text, provinceId }) => <li key={id}>
+                    <small>{factionName(from)} → {factionName(against)}</small><p>{text}</p>
+                    {provinceId && onDispute && <Button onClick={() => onDispute(provinceId)}><Icon name="map" />{provinceName(provinceId)}</Button>}
+                  </li>)}</ul>
+                </details>}
               </section>
               <section className="diplomacy-actions" aria-label="Решения Совета">
                 <div className="diplomacy-actions-heading">
                   <h3><Icon name="book" /> Договоры</h3>
                   <div className="diplomacy-war-entry">
                     <Button className="diplomacy-danger" disabled={warClosed} title={warOption.reason && decisionText[warOption.reason]}
-                      onClick={() => setWar(true)}><Icon name="sword" /> Объявить войну</Button>
+                      onClick={() => setWar(true)}><Icon name="sword" /> {independence ? "Бороться за независимость" : "Объявить войну"}</Button>
                     <small>{targetStatus === "war" ? "Война уже идёт" : !canAct ? "Доступно в свой ход"
                       : warRisk ? "Нарушит обязательства" : warOption.reason && decisionText[warOption.reason]}</small>
                   </div>
@@ -258,6 +291,30 @@ export function Council({ realm, send, close, target, notice, renderRelations }:
                   <Button primary disabled={!canAct} onClick={() => startDraft("offer")}><Icon name="book" /> Составить договор</Button>
                   <Button className="diplomacy-demand" disabled={!canAct} onClick={() => startDraft("demand")}><Icon name="flag" /> Выдвинуть требования</Button>
                 </div>}
+                {!realm.tutorial && (ourVassal && vassalage.independenceSince === undefined || !vassalage && targetStatus === "peace")
+                  && <details className="diplomacy-fold diplomacy-vassal-actions">
+                    <summary><Icon name="flag" /> Вассалитет</summary>
+                    {ourVassal ? <>
+                      <label className="diplomacy-levy-select">Дань с торговли
+                        <select disabled={!canAct || !!tradeLevy.reason} value={tradeLevy.percent} onChange={(event) => {
+                          send({ type: "set-vassal-trade-levy", target: picked, percent: Number(event.target.value) as RealmVassalTradeRate });
+                        }}>
+                          {realmVassalTradeRates.map((percent) => <option key={percent} value={percent}>{percent ? `${percent}% выручки` : "Без дани"}</option>)}
+                        </select>
+                      </label>
+                      <small>Доля с морской и сухопутной выручки и продаж по контрактам.</small>
+                      <Button disabled={!canAct} onClick={() => send({ type: "release-vassal", target: picked })}>Освободить вассала</Button>
+                    </> : <>
+                      <Button disabled={!canAct || realm.firstOrder || !asSuzerain.ok}
+                        title={asSuzerain.reason && decisionText[asSuzerain.reason]} onClick={() => send({ type: "propose-vassalage", target: picked, as: "suzerain" })}>
+                        Предложить стать вассалом
+                      </Button>
+                      <Button disabled={!canAct || realm.firstOrder || !asVassal.ok}
+                        title={asVassal.reason && decisionText[asVassal.reason]} onClick={() => send({ type: "propose-vassalage", target: picked, as: "vassal" })}>
+                        Признать их сюзеренитет
+                      </Button>
+                    </>}
+                  </details>}
                 {(compacts.length > 0 || treaties.length > 0) && <section className="diplomacy-obligations" aria-label="Действующие обязательства">
                   {compacts.map((compact) => {
                     const terminable = pair?.treaties.find(({ compactId, kind }) => compactId === compact.id && terminationQuote(kind).ok);
@@ -330,6 +387,20 @@ export function IncomingCouncil({ realm, send, notice }: { realm: RealmState; se
   if (packageOffer?.to === realm.player) return <IncomingNegotiation key={packageOffer.id} request={packageOffer} realm={realm} send={send} notice={notice} />;
   const request = realm.diplomacy.pending;
   if (!request) return null;
+  if (request.kind === "vassalage" && request.to === realm.player) {
+    return <Dialog title="Предложение о вассалитете" blocked wide footer={<>
+      <Button onClick={() => send({ type: "answer-vassalage", id: request.id, accept: false })}><Icon name="close" /> Отклонить</Button>
+      <Button primary onClick={() => send({ type: "answer-vassalage", id: request.id, accept: true })}><Icon name="check" /> Принять</Button>
+    </>}>
+      <div className="diplomacy-room diplomacy-workspace">
+        <Envoy realm={realm} faction={request.from} compact />
+        <div className="diplomacy-message"><h3><Icon name="flag" />Вассалитет</h3>
+          <p>Держава «{factionName(request.vassal)}» признает державу «{factionName(request.suzerain)}» своим сюзереном. Вассал сохранит управление своими городами и войсками.</p>
+          <DiplomaticNotice>{notice}</DiplomaticNotice>
+        </div>
+      </div>
+    </Dialog>;
+  }
   if (request.kind === "offer" && request.to === realm.player) {
     return <Dialog title="Предложение Совета" blocked wide footer={<>
       <Button onClick={() => send({ type: "answer-offer", id: request.id, accept: false })}><Icon name="close" /> Отклонить</Button>

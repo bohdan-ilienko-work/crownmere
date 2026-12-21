@@ -581,7 +581,7 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
     }
   }
   const completed = districtTypes.filter((kind) => kind !== 'walls' && (ranks[kind] ?? 0) > 0);
-  const trades = Boolean(place.type === 'marketTown' || place.dock || level >= 4 || marketLevel >= 2);
+  const trades = marketLevel > 0 && Boolean(place.type === 'marketTown' || place.dock || level >= 4 || marketLevel >= 2);
   const marketLots = place.dock
     ? [...lots].sort(([a, b], [x, y]) => distance(at(a, b), place.dock!) - distance(at(x, y), place.dock!))
     : [...lots].sort((a, b) => Math.abs(a[1] + 4) - Math.abs(b[1] + 4));

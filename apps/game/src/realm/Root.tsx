@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { cityCount } from "@crownmere/simulation";
 import { clearBoardViews } from "../view/Board";
 import { unlockAudio, updateAudio } from "./audio";
+import { Button, Dialog } from "./ui";
 import { RealmView } from "./RealmView";
 import { StartScreen } from "./StartScreen";
 import { useRealm } from "./useRealm";
@@ -45,5 +46,12 @@ export function Root() {
         clearBoardViews("realm/");
         session.startGame(config);
       }} {...preferences} />}
+    {session.trainingDecision && <Dialog title="Прервать переобучение?" onClose={session.trainingDecision.cancel}>
+      <p>Отряды сохранят свой класс, опыт и численность. Вернётся {session.trainingDecision.gold} золота и {session.trainingDecision.reserves} рез.</p>
+      <div className="action-stack">
+        <Button primary onClick={session.trainingDecision.accept}>Отменить обучение и продолжить</Button>
+        <Button onClick={session.trainingDecision.cancel}>Остаться в городе</Button>
+      </div>
+    </Dialog>}
   </div>;
 }

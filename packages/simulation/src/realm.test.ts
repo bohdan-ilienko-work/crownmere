@@ -6,11 +6,15 @@ import { autoResolveNavalBattle } from './naval';
 import { prepareRealmLandBattle, refreshRealmSight } from './realm-land';
 import { captureRealmCity } from './realm-combat';
 import { buildRealmArmy, buildRealmFleet, evictRealmGuests } from './realm-turn';
+import { realmProvinceEventChoices } from './realm-events';
 import { createRealm, actRealm, advanceRealmBot, forecastRealmTrade, nextRealmOpener, planRealmMarch,
   realmAgreementForecast, realmBattleTerrain, realmIncome, realmVisibleTo, selectRealmOpponents } from './realm';
 import type { RealmAction, RealmState } from './realm';
 
 function act(realm: RealmState, action: RealmAction) {
+  if (action.type === 'end-turn' && realm.turn === realm.player) {
+    for (const { id } of realmProvinceEventChoices(realm)) realm = act(realm, { type: 'answer-province-event', eventId: id, choice: 'decline' });
+  }
   const result = actRealm(realm, action);
   expect(result.error).toBeUndefined();
   return result.state;
@@ -20,16 +24,16 @@ it('starts the authored factions and pays an opening ledger once', () => {
   expect(selectRealmOpponents(1, [], 1)).toEqual([4]);
   expect(selectRealmOpponents(1, [2], 2)).toEqual([2, 4]);
   const duel = createRealm({ player: 1, opponentCount: 1 });
-  expect(duel.cities.filter(({ owner }) => owner === null)).toHaveLength(44);
+  expect(duel.cities.filter(({ owner }) => owner === null)).toHaveLength(atlas.provinces.length - 6);
   expect(duel.queue).toEqual([1, 4]);
   expect(duel.factions[0]).toMatchObject({ gold: 382, reserves: 101, turns: 1, ledger: { portIncome: 50 } });
   expect(duel.factions[1]).toMatchObject({ gold: 260, reserves: 55, turns: 0 });
   expect(nextRealmOpener(duel)).toBe(4);
   const tutorial = createRealm({ player: 1, tutorial: true });
-  expect(tutorial.cities.filter(({ owner }) => owner === null)).toHaveLength(46);
+  expect(tutorial.cities.filter(({ owner }) => owner === null)).toHaveLength(atlas.provinces.length - 4);
   expect(tutorial.factions[0]).toMatchObject({ gold: 338, reserves: 79, turns: 1 });
   const all = createRealm({ player: 6 });
-  expect(all.cities.filter(({ owner }) => owner === null)).toHaveLength(29);
+  expect(all.cities.filter(({ owner }) => owner === null)).toHaveLength(atlas.provinces.length - 21);
   expect(all.armies).toHaveLength(6);
   expect(all.fleets).toHaveLength(6);
 });
@@ -43,17 +47,20 @@ it('rotates the first faction even when the last actor receives consecutive turn
   expect(duel.factions[1].turns).toBe(2);
 });
 
-it('shares the naval and land recruitment order in a port', () => {
+it('queues land and naval training separately in First Bell and delivers neither that turn', () => {
   let duel = createRealm({ player: 1, tutorial: true });
   const capital = duel.armies.find(({ faction }) => faction === 1)!;
-  duel = act(duel, { type: 'recruit-ship', cityId: 'P01', kind: 'barge' });
-  expect(duel.factions[0]).toMatchObject({ gold: 238, reserves: 69 });
+  const starting = duel.factions[0];
+  duel = act(duel, { type: 'recruit-ship', cityId: 'P01', kind: 'boat' });
+  duel = act(duel, { type: 'recruit', cityId: 'P01', kind: 'L' });
+  expect(duel.factions[0]).toMatchObject({ gold: starting.gold - 120, reserves: starting.reserves - 18 });
   expect(duel.armies.find(({ id }) => id === capital.id)?.movement).toBe(100);
-  expect(duel.fleets[0]).toMatchObject({ movement: 0 });
+  expect(duel.fleets[0].ships).toHaveLength(2);
+  expect(duel.armies.find(({ id }) => id === capital.id)?.units).toHaveLength(4);
   expect(actRealm(duel, { type: 'recruit', cityId: 'P01', kind: 'L' }).state).toBe(duel);
-  duel = act(duel, { type: 'recruit', cityId: 'P02', kind: 'L' });
-  expect(duel.factions[0]).toMatchObject({ gold: 183, reserves: 57 });
-  expect(realmIncome(duel, 1).net).toBe(67);
+  do duel = act(duel, { type: 'end-turn' }); while (duel.turn !== 1);
+  expect(duel.fleets[0].ships).toHaveLength(3);
+  expect(duel.armies.find(({ id }) => id === capital.id)?.units).toHaveLength(5);
 });
 
 it('returns losses from the authored Willow Ford assault, applying capture once', () => {
@@ -273,7 +280,7 @@ it('does not allow vessels to split or disband just because contact cannot pay t
   expect(actRealm(state, { type: 'disband', unitIds: [fleet.ships[0].id] }).state).toBe(state);
 });
 
-it('evicts an army before the opening faction receives its movement after passage expires', () => {
+it('lets the owner issue an ultimatum at treaty expiry and charges the guest for withdrawal', () => {
   let state = createRealm({ player: 1, opponents: [2] });
   const pair = getDiplomaticPair(state.diplomacy, 1, 2)!;
   pair.treaties.push({ kind: 'passage', signedRound: 1, terminatesAfter: 1 });
@@ -284,9 +291,14 @@ it('evicts an army before the opening faction receives its movement after passag
   expect(state.cities.find(({ id }) => id === provinceAt(guest.position)?.id)?.owner).toBe(1);
   state = act(state, { type: 'end-turn' });
   state = act(state, { type: 'end-turn' });
+  const decision = state.passages!.find(item => item.armyId === guest.id)!;
+  expect(decision.stage).toBe('owner');
+  expect(state.armies.find(a => a.id === guest.id)!.position).toEqual(guest.position);
+  state = act(state, { type: 'answer-passage', id: decision.id, choice: 'ultimatum' });
   const expelled = state.armies.find(({ id }) => id === guest.id)!;
   expect(state.queue[0]).toBe(2);
-  expect(expelled.movement).toBe(100);
+  expect(expelled.movement).toBe(0);
+  expect(expelled.marchPath?.at(-1)).toEqual(expelled.position);
   expect(state.cities.find(({ id }) => id === provinceAt(expelled.position)?.id)?.owner).not.toBe(1);
 });
 
