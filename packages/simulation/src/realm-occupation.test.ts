@@ -65,6 +65,8 @@ it('annexes the last province and can restore the historical faction without rev
   const annexed = act(winner, { type: 'resolve-occupation', id: choice.id, choice: 'annex' });
   expect(city(annexed).owner).toBe(side);
   expect(city(annexed).historicalOwners).toContain(defender);
+  expect(annexed.log).toContainEqual(expect.objectContaining({ type: 'capture', faction: side, provinceId: cityId,
+    capture: { from: defender, to: side, cause: 'assault' }, text: expect.stringContaining('взяла провинцию') }));
   expect(city(annexed).conqueredRound).toBe(annexed.round);
   expect(annexed.factions.find(({ id }) => id === defender)?.eliminated).toBe(true);
   expect(annexed.fleets.some(({ faction }) => faction === defender)).toBe(false);
@@ -79,6 +81,8 @@ it('annexes the last province and can restore the historical faction without rev
   const saved = JSON.parse(JSON.stringify(annexed)) as RealmState;
   const restored = act(saved, { type: 'restore-vassal', cityId, subject: defender });
   expect(city(restored).owner).toBe(defender);
+  expect(restored.log).toContainEqual(expect.objectContaining({ type: 'capture', faction: defender, provinceId: cityId,
+    capture: { from: side, to: defender, cause: 'restoration', actor: side }, text: expect.stringContaining('восстановлена держава') }));
   expect(city(restored).conqueredRound).toBeUndefined();
   expect(restored.factions.find(({ id }) => id === defender)?.eliminated).toBe(false);
   expect(restored.diplomacy.factionIds).toContain(defender);

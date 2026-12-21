@@ -30,6 +30,7 @@ export interface BoardMarker {
   count?: number;
   previousPoint?: Point;
   movementPath?: readonly Point[];
+  observedMarchMs?: number;
   unitType?: string;
   closeCombat?: boolean;
   figures?: number;
@@ -334,7 +335,7 @@ interface Actor {
   wakeStrength?: number;
   matrices?: Float32Array;
   lastPose?: readonly (number | boolean)[];
-  travel?: { points: readonly Point[]; offset: readonly number[]; total: number; elapsed: number; duration: number };
+  travel?: { points: readonly Point[]; offset: readonly number[]; total: number; elapsed: number; duration: number; startedAt?: number };
   capacity: number;
   groundRanks?: FormationRanks;
   wallRanks?: FormationRanks;
@@ -525,13 +526,18 @@ function beginTravel(actor: Actor, marker: BoardMarker) {
   const offset = [0];
   for (let index = 1; index < points.length; index += 1) offset.push(offset[index - 1] + distance(points[index - 1], points[index]));
   const total = offset[offset.length - 1];
-  if (total) actor.travel = { points, offset, total, elapsed: 0, duration: Math.min(0.90, 0.30 + total * 0.0045) };
+  if (total) actor.travel = { points, offset, total, elapsed: 0,
+    duration: marker.observedMarchMs ? marker.observedMarchMs / 1000 : Math.min(0.90, 0.30 + total * 0.0045) };
 }
 
 function travelPoint(actor: Actor, delta: number, paused: boolean, otherwise: Point): Point | undefined {
   const travel = actor.travel;
   if (!travel) return undefined;
-  travel.elapsed += delta;
+  if (actor.marker.observedMarchMs) {
+    const now = performance.now();
+    travel.startedAt ??= now;
+    travel.elapsed = (now - travel.startedAt) / 1000;
+  } else travel.elapsed += delta;
   if (paused || travel.elapsed >= travel.duration) {
     actor.travel = undefined;
     return otherwise;
@@ -596,7 +602,10 @@ export class Actors {
         actor?.distantModel?.dispose();
         actor?.nearModel?.dispose();
         actor?.wake?.dispose();
-        const next = makeActor(marker, this.scene, this.material);
+        const opening = marker.observedMarchMs && marker.previousPoint ? { ...marker, point: marker.previousPoint } : marker;
+        const next = makeActor(opening, this.scene, this.material);
+        if (opening !== marker) beginTravel(next, marker);
+        next.marker = marker;
         this.setWallPose(next, marker, ladders);
         this.items.set(marker.id, next);
         continue;

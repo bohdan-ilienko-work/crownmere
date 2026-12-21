@@ -11,9 +11,9 @@ import "./realm.css";
 import "./campaign-theme.css";
 
 export function Root() {
-  const session = useRealm();
   const preferences = useSettings();
   const { settings } = preferences;
+  const session = useRealm(settings.reducedMotion);
   const realm = session.realm;
   const battle = session.open ? session.snapshot?.combat : null;
   const tune = battle?.kind === "naval" ? "water" : battle ? "land" : "map";

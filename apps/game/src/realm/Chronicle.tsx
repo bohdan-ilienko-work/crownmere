@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { HERO_TRAITS, immediateProvinceEffects, LAND_UNITS, realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceWeatherList,
+import { HERO_TRAITS, immediateProvinceEffects, LAND_UNITS, realmChronicleWarEntry, realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceWeatherList,
   realmVisibleLog } from "@crownmere/simulation";
 import type { HeroTrait, RealmLogEntry, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
@@ -7,6 +7,8 @@ import { UnitPortrait } from "./UnitPortrait";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
 import type { RealmSession } from "./useRealm";
 import { CampaignArtwork, chronicleArtwork, provinceArtwork } from "./CampaignArtwork";
+import { chronicleStory } from "./chronicle-entry";
+import type { ChronicleStory } from "./chronicle-entry";
 import "./chronicle.css";
 
 const filters = [
@@ -42,8 +44,10 @@ const turnSpan = (turns: number) => `${turns} ${turnNames[turnForm.select(turns)
 const roundSpan = (rounds: number) => `${rounds} ${rounds === 1 ? "раунд" : "раунда"}`;
 const searchable = (text: string) => text.toLocaleLowerCase("ru").replaceAll("ё", "е");
 
-function describe(entry: RealmLogEntry): EntryStyle {
-  if (entry.eventKind?.startsWith("weather-")) return { filter: "city", label: "Погода" };
+function describe(entry: RealmLogEntry, story?: ChronicleStory): EntryStyle {
+  if (story?.type === "weather" || entry.eventKind?.startsWith("weather-")) return { filter: "city", label: "Погода" };
+  if (story?.type === "province") return { filter: "city", label: "Событие в провинции" };
+  if (story?.type === "capture" && entry.capture?.cause === "restoration") return { filter: "diplomacy", label: "Восстановление державы" };
   if ((entry.type === "turn" || entry.type === "income") && entry.text.includes(" · ") && !entry.text.startsWith("Начался ход")) {
     return { filter: "city", label: "Провинции" };
   }
@@ -149,11 +153,17 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
   const weather = realmProvinceWeatherList(realm);
   const ownTurn = realm.factions.find(({ id }) => id === realm.player)?.turns ?? 0;
   const decision = choices.find(({ key }) => key === decisionKey);
-  const news = useMemo(() => realmVisibleLog(realm, realm.player).reverse().map((entry) => ({ entry, style: describe(entry) })), [realm]);
+  const news = useMemo(() => realmVisibleLog(realm, realm.player).reverse().map((archived) => {
+    const entry = realmChronicleWarEntry(realm, archived);
+    const story = chronicleStory(entry, realm.player);
+    const art = story?.artKind ? provinceArtwork(story.artKind) : chronicleArtwork(entry);
+    return { entry, story, art, text: story?.headline ?? entry.text, style: describe(entry, story) };
+  }), [realm]);
   const selected = news.find(({ entry }) => entry.sequence === entryId);
   const text = searchable(query.trim());
-  const matching = news.filter(({ entry, style }) => (filter === "all" || filter === style.filter) && (!text || searchable(
-    [entry.text, entry.details, style.label, entry.faction === null ? "" : factionName(entry.faction), `раунд ${entry.round}`].join(" "),
+  const matching = news.filter(({ entry, style, story, text: headline }) => (filter === "all" || filter === style.filter) && (!text || searchable(
+    [headline, entry.text, entry.details, story?.title, story?.lead, ...(story?.details ?? []), style.label,
+      entry.faction === null ? "" : factionName(entry.faction), `раунд ${entry.round}`].join(" "),
   ).includes(text)));
   const entries = matching.slice(0, visible);
 
@@ -193,26 +203,27 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
           <input type="search" value={query} placeholder="Поиск по событиям" aria-label="Поиск по событиям"
             onChange={(event) => { setQuery(event.target.value); setVisible(pageSize); }} />
         </div>
-        {entries.length ? <ol className="chronicle-list" aria-label="События кампании">{entries.map(({ entry, style }, index) => <li key={entry.sequence}>
+        {entries.length ? <ol className="chronicle-list" aria-label="События кампании">{entries.map(({ entry, style, art, text }, index) => <li key={entry.sequence}>
           {(index === 0 || entries[index - 1].entry.round !== entry.round) && <h3 className="chronicle-round">Раунд {entry.round}</h3>}
           <button type="button" className="chronicle-entry" data-category={style.filter} onClick={() => setEntryId(entry.sequence)}>
-            <CampaignArtwork scene={chronicleArtwork(entry)} faction={entry.faction} variant="thumb" />
-            <span><small>{style.label}{entry.faction === null ? "" : ` · ${factionName(entry.faction)}`}</small><strong>{entry.text}</strong></span>
+            <CampaignArtwork scene={art} faction={entry.faction} variant="thumb" />
+            <span><small>{style.label}{entry.faction === null ? "" : ` · ${factionName(entry.faction)}`}</small><strong>{text}</strong></span>
             <Icon name="arrow" />
           </button>
         </li>)}</ol> : <p className="chronicle-empty">{news.length ? "По этим условиям событий нет." : "В журнале ещё нет событий."}</p>}
         {matching.length > visible && <Button className="chronicle-more" onClick={() => setVisible(visible + pageSize)}>Показать ещё</Button>}
       </div>
     </Dialog>
-    {selected && <Dialog title={selected.style.label} onClose={() => setEntryId(undefined)}>
+    {selected && <Dialog title={selected.story?.title ?? selected.style.label} onClose={() => setEntryId(undefined)}>
       <article className="campaign-artwork-layout">
-        <CampaignArtwork scene={chronicleArtwork(selected.entry)} faction={selected.entry.faction} variant="panel" />
+        <CampaignArtwork scene={selected.art} faction={selected.entry.faction} variant="panel" />
         <div className="chronicle-detail">
           <p className="chronicle-detail-meta"><Crest id={selected.entry.faction} /> Раунд {selected.entry.round}
             {selected.entry.faction === null ? "" : ` · ${factionName(selected.entry.faction)}`}
-            {selected.entry.provinceId ? ` · ${provinceName(selected.entry.provinceId)}` : ""}</p>
-          <p className="chronicle-detail-lead">{selected.entry.text}</p>
-          {selected.entry.details && <p className="chronicle-detail-copy">{selected.entry.details}</p>}
+            {selected.story?.city ? ` · ${selected.story.city}` : selected.entry.provinceId ? ` · ${provinceName(selected.entry.provinceId)}` : ""}</p>
+          <p className="chronicle-detail-lead">{selected.story?.lead ?? selected.entry.text}</p>
+          {selected.story ? selected.story.details.map((detail) => <p key={detail} className="chronicle-detail-copy">{detail}</p>)
+            : selected.entry.details && <p className="chronicle-detail-copy">{selected.entry.details}</p>}
         </div>
       </article>
     </Dialog>}

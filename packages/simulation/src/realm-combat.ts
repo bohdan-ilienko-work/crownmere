@@ -1,5 +1,6 @@
 import { recognizeRealmCommunity } from './realm-rebellion';
 import { realmFactionIdentity } from './realm-faction-identity';
+import { realmCaptureHeadline } from './realm-chronicle';
 import { atlas, type Point } from './atlas';
 import { autoResolveBattle, landUnitCanFight } from './battle';
 import type { BattleState } from './battle';
@@ -16,7 +17,7 @@ import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGar
   realmPorts, relocateRealmPortFleet, removeRealmArmy, removeRealmFleet } from './realm-turn';
 import { synchronizeRealmCargo } from './realm-transport';
 import { BOT_NAVAL_RETRY_TURNS, realmArmyOnLand } from './realm-model';
-import type { RealmAction, RealmArmy, RealmBattleReport, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
+import type { RealmAction, RealmArmy, RealmBattleReport, RealmCaptureCause, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective } from './realm-objective';
 import { cityFieldCapacity } from './realm-development';
 import { realmEventWitnesses } from './realm-intel';
@@ -24,14 +25,15 @@ import { nominateFighter } from './realm-distinction';
 import { unitExperience } from './unit-experience';
 
 export function captureRealmCity(state: RealmState, city: RealmCity, attacker: RealmArmy, eventId: string): void {
-  transferRealmCity(state, city, attacker.faction, eventId, attacker);
+  transferRealmCity(state, city, attacker.faction, eventId, attacker, 'assault');
 }
 
 function conquerRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy): void {
-  if (!pursueRealmOccupation(state, city, faction, eventId, attacker)) transferRealmCity(state, city, faction, eventId, attacker);
+  if (!pursueRealmOccupation(state, city, faction, eventId, attacker)) transferRealmCity(state, city, faction, eventId, attacker, 'assault');
 }
 
-export function transferRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy): void {
+export function transferRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy,
+  cause?: RealmCaptureCause, actor?: number): void {
   const previous = city.owner;
   const occupant = state.armies.find(({ id }) => id === city.armyId);
   if (occupant) {
@@ -70,8 +72,10 @@ export function transferRealmCity(state: RealmState, city: RealmCity, faction: n
     }
     attacker.movement = 0;
   }
-  noteRealm(state, 'capture', `${province(city.id).name} меняет владельца.`, faction,
-    realmEventWitnesses(state, province(city.id).gate, faction, previous));
+  const place = province(city.id);
+  const capture = { from: previous, to: faction, ...(cause ? { cause } : {}), ...(actor === undefined ? {} : { actor }) };
+  noteRealm(state, 'capture', realmCaptureHeadline(place.name, capture), faction,
+    realmEventWitnesses(state, place.gate, faction, previous), undefined, { provinceId: city.id, capture });
   recordCapture(state.diplomacy, previous, faction, eventId);
   recognizeRealmCommunity(state, faction, city);
 

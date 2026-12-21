@@ -1,12 +1,14 @@
 import { atlas, findLandRoute, imperialCapitalId, landCost, limitRoute, portLandingPoint, worldContinentAt } from './atlas';
 import type { LandRoute, Point, Province } from './atlas';
+import { recordDiplomaticMemory } from './diplomacy';
 import { assignHero, releaseHero } from './heroes';
 import { findWaterRoute, waterLineCost } from './naval';
 import { transferRealmCity } from './realm-combat';
+import { realmFactionIdentity } from './realm-faction-identity';
 import { realmCitiesIntel, realmCityIntel } from './realm-intel';
-import { atWar, authorizedRealmRoute, cityCount, directLegal, distance, realmArmyInContact, realmCanEnter, realmFaction } from './realm-land';
+import { atWar, cityCount, directLegal, distance, realmArmyInContact, realmFaction } from './realm-land';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
-import type { RealmAgent, RealmAgentAction, RealmAgentKind, RealmAgentMission, RealmArmy, RealmCity, RealmState } from './realm-model';
+import type { RealmAgent, RealmAgentAction, RealmAgentCounterMission, RealmAgentKind, RealmAgentMission, RealmAgentSkill, RealmArmy, RealmCity, RealmState } from './realm-model';
 import { cityTaxLoyalty } from './realm-tax';
 import { nextRealmId, noteRealm } from './realm-turn';
 import { cityPortCapacity } from './realm-development';
@@ -23,10 +25,25 @@ export const REALM_AGENT_MISSIONS = {
   influence: { name: 'Пошатнуть верность', kind: 'monk', gold: 15, movement: 15 },
   protect: { name: 'Укрепить верность', kind: 'monk', gold: 10, movement: 12 },
   arrest: { name: 'Арестовать агента', kind: 'lawyer', gold: 30, movement: 20 },
+  'eliminate-agent': { name: 'Устранить агента', kind: 'ninja', gold: 45, movement: 22 },
+  'convert-agent': { name: 'Обратить агента', kind: 'monk', gold: 55, movement: 24 },
   'bribe-city': { name: 'Подкупить город', kind: 'lawyer', gold: 145, movement: 20 },
   'bribe-army': { name: 'Переманить армию', kind: 'lawyer', gold: 90, movement: 20 },
   'sabotage-army': { name: 'Диверсия против армии', kind: 'ninja', gold: 25, movement: 20 },
 } as const;
+
+const masteryChance = 12;
+const evasionChance = 13;
+const mobilityMovement = 8;
+
+export const REALM_AGENT_SKILLS = {
+  operations: { name: 'Мастерство', description: `+${masteryChance} п. п. к расчёту шанса против агента за уровень. Усиливает и другие задания.`, maxLevel: 2 },
+  evasion: { name: 'Бдительность', description: `−${evasionChance} п. п. к расчёту шанса чужой операции за уровень. Агента труднее заметить.`, maxLevel: 2 },
+  mobility: { name: 'Выносливость', description: `+${mobilityMovement} очков пути в начале своего хода за уровень.`, maxLevel: 2 },
+} as const;
+
+const counterMissions: Record<RealmAgentKind, RealmAgentCounterMission> = { ninja: 'eliminate-agent', lawyer: 'arrest', monk: 'convert-agent' };
+const agentSkills = Object.keys(REALM_AGENT_SKILLS) as RealmAgentSkill[];
 
 const PROVINCES = new Map(atlas.provinces.map((city) => [city.id, city]));
 const ATTACH_RANGE = 4;
@@ -34,6 +51,7 @@ const MISSION_RANGE = 15;
 const SECURITY_RANGE = 16;
 const VOYAGE_SPEED = 210;
 const LEARNING_LIMIT = 6;
+const EXPERIENCE_PER_RANK = 3;
 const NINJA_MOVEMENT = 10;
 const MONK_MORALE = 6;
 const SABOTAGE_MOVEMENT = 20;
@@ -46,6 +64,7 @@ export interface RealmAgentQuote {
   gold: number;
   movement: number;
   error: string | null;
+  chance?: number;
   loyalty?: number;
   threshold?: number;
   turns?: number;
@@ -60,7 +79,7 @@ export interface RealmAgentMarchPlan {
 }
 
 function orders(state: RealmState) {
-  return !state.tutorial && state.phase === 'orders' && !state.report && !state.diplomacy.pending;
+  return !state.tutorial && state.phase === 'orders' && !state.report && !state.occupation && !state.diplomacy.pending;
 }
 
 function agentById(state: RealmState, id: string) {
@@ -73,6 +92,55 @@ function activeAgent(agent: RealmAgent) {
 
 function independentAgent(agent: RealmAgent) {
   return activeAgent(agent) && !agent.armyId;
+}
+
+function agentEscort(state: RealmState, agent: RealmAgent) {
+  return agent.armyId ? state.armies.find(({ id, faction }) => id === agent.armyId && faction === agent.faction) : undefined;
+}
+
+function walkable(point: Point): boolean {
+  return Number.isFinite(landCost(point));
+}
+
+function agentLandContact(from: Point, to: Point, range: number): boolean {
+  if (distance(from, to) > range || !walkable(from) || !walkable(to) || worldContinentAt(from)?.id !== worldContinentAt(to)?.id) return false;
+  return directLegal(from, to, walkable) || (findLandRoute(from, to)?.cost ?? Infinity) <= range;
+}
+
+export function realmAgentCounterMission(kind: RealmAgentKind): RealmAgentCounterMission {
+  return counterMissions[kind];
+}
+
+function isCounterMission(mission: RealmAgentMission): mission is RealmAgentCounterMission {
+  return mission === 'eliminate-agent' || mission === 'arrest' || mission === 'convert-agent';
+}
+
+function skillLevel(agent: Pick<RealmAgent, 'skills'>, skill: RealmAgentSkill): number {
+  const level = agent.skills?.[skill];
+  return Number.isFinite(level) ? Math.min(REALM_AGENT_SKILLS[skill].maxLevel, Math.max(0, Math.trunc(level!))) : 0;
+}
+
+export function realmAgentProgress(agent: Pick<RealmAgent, 'experience' | 'skills'>) {
+  const experience = Number.isFinite(agent.experience) ? Math.min(LEARNING_LIMIT, Math.max(0, Math.trunc(agent.experience))) : 0;
+  const rank = realmAgentRank({ experience });
+  const skills = { operations: skillLevel(agent, 'operations'), evasion: skillLevel(agent, 'evasion'), mobility: skillLevel(agent, 'mobility') };
+  const spent = skills.operations + skills.evasion + skills.mobility;
+  return { rank, experience, skills, available: Math.max(0, rank - 1 - spent), nextExperience: experience >= LEARNING_LIMIT ? null : rank * EXPERIENCE_PER_RANK };
+}
+
+export function realmAgentMovement(agent: Pick<RealmAgent, 'kind' | 'skills'>): number {
+  return REALM_AGENT_RULES[agent.kind].movement + mobilityMovement * skillLevel(agent, 'mobility');
+}
+
+export function realmAgentSkillQuote(state: RealmState, agentId: string, skill: RealmAgentSkill): { level: number; error: string | null } {
+  const agent = agentById(state, agentId);
+  if (!orders(state) || !agent || agent.faction !== state.turn || !activeAgent(agent) || !Object.hasOwn(REALM_AGENT_SKILLS, skill)) {
+    return { level: 0, error: NOT_READY };
+  }
+  const progress = realmAgentProgress(agent);
+  const level = progress.skills[skill];
+  return { level, error: level >= REALM_AGENT_SKILLS[skill].maxLevel ? 'Навык уже развит полностью.'
+    : progress.available <= 0 ? 'У агента пока нет свободных очков навыков.' : null };
 }
 
 function availableAgent(state: RealmState, agentId: string): RealmAgent | undefined {
@@ -110,12 +178,10 @@ export function realmAgentAttachmentError(state: RealmState, agentId: string, ar
   if (army.siegeCityId || besieged || realmArmyInContact(state, army, visibleOnly)) {
     return 'Армия должна выйти из осады или боевого контакта.';
   }
-  const known = visibleOnly ? realmCitiesIntel(state, agent.faction) : undefined;
-  const accessible = (point: Point) => realmCanEnter(state, agent.faction, point, known);
-  if (armyId === undefined) return accessible(army.position) ? null : 'В этой точке нельзя покинуть армию.';
+  if (armyId === undefined) return walkable(army.position) ? null : 'В этой точке нельзя покинуть армию.';
   if (realmArmySupport(state, army.id)[agent.kind]) return 'В армии уже есть агент этой профессии.';
   const gap = distance(agent.position, army.position);
-  if (gap > ATTACH_RANGE || !directLegal(agent.position, army.position, accessible)) return 'Подведите агента на четыре шага к армии.';
+  if (gap > ATTACH_RANGE || !directLegal(agent.position, army.position, walkable)) return 'Подведите агента на четыре шага к армии.';
   if (gap > 1e-6) {
     const approach = findLandRoute(agent.position, army.position);
     if (!approach || Math.ceil(approach.cost - 1e-8) > agent.movement) return 'У агента недостаточно очков хода.';
@@ -129,6 +195,10 @@ function detachAgent(agent: RealmAgent, position: Point) {
   agent.movement = 0;
 }
 
+function closeAgentNetworks(state: RealmState, agentIds: ReadonlySet<string>) {
+  if (state.agentNetworks?.length && agentIds.size) state.agentNetworks = state.agentNetworks.filter(({ agentId }) => !agentIds.has(agentId));
+}
+
 export function regroupRealmAgents(state: RealmState, source: RealmArmy, target: RealmArmy) {
   const support = realmArmySupport(state, target.id);
   for (const agent of state.agents ?? []) {
@@ -140,51 +210,61 @@ export function regroupRealmAgents(state: RealmState, source: RealmArmy, target:
 }
 
 export function releaseRealmArmyAgents(state: RealmState, army: RealmArmy) {
-  if (!state.agents?.some((agent) => agent.armyId === army.id)) return;
-  const safe = realmArmyOnLand(army) && !realmFaction(state, army.faction)?.eliminated
-    && realmCanEnter(state, army.faction, army.position);
+  const escorts = state.agents?.filter((agent) => agent.armyId === army.id) ?? [];
+  if (!escorts.length) return;
+  const safe = realmArmyOnLand(army) && !realmFaction(state, army.faction)?.eliminated && walkable(army.position);
   if (safe) {
-    for (const agent of state.agents) if (agent.armyId === army.id) detachAgent(agent, army.position);
+    for (const agent of escorts) detachAgent(agent, army.position);
   } else {
-    state.agents = state.agents.filter((agent) => agent.armyId !== army.id);
+    state.agents = state.agents?.filter((agent) => agent.armyId !== army.id);
+    closeAgentNetworks(state, new Set(escorts.map(({ id }) => id)));
   }
 }
 
 export function synchronizeRealmAgentAttachments(state: RealmState) {
   if (!state.agents) return;
+  const lost = new Set<string>();
   state.agents = state.agents.filter((agent) => {
-    if (realmFaction(state, agent.faction)?.eliminated) return false;
+    if (realmFaction(state, agent.faction)?.eliminated) { lost.add(agent.id); return false; }
     if (!agent.armyId) return true;
+    if (!activeAgent(agent)) { detachAgent(agent, agent.position); return true; }
     const army = state.armies.find(({ id }) => id === agent.armyId);
-    if (army?.faction === agent.faction && activeAgent(agent)) {
+    if (army?.faction === agent.faction) {
       agent.position = army.position;
       agent.movement = 0;
       return true;
     }
-    if (!realmCanEnter(state, agent.faction, agent.position)) return false;
+    if (!walkable(agent.position)) { lost.add(agent.id); return false; }
     detachAgent(agent, agent.position);
     return true;
   });
+  closeAgentNetworks(state, lost);
   if (state.agentNetworks) state.agentNetworks = state.agentNetworks.filter(({ faction }) => !realmFaction(state, faction)?.eliminated);
 }
 
-function homeCity(state: RealmState, viewer: number, position: Point): RealmCity | undefined {
+function homeCity(state: RealmState, viewer: number, position: Point, range = SECURITY_RANGE): RealmCity | undefined {
   return state.cities.find((city) => city.owner === viewer && distance(PROVINCES.get(city.id)!.gate, position)
-    <= ((city.agentProtectedThrough ?? 0) >= state.round ? SECURITY_RANGE + 7 : SECURITY_RANGE));
+    <= ((city.agentProtectedThrough ?? 0) >= state.round ? range + 7 : range));
 }
 
 export function realmAgentRank(agent: Pick<RealmAgent, 'experience'>): number {
-  return Math.min(3, 1 + Math.floor(agent.experience / 3));
+  const experience = Number.isFinite(agent.experience) ? Math.max(0, agent.experience) : 0;
+  return Math.min(3, 1 + Math.floor(experience / EXPERIENCE_PER_RANK));
 }
 
 export function realmAgentVisible(state: RealmState, viewer: number, agent: RealmAgent): boolean {
   if (agent.faction === viewer) return true;
-  if (!independentAgent(agent) || realmFaction(state, agent.faction)?.eliminated) return false;
-  return (agent.exposedTo?.[viewer] ?? 0) >= state.round || Boolean(homeCity(state, viewer, agent.position))
+  if (!activeAgent(agent) || realmFaction(state, agent.faction)?.eliminated) return false;
+  const exposed = (agent.exposedTo?.[viewer] ?? 0) >= state.round;
+  const escort = agentEscort(state, agent);
+  if (agent.armyId && (!escort || !realmArmyOnLand(escort) || (!exposed && !isSeenArmy(state, viewer, escort)))) return false;
+  const position = escort?.position ?? agent.position;
+  const reach = SECURITY_RANGE - 2 * skillLevel(agent, 'evasion');
+  return exposed || Boolean(homeCity(state, viewer, position, reach))
     || Boolean(state.agents?.some((observer) => independentAgent(observer) && observer.faction === viewer
-      && distance(observer.position, agent.position) <= SECURITY_RANGE))
-    || state.armies.some((army) => army.faction === viewer && realmArmyOnLand(army) && distance(army.position, agent.position) <= SECURITY_RANGE)
-    || state.fleets.some((fleet) => fleet.faction === viewer && !fleet.held && distance(fleet.position, agent.position) <= SECURITY_RANGE);
+      && distance(observer.position, position) <= reach))
+    || state.armies.some((army) => army.faction === viewer && realmArmyOnLand(army) && distance(army.position, position) <= reach)
+    || state.fleets.some((fleet) => fleet.faction === viewer && !fleet.held && distance(fleet.position, position) <= reach);
 }
 
 export function realmAgentList(state: RealmState, viewer = state.player): RealmAgent[] {
@@ -238,7 +318,7 @@ export function realmAgentRecruitQuote(state: RealmState, cityId: string, kind: 
   return { gold, movement: 0, error };
 }
 
-export function planRealmAgentMarch(state: RealmState, agentId: string, target: Point, visibleOnly = true): RealmAgentMarchPlan {
+export function planRealmAgentMarch(state: RealmState, agentId: string, target: Point): RealmAgentMarchPlan {
   const agent = availableAgent(state, agentId);
   const unavailable = { route: null, stop: agent?.position ?? target, movement: 0, error: NOT_READY };
   if (!orders(state) || !agent || agent.movement <= 0) return unavailable;
@@ -247,29 +327,9 @@ export function planRealmAgentMarch(state: RealmState, agentId: string, target: 
   }
   const landmass = worldContinentAt(agent.position)?.id;
   if (!landmass || worldContinentAt(target)?.id !== landmass) return { ...unavailable, error: 'Нет доступного сухопутного маршрута.' };
-  const route = agent.kind === 'ninja' ? findLandRoute(agent.position, target)
-    : authorizedRealmRoute(state, agent.faction, agent.position, target, undefined, realmCitiesIntel(state, agent.faction));
+  const route = findLandRoute(agent.position, target);
   if (!route || (route.cost <= 0.000001)) return { ...unavailable, error: 'Нет доступного сухопутного маршрута.' };
-  let path = limitRoute(route, agent.movement);
-  if (agent.kind !== 'ninja' && !visibleOnly) {
-    // Fogged borders can shorten a legal preview without exposing the owner.
-    let spent = 0;
-    for (let index = 1; index < path.points.length; index++) {
-      const [from, to] = path.points.slice(index - 1, index + 1);
-      const samples = Math.ceil(distance(from, to));
-      let step = 1;
-      for (; step <= samples; step++) {
-        const point: Point = [from[0] + (to[0] - from[0]) * step / samples, from[1] + (to[1] - from[1]) * step / samples];
-        if (!realmCanEnter(state, agent.faction, point)) break;
-      }
-      const segment = path.segmentCosts[index - 1];
-      if (step <= samples) {
-        path = limitRoute(path, spent + segment * (step - 1) / samples);
-        break;
-      }
-      spent += segment;
-    }
-  }
+  const path = limitRoute(route, agent.movement);
   const stop = path.points.at(-1)!;
   if (distance(agent.position, stop) < 0.000001) return { ...unavailable, error: 'Маршрут дальше недоступен.' };
   return { route: path, stop, movement: Math.min(agent.movement, Math.ceil(path.cost - 1e-8)), error: null };
@@ -280,9 +340,19 @@ function isSeenArmy(state: RealmState, faction: number, army: RealmArmy | undefi
     && item.visible && item.position[0] === army.position[0] && item.position[1] === army.position[1]));
 }
 
-function validBribeArmy(state: RealmState, faction: number, army: RealmArmy) {
-  return !army.cityId && !army.siegeCityId && !army.retreated && atWar(state, faction, army.faction)
-    && realmCanEnter(state, faction, army.position);
+function validBribeArmy(army: RealmArmy) {
+  return !army.cityId && !army.siegeCityId && !army.retreated;
+}
+
+const counterChances: Record<RealmAgentCounterMission, number> = { 'eliminate-agent': 55, arrest: 60, 'convert-agent': 43 };
+
+function counterChance(state: RealmState, agent: RealmAgent, suspect: RealmAgent, mission: RealmAgentCounterMission): number {
+  const rank = 9 * (realmAgentRank(agent) - realmAgentRank(suspect));
+  const training = masteryChance * skillLevel(agent, 'operations') - evasionChance * skillLevel(suspect, 'evasion');
+  const position = agentEscort(state, suspect)?.position ?? suspect.position;
+  const localArrest = mission === 'arrest' && homeCity(state, agent.faction, position) ? 12 : 0;
+  const escort = suspect.armyId ? 5 : 0;
+  return Math.max(15, Math.min(90, counterChances[mission] + rank + training + localArrest - escort));
 }
 
 export function realmAgentMissionQuote(state: RealmState, agentId: string, mission: RealmAgentMission, targetId: string): RealmAgentQuote {
@@ -290,26 +360,27 @@ export function realmAgentMissionQuote(state: RealmState, agentId: string, missi
   if (!rules) return { gold: 0, movement: 0, error: NOT_READY };
   const { movement } = rules;
   let gold: number = rules.gold;
-  const fail = (error: string, loyalty?: number, threshold?: number): RealmAgentQuote => ({ gold, movement, error, loyalty, threshold });
+  let chance: number | undefined;
+  const fail = (error: string, loyalty?: number, threshold?: number): RealmAgentQuote => ({ gold, movement, error, loyalty, threshold, ...(chance !== undefined ? { chance } : {}) });
   const agent = availableAgent(state, agentId);
   if (!orders(state) || !agent || agent.kind !== rules.kind) return fail(NOT_READY);
   if (agent.missionTurn === state.turnSerial) return fail('Агент уже выполнил задание в этот ход.');
   if (agent.movement < movement) return fail('У агента недостаточно очков хода.');
   const rank = realmAgentRank(agent);
+  const mastery = skillLevel(agent, 'operations');
   const faction = agent.faction;
   const city = state.cities.find(({ id }) => id === targetId);
   const army = state.armies.find(({ id }) => id === targetId);
   const suspect = agentById(state, targetId);
   let loyalty: number | undefined;
   let threshold: number | undefined;
-  if (mission === 'arrest') {
-    if (!suspect || suspect.faction === faction || !realmAgentVisible(state, faction, suspect)
-      || distance(agent.position, suspect.position) > MISSION_RANGE || !homeCity(state, faction, suspect.position)) return fail(UNKNOWN_GROUP);
-    const caughtInfiltrating = state.agentNetworks?.some((network) => network.agentId === suspect.id && network.kind === 'network'
-      && network.throughRound >= state.round && state.cities.some((town) => town.id === network.cityId && town.owner === faction));
-    if (!atWar(state, faction, suspect.faction) && !caughtInfiltrating) return fail('Для ареста нужен вражеский агент или обнаруженная в своём городе сеть.');
+  if (isCounterMission(mission)) {
+    if (!suspect || suspect.faction === faction || !realmAgentVisible(state, faction, suspect)) return fail(UNKNOWN_GROUP);
+    const position = agentEscort(state, suspect)?.position ?? suspect.position;
+    if (!agentLandContact(agent.position, position, MISSION_RANGE)) return fail(UNKNOWN_GROUP);
+    chance = counterChance(state, agent, suspect, mission);
   } else if (mission === 'sabotage-army' || mission === 'bribe-army' || (mission === 'influence' && !city)) {
-    if (!isSeenArmy(state, faction, army) || !atWar(state, faction, army.faction) || distance(agent.position, army.position) > MISSION_RANGE) {
+    if (!isSeenArmy(state, faction, army) || !atWar(state, faction, army.faction) || !agentLandContact(agent.position, army.position, MISSION_RANGE)) {
       return fail(UNKNOWN_GROUP);
     }
     if (mission === 'sabotage-army' && (army.cityId
@@ -317,13 +388,13 @@ export function realmAgentMissionQuote(state: RealmState, agentId: string, missi
     if (mission !== 'sabotage-army') loyalty = realmArmyLoyalty(army);
     if (mission === 'influence' && (army.agentInfluenceRound === state.round || army.cityId || army.siegeCityId)) return fail('Эта армия пока устойчива к влиянию.', loyalty);
     if (mission === 'bribe-army') {
-      if (!validBribeArmy(state, faction, army)) return fail('Переманить можно свободную вражескую армию.', loyalty);
+      if (!validBribeArmy(army)) return fail('Переманить можно свободную вражескую армию.', loyalty);
       gold += army.units.length * 22;
-      threshold = 26 + rank * 4;
+      threshold = 26 + rank * 4 + mastery * 2;
     }
   } else {
     if (!city) return fail(UNKNOWN_CITY);
-    if (distance(agent.position, PROVINCES.get(city.id)!.gate) > MISSION_RANGE) return fail('Сначала подведите агента к городу.');
+    if (!agentLandContact(agent.position, PROVINCES.get(city.id)!.gate, MISSION_RANGE)) return fail('Сначала подведите агента к городу.');
     if (mission === 'scout' || mission === 'network') {
       if (city.owner === faction) return fail('Сведения о своём городе уже доступны.');
       if (mission === 'network' && (city.agentProtectedThrough ?? 0) >= state.round) return fail('Создать сеть в этом городе сейчас не удалось.');
@@ -345,14 +416,14 @@ export function realmAgentMissionQuote(state: RealmState, agentId: string, missi
         if (mission === 'bribe-city') {
           if (city.armyId || city.siegeArmyId || (city.owner !== null && cityCount(state, city.owner) <= 1)) return fail('Гарнизон, осада или последний город державы удерживают власть.', loyalty);
           gold += city.garrison.reduce((sum, unit) => sum + Math.ceil(unit.strength / 10), 0);
-          threshold = 24 + rank * 4;
+          threshold = 24 + rank * 4 + mastery * 2;
         }
       }
     }
   }
   if (loyalty !== undefined && threshold !== undefined && loyalty > threshold) return fail('Верность цели слишком высока.', loyalty, threshold);
   if (realmFaction(state, faction)!.gold < gold) return fail('Не хватает золота.', loyalty, threshold);
-  return { gold, movement, loyalty, threshold, error: null };
+  return { gold, movement, loyalty, threshold, error: null, ...(chance !== undefined ? { chance } : {}) };
 }
 
 function portAccess(state: RealmState, faction: number, cityId: string,
@@ -368,7 +439,7 @@ function portAccess(state: RealmState, faction: number, cityId: string,
   if (intel?.status === 'live' && intel.details?.sieged) return undefined;
   if (state.blockades.some(({ portId, fleetId }) => portId === cityId && (ownOrActual || visible?.fleets.has(fleetId)))) return undefined;
   const landing = portLandingPoint(town);
-  return landing && realmCanEnter(state, faction, landing, visible?.cities) ? { town, landing } : undefined;
+  return landing && walkable(landing) ? { town, landing } : undefined;
 }
 
 function hostileWaters(state: RealmState, faction: number, visible?: ReadonlySet<string>): Point[] {
@@ -403,7 +474,7 @@ export function realmAgentVoyageQuote(state: RealmState, agentId: string, fromPo
 
 function attemptSabotage(state: RealmState, agent: RealmAgent, army: RealmArmy): boolean {
   const support = realmArmySupport(state, army.id);
-  const chance = (support.lawyer ? 30 : 65) + (realmAgentRank(agent) - 1) * 5;
+  const chance = (support.lawyer ? 30 : 65) + (realmAgentRank(agent) - 1) * 5 + skillLevel(agent, 'operations') * 5;
   // Keep the outcome stable across reloads without relying on save-wide mutable random state.
   let roll = 2166136261;
   for (const char of `${agent.id}:${army.id}:${state.turnSerial}`) roll = Math.imul(roll ^ char.charCodeAt(0), 16777619);
@@ -412,10 +483,51 @@ function attemptSabotage(state: RealmState, agent: RealmAgent, army: RealmArmy):
   return true;
 }
 
+function exposeAgent(agent: RealmAgent, observer: number, round: number) {
+  const sightings = agent.exposedTo ??= {};
+  sightings[observer] = Math.max(sightings[observer] ?? 0, round);
+}
+
+function resolveCounterMission(state: RealmState, agent: RealmAgent, suspect: RealmAgent, mission: RealmAgentCounterMission, chance: number) {
+  const actor = agent.faction;
+  const opponent = suspect.faction;
+  const operation = `${mission}/${agent.id}/${suspect.id}/${state.turnSerial}`;
+  const seed = state.eventSeed ?? state.campaignStart?.seed ?? 0;
+  let roll = 2166136261;
+  for (const char of `${seed}/${operation}`) roll = Math.imul(roll ^ char.charCodeAt(0), 16777619);
+  const success = (roll >>> 0) % 100 < chance;
+  const audience = [actor, opponent];
+  const targetRole = REALM_AGENT_RULES[suspect.kind].name.toLowerCase();
+  const targetFaction = realmFactionIdentity(opponent)?.name ?? String(opponent);
+  const details = `Цель операции — ${targetRole} державы «${targetFaction}».`;
+  exposeAgent(agent, opponent, state.round + Number(skillLevel(agent, 'evasion') === 0));
+  recordDiplomaticMemory(state.diplomacy, operation, opponent, actor, 'threat', success ? (mission === 'eliminate-agent' ? -16 : -12) : -5, 5);
+  if (!success) {
+    noteRealm(state, 'march', `${REALM_AGENT_MISSIONS[mission].name} · задание сорвалось.`, actor, audience, details);
+    return;
+  }
+  closeAgentNetworks(state, new Set([suspect.id]));
+  detachAgent(suspect, agentEscort(state, suspect)?.position ?? suspect.position);
+  if (mission === 'eliminate-agent') {
+    state.agents = state.agents?.filter(({ id }) => id !== suspect.id);
+    noteRealm(state, 'march', 'Агент устранён.', actor, audience, details);
+  } else if (mission === 'arrest') {
+    suspect.detainedBy = actor;
+    suspect.releaseTurn = realmFaction(state, opponent)!.turns + 2;
+    noteRealm(state, 'march', 'Агент арестован до его второго следующего хода.', actor, audience, details);
+  } else {
+    suspect.faction = actor;
+    suspect.missionTurn = state.turnSerial;
+    delete suspect.exposedTo;
+    noteRealm(state, 'march', 'Агент перешёл на другую сторону.', actor, audience, details);
+  }
+}
+
 function applyMission(state: RealmState, agent: RealmAgent, mission: RealmAgentMission, targetId: string): void {
   const city = state.cities.find(({ id }) => id === targetId);
   const army = state.armies.find(({ id }) => id === targetId);
   const rank = realmAgentRank(agent);
+  const mastery = skillLevel(agent, 'operations');
   const faction = agent.faction;
   let other: number | null | undefined;
   if (mission === 'sabotage-army' && army) {
@@ -427,29 +539,22 @@ function applyMission(state: RealmState, agent: RealmAgent, mission: RealmAgentM
   } else if (mission === 'scout' || mission === 'network') {
     const networks = (state.agentNetworks ??= []);
     const existing = networks.find((item) => item.faction === faction && item.cityId === targetId);
-    const entry = { agentId: agent.id, faction, cityId: targetId, kind: mission, throughRound: state.round + (mission === 'network' ? 2 : 0) };
+    const entry = { agentId: agent.id, faction, cityId: targetId, kind: mission, throughRound: state.round + (mission === 'network' ? 2 + mastery : 0) };
     if (existing) Object.assign(existing, entry);
     else networks.push(entry);
   } else if (mission === 'protect' && city) {
-    city.loyalty = Math.min(100, realmCityLoyalty(city) + 18 + rank * 3);
+    city.loyalty = Math.min(100, realmCityLoyalty(city) + 18 + rank * 3 + mastery * 2);
     city.agentProtectedThrough = state.round + 1;
     state.agentNetworks = state.agentNetworks?.filter((item) => item.cityId !== city.id || item.faction === faction || item.kind !== 'network');
   } else if (mission === 'influence') {
     const target = city ?? army!;
     const protection = army && realmArmySupport(state, army.id).lawyer ? 10 : 0;
-    target.loyalty = Math.max(0, (city ? realmCityLoyalty(city) : realmArmyLoyalty(army!)) - 19 - rank * 3 + protection);
+    target.loyalty = Math.max(0, (city ? realmCityLoyalty(city) : realmArmyLoyalty(army!)) - 19 - rank * 3 - mastery * 2 + protection);
     target.agentInfluenceRound = state.round;
     other = city ? city.owner : army?.faction;
-  } else if (mission === 'arrest') {
-    const suspect = agentById(state, targetId)!;
-    other = suspect.faction;
-    suspect.detainedBy = faction;
-    suspect.releaseTurn = realmFaction(state, other)!.turns + 2;
-    suspect.movement = 0;
-    state.agentNetworks = state.agentNetworks?.filter((item) => item.agentId !== suspect.id);
   } else if (mission === 'bribe-city' && city) {
     other = city.owner;
-    transferRealmCity(state, city, faction, nextRealmId(state, 'bribe'));
+    transferRealmCity(state, city, faction, nextRealmId(state, 'bribe'), undefined, 'bribery');
   } else if (mission === 'bribe-army' && army) {
     other = army.faction;
     releaseRealmArmyAgents(state, army);
@@ -462,6 +567,8 @@ function applyMission(state: RealmState, agent: RealmAgent, mission: RealmAgentM
     delete army.agentSabotageTurn;
     delete army.lastApproach;
     delete army.marchPath;
+    delete army.marchOrder;
+    delete army.dispatch;
   }
   if (typeof other === 'number' && other !== faction) (agent.exposedTo ??= {})[other] = state.round + 1;
   noteRealm(state, 'march', `${REALM_AGENT_MISSIONS[mission].name} · ${city ? PROVINCES.get(city.id)!.name : targetId}.`,
@@ -483,7 +590,7 @@ export function applyRealmAgentAction(state: RealmState, action: RealmAgentActio
       return;
     }
     case 'agent-march': {
-      const plan = planRealmAgentMarch(state, action.agentId, action.target, false);
+      const plan = planRealmAgentMarch(state, action.agentId, action.target);
       if (plan.error) return plan.error;
       const agent = agentById(state, action.agentId)!;
       agent.position = plan.stop;
@@ -509,6 +616,14 @@ export function applyRealmAgentAction(state: RealmState, action: RealmAgentActio
         faction, [faction]);
       return;
     }
+    case 'learn-agent-skill': {
+      const quote = realmAgentSkillQuote(state, action.agentId, action.skill);
+      if (quote.error) return quote.error;
+      const agent = agentById(state, action.agentId)!;
+      (agent.skills ??= {})[action.skill] = quote.level + 1;
+      noteRealm(state, 'march', `${REALM_AGENT_RULES[agent.kind].name} · ${REALM_AGENT_SKILLS[action.skill].name}, ур. ${quote.level + 1}.`, faction, [faction]);
+      return;
+    }
     case 'agent-mission': {
       const quote = realmAgentMissionQuote(state, action.agentId, action.mission, action.targetId);
       if (quote.error) return quote.error;
@@ -516,7 +631,11 @@ export function applyRealmAgentAction(state: RealmState, action: RealmAgentActio
       realmFaction(state, faction)!.gold -= quote.gold;
       agent.movement -= quote.movement;
       agent.missionTurn = state.turnSerial;
-      applyMission(state, agent, action.mission, action.targetId);
+      if (isCounterMission(action.mission)) {
+        resolveCounterMission(state, agent, agentById(state, action.targetId)!, action.mission, quote.chance!);
+      } else {
+        applyMission(state, agent, action.mission, action.targetId);
+      }
       agent.experience = Math.min(LEARNING_LIMIT, agent.experience + 1);
       return;
     }
@@ -545,7 +664,8 @@ export function prepareRealmAgents(state: RealmState, faction: number): void {
     agent.movement = 0;
     if (agent.armyId) continue;
     if (agent.detainedBy !== undefined) {
-      if ((agent.releaseTurn ?? Infinity) > owner.turns && !realmFaction(state, agent.detainedBy)?.eliminated) continue;
+      const custodian = realmFaction(state, agent.detainedBy);
+      if ((agent.releaseTurn ?? Infinity) > owner.turns && custodian && !custodian.eliminated) continue;
       const home = state.cities.filter((city) => city.owner === faction && !city.siegeArmyId)
         .sort((a, b) => distance(agent.position, PROVINCES.get(a.id)!.gate) - distance(agent.position, PROVINCES.get(b.id)!.gate))[0];
       if (!home) continue;
@@ -564,15 +684,23 @@ export function prepareRealmAgents(state: RealmState, faction: number): void {
       delete agent.transit;
       noteRealm(state, 'march', `${REALM_AGENT_RULES[agent.kind].name} прибыл в порт · ${home.town.name}.`, faction, [faction]);
     }
-    agent.movement = REALM_AGENT_RULES[agent.kind].movement;
+    agent.movement = realmAgentMovement(agent);
   }
 }
 
 export function chooseRealmAgentOrder(state: RealmState, fallback = false): RealmAgentAction | undefined {
-  if (!orders(state) || state.round < 2 || (!fallback && (state.botActions < 2 || (state.round + state.turn) % 2 !== 0))) return;
+  if (!orders(state)) return;
   const faction = state.turn;
   const treasury = realmFaction(state, faction)!.gold;
-  const available = realmAgentList(state, faction).filter((agent) => agent.faction === faction);
+  const available = (state.agents ?? []).filter((agent) => agent.faction === faction);
+  for (const agent of available) {
+    if (!activeAgent(agent)) continue;
+    const progress = realmAgentProgress(agent);
+    if (!progress.available) continue;
+    const skill = agent.armyId ? 'evasion' : progress.skills.operations === 0 ? 'operations' : agent.kind === 'ninja' ? 'mobility' : 'evasion';
+    if (progress.skills[skill] < REALM_AGENT_SKILLS[skill].maxLevel) return { type: 'learn-agent-skill', agentId: agent.id, skill };
+  }
+  if (state.round < 2 || (!fallback && (state.botActions < 2 || (state.round + state.turn) % 2 !== 0))) return;
   const intel = realmCitiesIntel(state, faction);
   const targets = state.cities.filter(({ id }) => id !== imperialCapitalId && intel[id].owner !== faction);
   const homes = state.cities.filter(({ owner }) => owner === faction);
@@ -582,8 +710,18 @@ export function chooseRealmAgentOrder(state: RealmState, fallback = false): Real
     const close = targets.filter(({ id }) => distance(agent.position, PROVINCES.get(id)!.gate) <= MISSION_RANGE);
     const attempt = (mission: RealmAgentMission, targetId: string): RealmAgentAction | undefined => {
       const quote = realmAgentMissionQuote(state, agent.id, mission, targetId);
-      if (!quote.error && (treasury >= quote.gold + 100 || !quote.gold)) return { type: 'agent-mission', agentId: agent.id, mission, targetId };
+      if (!quote.error && (quote.chance ?? 100) >= 40 && (treasury >= quote.gold + 100 || !quote.gold)) {
+        return { type: 'agent-mission', agentId: agent.id, mission, targetId };
+      }
     };
+    for (const suspect of state.agents ?? []) {
+      if (suspect.faction === faction || distance(agent.position, suspect.position) > MISSION_RANGE) continue;
+      const exposedNetwork = agent.kind === 'lawyer' && (state.agentNetworks ?? []).some((network) => network.agentId === suspect.id
+        && network.kind === 'network' && network.throughRound >= state.round && homes.some(({ id }) => id === network.cityId));
+      if (!atWar(state, faction, suspect.faction) && !exposedNetwork) continue;
+      const order = attempt(realmAgentCounterMission(agent.kind), suspect.id);
+      if (order) return order;
+    }
     if (agent.kind === 'ninja') {
       for (const sighting of state.seen[faction]?.filter((item) => item.visible && item.kind === 'army') ?? []) {
         const order = attempt('sabotage-army', sighting.id);
@@ -603,10 +741,6 @@ export function chooseRealmAgentOrder(state: RealmState, fallback = false): Real
         if (order) return order;
       }
     } else {
-      for (const suspect of realmAgentList(state, faction).filter((item) => item.faction !== faction)) {
-        const order = attempt('arrest', suspect.id);
-        if (order) return order;
-      }
       for (const city of close) {
         const order = attempt('bribe-city', city.id);
         if (order) return order;

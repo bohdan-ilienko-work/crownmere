@@ -133,7 +133,7 @@ function acceptSurrender(state: RealmState, city: RealmCity, occupation: RealmOc
 function annexRealmCity(state: RealmState, city: RealmCity, occupation: RealmOccupation, attacker?: RealmArmy, plunder = false) {
   const loyalty = cityTaxLoyalty(city);
   const loot = plunder ? quoteOccupationLoot(city, state.round) : undefined;
-  transferRealmCity(state, city, occupation.faction, occupation.id, attacker);
+  transferRealmCity(state, city, occupation.faction, occupation.id, attacker, 'assault');
   if (!loot) {
     city.loyalty = Math.max(0, Math.min(63, loyalty - 10));
     return;
@@ -154,7 +154,7 @@ function annexRealmCity(state: RealmState, city: RealmCity, occupation: RealmOcc
   if (loot.dockDamage) provision.dockCondition = cityPortCondition(city) - loot.dockDamage;
   city.garrison = makeGarrison(city.id, 30, city.development, city.capitalSeat);
   noteRealm(state, 'capture', `Разграбление · ${province(city.id).name} · добыча ${loot.gold} золота, потеряно жителей ${loot.populationLoss}.`,
-    occupation.faction, [occupation.faction, ...(occupation.defender === null ? [] : [occupation.defender])]);
+    occupation.faction, [occupation.faction, ...(occupation.defender === null ? [] : [occupation.defender])], undefined, { provinceId: city.id });
 }
 
 export function pursueRealmOccupation(state: RealmState, city: RealmCity, faction: number, id: string, attacker?: RealmArmy): boolean {
@@ -203,7 +203,7 @@ function restoreVassal(state: RealmState, city: RealmCity, suzerain: number, sub
     state.diplomacy.pairs[parties.join('/')] = { parties, status: 'peace', treaties: [] };
   }
   imposeVassalage(state, suzerain, subject, 'restoration');
-  transferRealmCity(state, city, subject, eventId);
+  transferRealmCity(state, city, subject, eventId, undefined, 'restoration', suzerain);
   const provinceGate = province(city.id).gate;
   if (!state.armies.some((army) => realmArmyOnLand(army) && distance(army.position, provinceGate) < 0.1)) {
     const garrison = buildRealmArmy(state, subject, provinceGate,

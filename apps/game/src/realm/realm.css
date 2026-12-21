@@ -107,9 +107,14 @@
 .realm-map-bottom { bottom: calc(var(--bottom-safe) + var(--deck-height) + 8px); }
 .realm-map-tools .realm-button, .realm-map-bottom .realm-button { width: auto; background-color: #16332ff2; }
 .realm-map-wait {
-  position: absolute; z-index: 2; left: 50%; top: 50%; translate: -50% -50%;
-  display: flex; align-items: center; gap: 8px; padding: 9px; color: var(--hint);
+  position: absolute; z-index: 2; left: 50%; top: calc(var(--top-safe) + var(--hud-height) + 10px); translate: -50% 0;
+  display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 6px; color: var(--hint);
   background: #132e29ed; border: 1px solid var(--line); border-radius: 8px; text-align: center;
+}
+.realm-map-wait > [role="status"] { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.realm-map-wait > .realm-button { width: auto; min-height: 44px; padding-inline: 5px; white-space: nowrap; }
+@media (orientation: portrait) and (max-width: 620px) {
+  .realm-map-wait { top: calc(var(--top-safe) + var(--hud-height) + 108px); }
 }
 .realm-context {
   position: absolute; z-index: 2; right: var(--right-safe); bottom: calc(var(--bottom-safe) + var(--deck-height) + 8px);
@@ -400,6 +405,13 @@
 .agent-pane select { min-width: 0; width: 100%; min-height: 44px; padding: 5px 7px; color: var(--ink); background: #19332f; border: 1px solid var(--line); border-radius: 6px; }
 .agent-sign { min-width: 22px; color: #dec9ff; font-size: 15px; }
 .agent-support { margin-block-start: 10px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
+.agent-pane .agent-mission-chance { color: #e9c987; }
+.agent-progress { display: grid; gap: 3px; }
+.agent-progress p { margin: 0; }
+.agent-progress > strong { color: #e9c987; }
+.agent-skill-list { margin-top: 0; }
+.agent-skill-list small { white-space: normal; }
+.agent-actions { flex-wrap: wrap; }
 .realm-city-search { width: 100%; min-height: 44px; margin-bottom: 8px; padding: 6px 9px; font-size: 16px; color: var(--ink); background: #19332f; border: 1px solid var(--line); border-radius: 6px; }
 
 .combat-relief-row {

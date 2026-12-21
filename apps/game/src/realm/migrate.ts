@@ -94,8 +94,7 @@ export function migrateCampaignRealm(snapshot: RealmState, previousMap: string, 
       if (agent.transit || agent.detainedBy !== undefined) continue;
       agent.position = remap(agent.position);
       if (Number.isFinite(landCost(agent.position))) continue;
-      const location = nearestWorldPosition(agent.position, (point) => Number.isFinite(landCost(point))
-        && canEnterLand(realm.diplomacy, agent.faction, realm.cities.find(({ id }) => id === provinceAt(point)?.id)?.owner ?? null));
+      const location = nearestWorldPosition(agent.position, (point) => Number.isFinite(landCost(point)));
       if (location) agent.position = location;
     }
     delete realm.freeBlockade;

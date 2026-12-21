@@ -45,3 +45,4 @@ export { realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes
   realmTaxRateNames, realmTaxRates } from './realm-tax';
 export type { RealmCityContentmentFactor, RealmTaxRate } from './realm-tax';
 export { realmVictoryProvinces, realmVictoryRounds } from './realm-objective';
+export { realmCaptureHeadline, realmChronicleWarEntry, realmWarHeadline } from './realm-chronicle';

@@ -1,5 +1,6 @@
 import { reconcileRealmUprisings } from './realm-rebellion';
 import { realmFactionIdentity } from './realm-faction-identity';
+import { realmWarHeadline } from './realm-chronicle';
 import { answerFieldPromotion, reconcileFieldPromotions } from './realm-distinction';
 import { atlas, landCost } from './atlas';
 import type { Point } from './atlas';
@@ -41,8 +42,9 @@ import {
 } from './realm-turn';
 
 export * from './realm-model';
-export { planRealmAgentMarch, realmAgentAttachmentError, realmAgentList, realmAgentMissionQuote, realmAgentRank, realmAgentRecruitQuote, realmAgentVisible,
-  realmAgentVoyageQuote, realmArmyLoyalty, realmArmySupport, realmCityLoyalty, realmNinjaSpiesOn, REALM_AGENT_MISSIONS, REALM_AGENT_RULES } from './realm-agents';
+export { planRealmAgentMarch, realmAgentAttachmentError, realmAgentCounterMission, realmAgentList, realmAgentMissionQuote, realmAgentMovement,
+  realmAgentProgress, realmAgentRank, realmAgentRecruitQuote, realmAgentSkillQuote, realmAgentVisible, realmAgentVoyageQuote, realmArmyLoyalty,
+  realmArmySupport, realmCityLoyalty, realmNinjaSpiesOn, REALM_AGENT_MISSIONS, REALM_AGENT_RULES, REALM_AGENT_SKILLS } from './realm-agents';
 export type { RealmAgentMarchPlan, RealmAgentQuote } from './realm-agents';
 export { HOSTILE_LANDING_COST, planRealmDisembark, realmCargoTransferProblem, realmDisembarkProblem, realmEmbarkProblem, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, realmTradeHarborPair } from './realm-transport';
 export { cityCount, planRealmMarch, realmBattleTerrain, realmVisibleTo } from './realm-land';
@@ -451,13 +453,16 @@ function peaceCleanup(state: RealmState) {
 
 const councilFactionName = (id: number) => realmFactionIdentity(id)?.name ?? String(id);
 
-function finishWarDeclaration(state: RealmState, war: NonNullable<DiplomacyDecision['war']>, borderConflict = false) {
+function finishWarDeclaration(state: RealmState, war: NonNullable<DiplomacyDecision['war']>, cause?: 'ultimatum' | 'alliance' | 'independence') {
   const betrayed = war.broken.length > 0 || hasActiveCompact(state.diplomacy, war.from, war.to);
   if (betrayed) changeRealmHonor(state, war.from, -12, 'Нарушенное обязательство');
   advanceRealmNegotiations(state);
-  evictRealmGuests(state, borderConflict ? undefined : war);
-  noteRealm(state, 'diplomacy', `${councilFactionName(war.from)} и ${councilFactionName(war.to)} · ${betrayed ? 'обязательства нарушены, объявлена война' : 'объявлена война'}.`,
-    war.from, state.diplomacy.factionIds);
+  evictRealmGuests(state, cause === 'ultimatum' ? undefined : war);
+  const reason = cause === 'ultimatum' ? 'Владелец провинции объявил войну после отказа вывести войска.'
+    : cause === 'alliance' ? 'Держава вступила в войну по призыву своего союзника.'
+    : cause === 'independence' ? 'Вассал начал войну за независимость.' : undefined;
+  const details = [reason, betrayed ? 'При объявлении войны действующие обязательства были нарушены.' : undefined].filter(Boolean).join('\n');
+  noteRealm(state, 'diplomacy', realmWarHeadline(war.from, war.to), war.from, state.diplomacy.factionIds, details);
 }
 
 function announceAlliance(state: RealmState, from: number, to: number) {
@@ -530,7 +535,7 @@ function resolveBotsInCouncil(state: RealmState): void {
     } else {
       const accept = pending.stage === 'invite' || acceptRealmBotAllianceCall(state, pending.ally, pending.defender, pending.aggressor);
       const decision = answerAllianceCall(state.diplomacy, actor, pending.id, accept, accept);
-      if (decision.war) finishWarDeclaration(state, decision.war);
+      if (decision.war) finishWarDeclaration(state, decision.war, 'alliance');
       announceTermination(state, decision);
     }
   }
@@ -550,7 +555,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
   if (action.type === 'answer-passage') {
     const decision = answerRealmPassage(state, action);
     if (decision.war) {
-      finishWarDeclaration(state, decision.war, true);
+      finishWarDeclaration(state, decision.war, 'ultimatum');
       resolveBotsInCouncil(state);
     }
     return decision.error;
@@ -595,7 +600,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
       : answerAllianceCall(state.diplomacy, state.player, action.id, action.accept, action.confirmBreach);
     if (!result.ok) return result.reason ?? 'Совет не принял решение.';
     if (result.peace) finishPeace(state, result.peace);
-    if (result.war) finishWarDeclaration(state, result.war);
+    if (result.war) finishWarDeclaration(state, result.war, 'alliance');
     if (action.accept && pending?.kind === 'offer' && pending.treaty === 'alliance') announceAlliance(state, pending.from, pending.to);
     announceTermination(state, result);
     noteRealm(state, 'diplomacy', action.accept ? 'Совет принял предложение.' : 'Совет отклонил предложение.', state.player);
@@ -613,11 +618,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
       : action.type === 'release-vassal' ? releaseVassalage(state.diplomacy, state.turn, action.target)
         : declareIndependence(state.diplomacy, state.turn, action.target, action.confirmBreach);
     if (!result.ok) return result.reason ?? 'Действие недоступно.';
-    if (result.war) {
-      finishWarDeclaration(state, result.war);
-      noteRealm(state, 'diplomacy', `Держава «${councilFactionName(state.turn)}» начала войну за независимость.`,
-        state.turn, state.diplomacy.factionIds);
-    }
+    if (result.war) finishWarDeclaration(state, result.war, 'independence');
     if (action.type === 'release-vassal') {
       noteRealm(state, 'diplomacy', `Держава «${councilFactionName(action.target)}» освобождена от вассальной зависимости.`,
         state.turn, state.diplomacy.factionIds);
@@ -661,6 +662,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
     case 'recruit-agent':
     case 'agent-march':
     case 'agent-mission':
+    case 'learn-agent-skill':
     case 'attach-agent':
     case 'detach-agent':
     case 'agent-voyage': return applyRealmAgentAction(state, action);
@@ -835,7 +837,7 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
   reconcileRealmMarchPermissions(next);
   reconcileRealmPassages(next, state);
   for (let war = settleBotPassages(next); war; war = settleBotPassages(next)) {
-    finishWarDeclaration(next, war, true);
+    finishWarDeclaration(next, war, 'ultimatum');
     resolveBotsInCouncil(next);
     reconcileRealmPassages(next);
   }

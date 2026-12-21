@@ -70,6 +70,8 @@ it('keeps the army in place after refusal and lets the owner independently weigh
   const war = actRealm(next, refusal);
   expect(war.error).toBeUndefined();
   expect(diplomaticStatus(war.state.diplomacy, 1, 5)).toBe('war');
+  expect(war.state.log).toContainEqual(expect.objectContaining({ faction: 5,
+    text: 'Держава «Тритоны» объявила войну державе «Жабы».', details: expect.stringContaining('после отказа вывести войска') }));
   expect(war.state.armies.find(a => a.id === guest.id)?.position).toEqual(guest.position);
   expect(realmPassageDecision(war.state)).toBeUndefined();
   const pair = getDiplomaticPair(next.diplomacy, 5, 1)!;
@@ -96,6 +98,8 @@ it('lets a stronger visiting bot refuse a human demand and lets the owner tolera
   expect(peace.passages?.[0].stage).toBe('standing');
   const war = actRealm(response, { type: 'answer-passage', id, choice: 'war' }).state;
   expect(diplomaticStatus(war.diplomacy, 1, 2)).toBe('war');
+  expect(war.log).toContainEqual(expect.objectContaining({ faction: 1,
+    text: 'Держава «Жабы» объявила войну державе «Карпы».', details: expect.stringContaining('после отказа вывести войска') }));
   expect(war.armies.find(a => a.id === guest.id)?.position).toEqual(guest.position);
 });
 
@@ -114,4 +118,22 @@ it('resolves bot against bot demands by consent, without involving an unrelated 
   advanceRealmDepartures(state, 2);
   settleBotPassages(state);
   expect(state.passages?.[0].stage).toBe('withdrawing');
+});
+
+it('logs the landowner as the aggressor when two bots escalate a rejected ultimatum', () => {
+  const state = createRealm({ player: 3, opponents: [1, 2] });
+  for (const [factionId, strength] of [[1, 74], [2, 90]] as const) {
+    const dynasty = state.dynasties!.find((item) => item.factionId === factionId)!;
+    dynasty.members.find(({ id }) => id === dynasty.rulerId)!.temperament = 'hotheaded';
+    const army = state.armies.find(({ faction }) => faction === factionId)!;
+    leaveRealmCity(state, army);
+    army.position = [349, 132];
+    army.units = (['M', 'L', 'P'] as const).map((kind, index) => ({ id: `border-${factionId}-${index}`, kind, strength }));
+  }
+  interruptRealmPassage(state, state.armies.find(({ faction }) => faction === 2)!, 1);
+  const result = actRealm(state, { type: 'set-tax-policy', rate: 'normal' });
+  expect(result.error).toBeUndefined();
+  expect(result.state.log).toContainEqual(expect.objectContaining({ faction: 2, text: 'Держава «Карпы» отклонила ультиматум.' }));
+  expect(result.state.log).toContainEqual(expect.objectContaining({ faction: 1,
+    text: 'Держава «Жабы» объявила войну державе «Карпы».', details: expect.stringContaining('после отказа вывести войска') }));
 });

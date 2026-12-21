@@ -62,8 +62,9 @@ export function nextRealmId(state: RealmState, prefix: string): string {
 }
 
 export function noteRealm(state: RealmState, type: RealmLogEntry['type'], text: string,
-  faction: number | null = state.turn, visibleTo?: number[], details?: string): void {
-  state.log.push({ sequence: state.log.length + 1, round: state.round, faction, type, text, visibleTo, ...(details ? { details } : {}) });
+  faction: number | null = state.turn, visibleTo?: number[], details?: string,
+  context?: Pick<RealmLogEntry, 'provinceId' | 'capture'>): void {
+  state.log.push({ sequence: state.log.length + 1, round: state.round, faction, type, text, visibleTo, ...(details ? { details } : {}), ...context });
 }
 
 export function makeGarrison(city: string, strength: number, development?: CityDevelopment, capitalSeat = false): RealmUnit[] {

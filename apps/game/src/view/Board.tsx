@@ -8,7 +8,7 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
-import { atlas, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, settlementElevation, settlementObstructs, waterCost,
+import { atlas, clipLineToWindow, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, settlementElevation, settlementObstructs, waterCost,
   type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
@@ -63,6 +63,7 @@ export interface BoardProps {
   onSelect: (selection: BoardSelection) => void;
   onDeploy?: (selection: BoardSelection) => void;
   dragDeployment?: boolean;
+  registerMarchViewport?: (probe?: (path: readonly Point[]) => boolean) => void;
 }
 
 const tilt = 48 * Math.PI / 180;
@@ -107,7 +108,7 @@ function labelPriority(marker: BoardMarker) {
   const priority = { city: 50, gate: 45, army: 40, fleet: 30, agent: 29, landmark: 20, unit: 0, structure: 0 }[marker.kind];
   // The main crossing should stay legible if two landmarks share a row.
   return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : marker.prominent ? 9 : 0)
-    + (marker.id.startsWith('siege/') ? 25 : marker.id === 'bridge' ? 2 : 0);
+    + (marker.observedMarchMs ? 35 : 0) + (marker.id.startsWith('siege/') ? 25 : marker.id === 'bridge' ? 2 : 0);
 }
 
 function overlap(a: LabelBox, b: LabelBox) {
@@ -638,6 +639,19 @@ class BoardView {
       this.height / 2 + ((point[1] - this.center[1]) * sin - elevation * cos) * scale];
   }
 
+  showsMarch(path: readonly Point[]) {
+    if (this.width <= 24 || this.height <= 24 || this.canvas.clientWidth === 0 || this.canvas.clientHeight === 0) return false;
+    const window = { origin: [12, 12] as Point, size: [this.width - 24, this.height - 24] as Point };
+    const projected = path.map((point) => this.pixelAt(point, this.groundHeight(point)));
+    let visibleLength = 0;
+    for (let index = 1; index < projected.length; index += 1) {
+      const segment = clipLineToWindow(projected[index - 1], projected[index], window);
+      if (segment) visibleLength += distance(segment[0], segment[1]);
+      if (visibleLength >= 8) return true;
+    }
+    return false;
+  }
+
   private worldAt(point: Point, onGround = false): Point {
     const scale = this.worldWidth / this.width;
     const x = this.center[0] + (point[0] - this.width / 2) * scale;
@@ -701,7 +715,7 @@ class BoardView {
     const hits: MarkerHit[] = [];
     const scale = this.width / this.worldWidth;
     for (const marker of this.markers) {
-      if (marker.annotation || marker.kind === 'structure' || (marker.kind === 'unit' && marker.strength === 0)) continue;
+      if (marker.annotation || marker.observedMarchMs || marker.kind === 'structure' || (marker.kind === 'unit' && marker.strength === 0)) continue;
       const position = this.actors.positionOf(marker);
       const elevation = this.actors.elevationOf(marker);
       const base = this.pixelAt(position, elevation + (marker.kind === 'unit' ? 0.9 : 0.3));
@@ -1015,7 +1029,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
-  pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics }: BoardProps) {
+  pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics, registerMarchViewport }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const approachOutline = useRef<HTMLDivElement>(null);
   const view = useRef<BoardView>(null);
@@ -1076,6 +1090,12 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
     view.current?.configureCamera(centerX === undefined || centerY === undefined ? undefined : [centerX, centerY], overview, viewKey);
     view.current?.resetMeasurements();
   }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement]);
+
+  useLayoutEffect(() => {
+    if (!registerMarchViewport) return;
+    registerMarchViewport((path) => view.current?.showsMarch(path) ?? false);
+    return () => registerMarchViewport();
+  }, [registerMarchViewport]);
 
   useLayoutEffect(() => {
     view.current?.setQuality(renderProfile, adaptiveQuality, continuousRender, onMetrics);

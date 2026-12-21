@@ -26,7 +26,9 @@ export interface RealmUnit {
 }
 
 export type RealmAgentKind = 'ninja' | 'monk' | 'lawyer';
-export type RealmAgentMission = 'scout' | 'network' | 'influence' | 'protect' | 'arrest' | 'bribe-city' | 'bribe-army' | 'sabotage-army';
+export type RealmAgentSkill = 'operations' | 'evasion' | 'mobility';
+export type RealmAgentCounterMission = 'eliminate-agent' | 'arrest' | 'convert-agent';
+export type RealmAgentMission = RealmAgentCounterMission | 'scout' | 'network' | 'influence' | 'protect' | 'bribe-city' | 'bribe-army' | 'sabotage-army';
 
 export interface RealmAgent {
   id: string;
@@ -35,6 +37,7 @@ export interface RealmAgent {
   position: Point;
   movement: number;
   experience: number;
+  skills?: Partial<Record<RealmAgentSkill, number>>;
   armyId?: string;
   missionTurn?: number;
   detainedBy?: number;
@@ -55,6 +58,7 @@ export type RealmAgentAction =
   | { type: 'recruit-agent'; cityId: string; kind: RealmAgentKind }
   | { type: 'agent-march'; agentId: string; target: Point }
   | { type: 'agent-mission'; agentId: string; mission: RealmAgentMission; targetId: string }
+  | { type: 'learn-agent-skill'; agentId: string; skill: RealmAgentSkill }
   | { type: 'attach-agent'; agentId: string; armyId: string }
   | { type: 'detach-agent'; agentId: string }
   | { type: 'agent-voyage'; agentId: string; fromPortId: string; toPortId: string };
@@ -191,6 +195,8 @@ export interface RealmSighting {
   visible: boolean;
 }
 
+export type RealmCaptureCause = 'assault' | 'bribery' | 'restoration';
+
 export interface RealmLogEntry {
   sequence: number;
   round: number;
@@ -201,6 +207,7 @@ export interface RealmLogEntry {
   details?: string;
   provinceId?: string;
   eventKind?: string;
+  capture?: { from: number | null; to: number; cause?: RealmCaptureCause; actor?: number };
 }
 
 export interface RealmLandEncounter {

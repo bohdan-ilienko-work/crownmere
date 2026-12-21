@@ -235,10 +235,10 @@ export function RealmView({ realm, session, settings, toggle }: {
   const palaceIntel = cityIntel[imperialCapitalId];
   const assaultProblem = hostile && selected?.type === "army" && city && canAct ? realmAssaultProblem(realm, selected.id, city.id) : undefined;
   const sortieProblem = city?.owner === realm.player && city.siegeArmyId ? realmSortieProblem(realm, city.id) : undefined;
-  const marchTrails = useMemo(() => new Map(visibleGroups.map((group) => {
+  const marchTrails = useMemo(() => new Map(visibleGroups.filter(({ faction }) => faction === realm.player).map((group) => {
     const previous = lastVisiblePositions.current.get(group.id);
-    const path = group.faction === realm.player ? group.marchPath : undefined;
-    const start = previous ?? (group.faction === realm.player ? path?.[0] : undefined);
+    const path = group.marchPath;
+    const start = previous ?? path?.[0];
     const moved = start && pointDistance(start, group.position) > 0.1;
     const matchesPath = moved && path?.length && pointDistance(path[0], start) < 1;
     return [group.id, moved ? { previousPoint: start, movementPath: matchesPath ? path : undefined } : {}] as const;
@@ -470,14 +470,20 @@ export function RealmView({ realm, session, settings, toggle }: {
   });
   const rebelArmies = new Set(realm.factions.flatMap(({ uprising }) =>
     uprising && uprising.foundedRound === undefined ? [uprising.armyId] : []));
+  const hiddenMarches = new Set(session.botMarch?.hidden);
   const groupMarkers: BoardMarker[] = visibleGroups
+    .filter(({ id }) => !hiddenMarches.has(id))
     .map((group) => ({
       id: group.id, point: group.position, label: heroForGroup(realm.heroes, group.id)?.name ?? (rebelArmies.has(group.id) ? "Мятежники" : group.type === "army" ? "Армия" : "Флот"),
       kind: group.type, color: factionColor(group.faction), faction: group.faction, selected: group.id === selectedId,
       count: group.type === "army" ? group.units.length : group.ships.length, ...marchTrails.get(group.id),
     }));
-  const records = visibility.filter((entry) => !entry.visible && entry.kind !== "garrison");
-  const markers: BoardMarker[] = [...cityMarkers, ...groupMarkers,
+  const marchingMarkers: BoardMarker[] = (session.botMarch?.playback ?? []).map(({ id, faction, kind, path, durationMs }) => ({
+    id: `observed-march-${id}`, point: path[path.length - 1], previousPoint: path[0], movementPath: path, observedMarchMs: durationMs,
+    faction, kind, color: factionColor(faction), label: kind === "army" ? "Армия в походе" : "Флот в пути",
+  }));
+  const records = visibility.filter((entry) => !entry.visible && entry.kind !== "garrison" && !hiddenMarches.has(entry.id));
+  const markers: BoardMarker[] = [...cityMarkers, ...groupMarkers, ...marchingMarkers,
     ...agents.filter(({ armyId, transit, detainedBy }) => !armyId && !transit && detainedBy === undefined)
       .map((agent): BoardMarker => ({ id: agent.id, point: agent.position, kind: "agent", sign: agentSigns[agent.kind],
         label: REALM_AGENT_RULES[agent.kind].name, color: agent.faction === realm.player ? "#D5B8FF" : factionColor(agent.faction),
@@ -599,6 +605,7 @@ export function RealmView({ realm, session, settings, toggle }: {
       <section className="realm-campaign-map" aria-label="Карта кампании">
         <Board mode="campaign" viewKey={`realm/map/${worldTerrainVersion}/${realm.player}`} center={viewCenter} cameraKey={cameraKey} overview={overview} showZoomControls
           pickMode={inspecting ? "none" : selected ? "direct" : "markers"}
+          registerMarchViewport={activeOverlay ? undefined : session.registerMarchViewport}
           battleApproach={approach}
           paused={settings.reducedMotion} renderProfile={settings.highQuality ? "high" : "basic"} adaptiveQuality markers={markers}
           route={inspecting ? undefined : agentPlan?.route?.points} onSelect={pickMap}
@@ -650,7 +657,10 @@ export function RealmView({ realm, session, settings, toggle }: {
         </section>}
         {activeHint && <aside className="realm-hint"><b>Первый колокол</b><p>{tutorialHints[activeHint]}</p>
           <Button onClick={closeHint}>Понятно</Button><Button onClick={() => { session.disableHints(); setHint(null); }}>Без подсказок</Button></aside>}
-        {realm.turn !== realm.player && !match && !realm.diplomacy.pending && !realm.diplomacy.negotiation && realm.phase !== "finished" && <div className="realm-map-wait" role="status"><Crest id={realm.turn} /> Ход державы «{factionName(realm.turn)}»</div>}
+        {realm.turn !== realm.player && !match && !realm.diplomacy.pending && !realm.diplomacy.negotiation && realm.phase !== "finished" && <div className="realm-map-wait">
+          <span role="status"><Crest id={realm.turn} /> Ход державы «{factionName(realm.turn)}»</span>
+          {session.canSkipBotMarches && <Button onClick={session.skipBotMarches}>Пропустить показ</Button>}
+        </div>}
       </section>
 
       {focus.kind === "none" ? null : !contextOpen ? <Button className="realm-show-context" aria-label="Развернуть карточку" onClick={() => setContextOpen(true)}>{detailsTitle}</Button>
@@ -839,6 +849,11 @@ export function RealmView({ realm, session, settings, toggle }: {
             setAgentRoute(null);
             setOverlay({ kind: "agents", agentId: focusedAgent.id });
           }}>{focusedAgent.armyId ? "Служба в армии" : "Действия агента"}</Button>}
+          {focusedAgent.faction !== realm.player && canAct && agents.some((agent) => agent.faction === realm.player
+            && !agent.armyId && !agent.transit && agent.detainedBy === undefined) && <Button onClick={() => {
+            setAgentRoute(null);
+            setOverlay({ kind: "agents", targetId: focusedAgent.id });
+          }}><Icon name="crosshair" /> Действия против агента</Button>}
         </div>}
         {!focusedGroup && !province && (focus.kind === "bridge" || focus.kind === "ford") && <div className="realm-context-body"><p>Переправа сохраняет положение на тактическом поле.</p>
           {ownArmy?.type === "army" && <Button disabled={!canAct} onClick={() => plan(ownArmy, focus.kind === "ford" ? willowFord : willowBridge)}>Проложить путь</Button>}</div>}
