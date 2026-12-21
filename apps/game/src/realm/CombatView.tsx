@@ -625,14 +625,14 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
           const selectedCard = selection.includes(unit.id);
           const daggers = selectedCard && unit.closeCombat;
           const experience = unit.battles === undefined ? undefined : unitExperienceLabel(unit.battles);
-          return <button key={unit.id} data-unit-id={unit.id} className={`unit-card${water ? "" : " combat-card-portrait"}${selectedCard ? " active" : ""}${unit.routed ? " unit-rout" : ""}${unit.commander ? " unit-commander" : ""}`}
+          return <button key={unit.id} data-unit-id={unit.id} className={`unit-card combat-card-portrait${selectedCard ? " active" : ""}${unit.routed ? " unit-rout" : ""}${unit.commander ? " unit-commander" : ""}`}
             aria-pressed={selectedCard} disabled={!unit.canAct} onClick={() => {
               if (suppressCardClick.current) { suppressCardClick.current = false; return; }
               choose(unit.id);
             }}
             aria-label={`${unit.label}${unit.commander ? ` · ${unit.commander}` : ""} · ${unit.strength}${figures === undefined ? "" : ` · бойцов ${figures} из ${unit.figures}`}${unit.morale === undefined ? ` · вес ${unit.shipWeight} · ${unit.shipTask}` : ` · мораль ${unit.morale}`}${unit.routed ? " · Бежит" : ""}${daggers ? " · Кинжалы" : ""}${experience ? ` · ${experience.detail}` : ""}`}
             title={daggers ? "Кинжалы в ближнем бою" : experience?.detail ?? (unit.shipTask ? `${unit.shipTask} · вес ${unit.shipWeight}` : unit.commander ?? landUnitRole(unit.type)?.detail)}>
-            {water ? <Icon name="flag" /> : <UnitPortrait kind={unit.type} faction={unit.faction} commander={unit.commander} />}
+            <UnitPortrait kind={unit.type} faction={unit.faction} commander={unit.commander} />
             {daggers && <span className="combat-card-daggers" aria-hidden="true"><Icon name="sword" /></span>}
             {figures !== undefined && <span className="combat-card-figures" aria-hidden="true">{figures}</span>}
             <span className="combat-card-readout"><b>{unit.routed ? "Бежит" : unit.commander ? "Охрана" : landUnitRole(unit.type)?.short ?? unit.label}</b>

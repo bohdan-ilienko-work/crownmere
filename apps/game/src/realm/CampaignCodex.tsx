@@ -1,5 +1,4 @@
 import { useId, useMemo, useRef, useState } from "react";
-import { NAVAL_SHIPS } from "@crownmere/simulation";
 import type { atlas as baseAtlas, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { CampaignArtwork, provinceArtwork } from "./CampaignArtwork";
@@ -39,8 +38,7 @@ function CodexEntry({ article, articles, player, open }: {
   return <article className="codex-entry">
     <header>
       {art && !eventKind && <div className="codex-entry-portrait" aria-hidden="true">
-        {"unit" in art ? Object.hasOwn(NAVAL_SHIPS, art.unit) ? <Icon name="flag" />
-          : <UnitPortrait kind={art.unit} faction={art.faction ?? player} commander={art.unit === "guard" ? "Охрана" : undefined} />
+        {"unit" in art ? <UnitPortrait kind={art.unit} faction={art.faction ?? player} commander={art.unit === "guard" ? "Охрана" : undefined} />
           : <EnvoyPortrait id={art.faction ?? player} />}
       </div>}
       <div><p>{codexSections[article.section]}</p><h3>{article.title}</h3></div>

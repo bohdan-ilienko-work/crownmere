@@ -192,7 +192,8 @@ export function CityServices({ realm, city, session, close, retrainId }: {
         </Button>)}
         {fleet?.ships.filter(({ condition }) => condition < 100).map((ship) => <Button key={ship.id}
           disabled={blocked || city.shipRefillUsed || city.marineBlocked || portClosed} onClick={() => session.send({ type: "repair-ship", cityId: city.id, shipId: ship.id })}>
-          <Icon name="flag" /><span><b>{NAVAL_SHIPS[ship.kind].name}</b><small>{ship.condition} → {Math.min(100, ship.condition + 20)} · 5 золота</small></span>
+          <UnitPortrait kind={ship.kind} faction={fleet.faction} />
+          <span><b>{NAVAL_SHIPS[ship.kind].name}</b><small>{ship.condition} → {Math.min(100, ship.condition + 20)} · 5 золота</small></span>
         </Button>)}
         {!ownArmy?.units.some(({ strength }) => strength < 100) && !fleet?.ships.some(({ condition }) => condition < 100)
           && <p>В гарнизоне и у причала нет частей, нуждающихся в пополнении.</p>}
@@ -227,7 +228,7 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
   const available = realm.turn === realm.player && realm.phase === "orders" && group.faction === realm.player;
   const units = group.type === "army" ? group.units.map((unit) => ({
     id: unit.id, name: LAND_UNITS[unit.kind].name, strength: unit.strength, kind: unit.kind, experience: unitExperienceLabel(unit.battles),
-  })) : group.ships.map((ship) => ({ id: ship.id, name: NAVAL_SHIPS[ship.kind].name, strength: ship.condition, kind: null, experience: undefined }));
+  })) : group.ships.map((ship) => ({ id: ship.id, name: NAVAL_SHIPS[ship.kind].name, strength: ship.condition, kind: ship.kind, experience: undefined }));
   const livePicked = useMemo(() => {
     const roster = group.type === "army" ? group.units : group.ships;
     return picked.filter((id) => roster.some((unit) => unit.id === id));
@@ -281,7 +282,7 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
         aria-label={unit.experience ? `${unit.name} · Состав ${unit.strength}% · ${unit.experience.detail}` : undefined}
         title={unit.experience?.detail} onClick={() =>
         setPicked(livePicked.includes(unit.id) ? livePicked.filter((id) => id !== unit.id) : [...livePicked, unit.id])}>
-        {unit.kind ? <UnitPortrait kind={unit.kind} faction={group.faction} /> : <Icon name="flag" />}
+        <UnitPortrait kind={unit.kind} faction={group.faction} />
         <span className="roster-unit-info">
           <span className="roster-unit-name"><b>{unit.name}</b><small>{unit.strength}%</small></span>
           <progress aria-label="Состав" value={unit.strength} max={100} />

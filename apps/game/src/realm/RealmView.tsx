@@ -774,7 +774,9 @@ export function RealmView({ realm, session, settings, toggle }: {
                   aria-label={`Выбрать отряд · ${LAND_UNITS[unit.kind].name} · ${unit.strength}`}
                   onClick={() => { setSelectedId(focusedGroup.id); setUnitOrder({ armyId: focusedGroup.id, unitId: unit.id }); }}>
                   <UnitPortrait kind={unit.kind} faction={focusedGroup.faction} />{unit.strength}</button>)
-                  : focusedGroup.ships.map((ship) => <span key={ship.id} title={NAVAL_SHIPS[ship.kind].name}><Icon name="flag" />{ship.condition}</span>)}
+                  : focusedGroup.ships.map((ship) => <span key={ship.id} title={NAVAL_SHIPS[ship.kind].name}>
+                    <UnitPortrait kind={ship.kind} faction={focusedGroup.faction} />{ship.condition}
+                  </span>)}
               </div>
               {!realm.tutorial && focusedGroup.type === "army" && <dl className="context-facts">
                 <div><dt>Лояльность</dt><dd>{realmArmyLoyalty(focusedGroup)}/100</dd></div>

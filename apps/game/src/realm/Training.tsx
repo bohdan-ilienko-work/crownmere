@@ -10,7 +10,6 @@ import type {
   CityProjectRequest, CityTrainingOrderView, CityTrainingQuote, CityTrainingRequest, CityTrainingSlot, RealmArmy,
   RealmCity, RealmState, RealmTrainingPayment, ShipKind,
 } from "@crownmere/simulation";
-import { Icon } from "../icons";
 import { Button, Dialog, provinceName } from "./ui";
 import { UnitPortrait } from "./UnitPortrait";
 import { unitExperienceLabel } from "./unitExperienceLabel";
@@ -37,10 +36,6 @@ function slotBreakdown(slots: CityTrainingSlot[]) {
     const group = slots.filter((s) => slotName(s) === name);
     return name + " " + group.filter((s) => s.orderId).length + "/" + group.length;
   }).join("   ·   ");
-}
-
-function Portrait({ request, faction }: { request: CityTrainingRequest; faction: number }) {
-  return request.type === "ship" ? <Icon name="flag" /> : <UnitPortrait kind={request.kind} faction={faction} />;
 }
 
 function Details({ offer, field, project }: { offer: Offer; field: boolean; project?: Service["project"] }) {
@@ -77,7 +72,7 @@ function QueueRow({ realm, session, order, city, army }: Base & { order: CityTra
   const trip = target && dispatchTravel(realm, gate, target);
   const routeProblem = target && (dispatchTargetBlocked(realm, target) ?? (!trip ? "Нет пути к армии." : undefined));
   return <article>
-    <Portrait request={request} faction={realm.player} />
+    <UnitPortrait kind={request.kind} faction={realm.player} />
     <div><b>{jobName(request)} · {statuses[order.status]}</b>
       <p>{request.type === "retrain" ? "Переобучение" : request.type === "ship" ? "Постройка" : "Наём"} · {provinceName(city.id)}
         {order.slot && " · " + slotName(order.slot)} · осталось {order.remainingTurns} ход.</p>
@@ -162,7 +157,7 @@ export function Training(props: Base & (Service | Destination)) {
       <div className="training-picks">
         {offers.map(({ quote, request, city: origin, travel }) => <button key={request.kind} type="button" aria-pressed={request.kind === offer.request.kind}
           onClick={() => { setChoice(request.kind); setNotice(""); }}>
-          <Portrait request={request} faction={realm.player} />
+          <UnitPortrait kind={request.kind} faction={realm.player} />
           <span><b>{jobName(request)}</b>
             <small>{!origin || !quote ? "Нет пути или района" : quote.status === "unavailable" ? quote.reason
               : (army ? provinceName(origin.id) + " · " : quote.gold + " зол. · ") + (quote.status === "waiting" ? "очередь" : (quote.turns + travel) + " ход.")}</small>
