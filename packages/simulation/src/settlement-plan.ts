@@ -1,5 +1,6 @@
 import { atlas, battleWindow, cityCourtyard, findTerrainRoute, imperialCapitalId, landscape, landCost, tacticalToWorld, terrainBlocksSight, worldContinentAt, worldForestAt } from './atlas';
 import { createTacticalRelief } from './tactical-relief';
+import { planTacticalCamp, tacticalCampBlocksSight, tacticalCampObstructs, whiteBraidCampCity } from './tactical-camp';
 import type { BattleWindow, Point, Province } from './atlas';
 import type { BattleTerrain } from './battle';
 import { cityDevelopment, cityMarketLevel, cityProjectName, cityUniqueDistrict, districtTypes, provinceSpecialty } from './realm-development';
@@ -1113,14 +1114,16 @@ export function settlementElevationBounds(plan: SettlementPlan): Box {
 }
 
 export function tacticalSettlementTerrain(field: BattleWindow,
-  { cityId, gateOpen, settlement, naturalRelief }: {
-    cityId?: string; gateOpen?: boolean; settlement?: SettlementPlan; naturalRelief?: boolean;
+  { cityId, gateOpen, settlement, naturalRelief, fieldCamp }: {
+    cityId?: string; gateOpen?: boolean; settlement?: SettlementPlan; naturalRelief?: boolean; fieldCamp?: boolean;
   } = {}): BattleTerrain {
   const world = (point: Point) => tacticalToWorld(point, field);
   const [minX, minY] = field.origin;
   const relief = naturalRelief ? createTacticalRelief({
     minX, minY, maxX: minX + field.size[0], maxY: minY + field.size[1],
   }, settlement && settlementElevationBounds(settlement), true) : undefined;
+  const camp = fieldCamp ? planTacticalCamp(field, whiteBraidCampCity) : undefined;
+  const landOptions = { window: field, cityId, gateOpen, bypassCourtyard: camp?.cityId };
   const elevationAt = (point: Point) => {
     const place = world(point);
     return (relief?.height(place) ?? 0) + (settlement ? settlementElevation(settlement, place) : 0);
@@ -1129,13 +1132,15 @@ export function tacticalSettlementTerrain(field: BattleWindow,
     costAt: (point) => {
       const place = world(point);
       if (settlement && settlementObstructs(settlement, place)) return Infinity;
-      const cost = landCost(place, { window: field, cityId, gateOpen });
+      if (camp && tacticalCampObstructs(camp, place)) return Infinity;
+      const cost = landCost(place, landOptions);
       return cost === 1.5 && settlement && settlementLaneAt(settlement, place) ? 1 : cost;
     },
     blocksSight: (from, to) => {
       const a = world(from);
       const b = world(to);
-      return Boolean(settlement && settlementBlocksSight(settlement, a, b)) || terrainBlocksSight(a, b);
+      return Boolean(settlement && settlementBlocksSight(settlement, a, b)) ||
+        Boolean(camp && tacticalCampBlocksSight(camp, a, b)) || terrainBlocksSight(a, b);
     },
     forestAt: (point) => {
       const place = world(point);

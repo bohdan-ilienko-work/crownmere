@@ -3,10 +3,12 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import {
   atlas, cityCourtyard, crossingOutline, crossings, imperialCapitalId, lakeShoalWidth, landCost, landscape, tributaryWidth,
+  tacticalCampContains,
   riverMouths, settlementElevation, settlementElevationBounds, settlementHasInnerWall, settlementLaneAt, settlementObstructs, settlementWallHeight,
   settlementWallMaterial, waterCost,
   willowThickets, worldCoastlines, worldContinentAt, worldLandmasses,
   type DistrictType, type Point, type SettlementPlan, type SettlementWallMaterial, type SettlementWallSegment,
+  type TacticalCampPlan,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 import { drawDirtRoad } from './roads';
@@ -16,6 +18,7 @@ import { drawHarbor } from './harbor';
 import { drawSettlement } from './settlements';
 import { drawTacticalForest } from './tactical-forest';
 import { tacticalVegetation } from './tactical-vegetation';
+import { drawTacticalCamp } from './tactical-camp';
 import { isTrainingWard, trainingWardColors } from './settlement-wards';
 import { palisadeFinish, pointedPalisade, timberCurtain, timberFinish, timberRoof, woodenWatchtower,
   type WallFinish, type WallWalk } from './wooden-fortifications';
@@ -865,10 +868,11 @@ function palaceScene(surface: Surface, gate: Point, angle: number, inside: numbe
 }
 
 function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,
-  settlement?: SettlementPlan, raised?: Surface, elevation?: (point: Point) => number): GateVisual[] {
+  settlement?: SettlementPlan, raised?: Surface, elevation?: (point: Point) => number, camp?: TacticalCampPlan): GateVisual[] {
   const gates: GateVisual[] = [];
   for (const city of atlas.provinces) {
     const plan = settlement?.cityId === city.id ? settlement : undefined;
+    if (!plan && camp?.cityId === city.id) continue;
     if (!plan && !isWithin(city.gate, bounds, 32)) continue;
     const imperial = city.id === imperialCapitalId;
     const foundations = plan && raised ? raised : surface;
@@ -1344,12 +1348,16 @@ function builtArea(plan: SettlementPlan) {
 }
 
 export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,
-  arena?: BoardBounds, settlement?: SettlementPlan, dynamicCampaignCities = false, relief?: ReturnType<typeof tacticalRelief>) {
+  arena?: BoardBounds, settlement?: SettlementPlan, dynamicCampaignCities = false, relief?: ReturnType<typeof tacticalRelief>,
+  camp?: TacticalCampPlan) {
   const surface = new Surface(bounds);
   const elevation = settlement || relief ? (point: Point) => (relief?.height(point) ?? 0)
     + (settlement ? settlementElevation(settlement, point) : 0) : undefined;
   const raised = elevation ? new Surface(bounds, elevation) : surface;
-  const developed = settlement ? builtArea(settlement) : undefined;
+  const settlementArea = settlement ? builtArea(settlement) : undefined;
+  const developed = camp
+    ? (point: Point) => tacticalCampContains(camp, point) || Boolean(settlementArea?.(point))
+    : settlementArea;
   let vegetation: ReturnType<typeof tacticalVegetation>;
   if (campaign) {
     // The camera can pan past the shoreline even with the whole atlas in view.
@@ -1372,12 +1380,13 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
     vegetation = tacticalVegetation(scene, material, apron, (point) => !!developed?.(point) || planted(point), elevation);
   }
   waterAndRoads(surface, bounds, campaign, raised);
+  if (camp) drawTacticalCamp(raised, camp);
   for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(raised, crag, !campaign);
   for (const ring of worldCoastlines) bankDetails(surface, bounds, joinRing(ring), 0.2, Math.sign(areaOf(ring)));
   for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline.slice(0, -1), tributaryWidth / 2);
   for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
   drawCrossings(surface, bounds);
-  const gates = campaign && dynamicCampaignCities ? [] : cityModels(surface, scene, material, bounds, campaign, settlement, raised, elevation);
+  const gates = campaign && dynamicCampaignCities ? [] : cityModels(surface, scene, material, bounds, campaign, settlement, raised, elevation, camp);
   if (arena) tacticalPerimeter(raised, arena);
   surface.mesh('Crownmere atlas terrain', scene, material).freezeWorldMatrix();
   if (raised !== surface) raised.mesh('Tactical relief and roads', scene, material).freezeWorldMatrix();

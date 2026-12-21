@@ -551,6 +551,7 @@ export interface TerrainOptions {
   cityId?: string;
   gateOpen?: boolean;
   ignoreCourtyards?: boolean;
+  bypassCourtyard?: string;
 }
 
 const worldWindow: BattleWindow = { origin: [0, 0], size: atlas.coordinates.dimensions };
@@ -563,7 +564,7 @@ function inWindow(point: Point, { origin, size }: BattleWindow): boolean {
 export function landCost(point: Point, options: TerrainOptions = {}): number {
   if (!inWindow(point, worldWindow) || (options.window && !inWindow(point, options.window))) return Infinity;
   if (options.window && !options.ignoreCourtyards && courtyards(point).some((yard) => (
-    !(yard.value === options.cityId && options.gateOpen) && yard.contains(point)
+    yard.value !== options.bypassCourtyard && !(yard.value === options.cityId && options.gateOpen) && yard.contains(point)
   ))) return Infinity;
   if (landIndex(point) < 0) return Infinity;
   return landRegions(point).find((region) => region.contains(point))?.value ?? 1;

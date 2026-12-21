@@ -169,6 +169,7 @@ export interface BattleSpec {
   moraleRules?: 'witness'
   /** Opts the battle into the atlas's natural elevation profile. */
   naturalRelief?: boolean
+  fieldCamp?: boolean
   settlement?: SettlementPlan
   siege?: BattleSiegeSpec
   gate?: {

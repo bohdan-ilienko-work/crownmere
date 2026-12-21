@@ -8,7 +8,8 @@ import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstr
 import { Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
-import { atlas, clipLineToWindow, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, settlementElevation, settlementObstructs, waterCost,
+import { atlas, clipLineToWindow, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, planTacticalCamp, settlementElevation,
+  settlementObstructs, waterCost, whiteBraidCampCity,
   type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
@@ -42,6 +43,7 @@ export interface BoardProps {
   markers: readonly BoardMarker[];
   settlement?: SettlementPlan;
   naturalRelief?: boolean;
+  fieldCamp?: boolean;
   cityProfiles?: readonly CampaignCityProfile[];
   route?: readonly Point[];
   ownership?: readonly ProvinceColor[];
@@ -241,6 +243,7 @@ class BoardView {
     profile: RenderProfile,
     private readonly settlement?: SettlementPlan,
     naturalRelief?: boolean,
+    fieldCamp?: boolean,
   ) {
     this.profile = profile;
     this.meter = new RenderMeter(profile, false, performance.now());
@@ -260,15 +263,18 @@ class BoardView {
     this.scene.activeCamera = this.camera;
     const tactical = mode === 'battle';
     const relief = tactical ? tacticalRelief(bounds, settlement, naturalRelief) : undefined;
+    const camp = tactical && fieldCamp ? planTacticalCamp({
+      origin: [bounds.minX, bounds.minY], size: [bounds.maxX - bounds.minX, bounds.maxY - bounds.minY],
+    }, whiteBraidCampCity) : undefined;
     const material = this.terrainMaterial = boardMaterial(this.scene);
     this.groundHeight = relief || settlement
       ? (point) => boardSurfaceHeight(point) + (relief?.height(point) ?? 0) + (settlement ? settlementElevation(settlement, point) : 0)
       : boardSurfaceHeight;
-    this.actors = new Actors(this.scene, material, this.groundHeight, settlement);
+    this.actors = new Actors(this.scene, material, this.groundHeight, settlement, camp);
     if (!tactical) this.campaignRoutes = new CampaignRoutes(this.scene, material, bounds, this.groundHeight);
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
-    const terrain = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief);
+    const terrain = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief, camp);
     this.gates = terrain.gates;
     this.vegetation = terrain.vegetation;
 
@@ -1044,7 +1050,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, naturalRelief, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, naturalRelief, fieldCamp, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
@@ -1093,7 +1099,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
           if (!dragDeploymentRef.current) return false;
           if (selection) onDeployRef.current?.(selection);
           return Boolean(onDeployRef.current);
-        }, () => pickModeRef.current, setChoices, setMessage, 'basic', settlement, naturalRelief);
+        }, () => pickModeRef.current, setChoices, setMessage, 'basic', settlement, naturalRelief, fieldCamp);
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
       setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
@@ -1102,13 +1108,13 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
       view.current?.dispose();
       view.current = null;
     };
-  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief]);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
     if (!approachOutline.current) view.current?.setBattleApproach();
     view.current?.configureCamera(centerX === undefined || centerY === undefined ? undefined : [centerX, centerY], overview, viewKey);
     view.current?.resetMeasurements();
-  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement]);
+  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
     if (!registerMarchViewport) return;
@@ -1118,11 +1124,11 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
 
   useLayoutEffect(() => {
     view.current?.setQuality(renderProfile, adaptiveQuality, continuousRender, onMetrics);
-  }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement]);
+  }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
     view.current?.setData(localMarkers, route, paused);
-  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement]);
+  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
     view.current?.setCampaignRoutes(tradeRoutes, selectedTradeRoute, marchLegs, pickTradeRoutes);

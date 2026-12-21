@@ -3,7 +3,8 @@ import type { StandardMaterial } from '@babylonjs/core/Materials/standardMateria
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { BATTLE_COMMANDER_GUARD, LAND_UNITS, settlementElevation, type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
+import { BATTLE_COMMANDER_GUARD, LAND_UNITS, settlementElevation, tacticalCampContains, tacticalCampObstructs,
+  type LandUnitKind, type Point, type SettlementPlan, type TacticalCampPlan } from '@crownmere/simulation';
 import { Surface, distance, joinRing, offset, tint } from './geometry';
 import { boardSurfaceHeight } from './terrain';
 import { drawMountedTrooper, drawTrooper, type TrooperStyle } from './figurines';
@@ -455,6 +456,23 @@ function compressionAt(left: VisibleFormation, right: VisibleFormation) {
   return Math.max(0.34, Math.min(1, (separation - 0.08) / (projection(left) + projection(right))));
 }
 
+function campCompression(camp: TacticalCampPlan, { point, width, depth, cos, sin, compression }: VisibleFormation) {
+  if (!tacticalCampContains(camp, point, Math.hypot(width, depth))) return compression;
+  for (const factor of [compression, compression * .83, compression * .66, compression * .49]) {
+    let clear = true;
+    for (const across of [-1, -.5, 0, .5, 1]) {
+      for (const along of [-1, -.5, 0, .5, 1]) {
+        const x = width * across * factor;
+        const y = depth * along * factor;
+        if (tacticalCampObstructs(camp, [point[0] + x * cos - y * sin, point[1] + x * sin + y * cos])) clear = false;
+      }
+      if (!clear) break;
+    }
+    if (clear) return factor;
+  }
+  return Math.min(compression, .34);
+}
+
 function glyphKey(marker: BoardMarker) {
   if (marker.kind === 'structure') return `${marker.kind}/${marker.structure}/${marker.structureWidth}/${marker.structureDepth}`;
   return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.count === 1}/${marker.commander}/${marker.routed}/${atWall(marker)}/${!!marker.climbing}`;
@@ -565,7 +583,8 @@ export class Actors {
   private readonly scale = new Vector3(1, 1, 1);
 
   constructor(private readonly scene: Scene, private readonly material: StandardMaterial,
-    private readonly heightAt: (point: Point) => number = boardSurfaceHeight, private readonly settlement?: SettlementPlan) {
+    private readonly heightAt: (point: Point) => number = boardSurfaceHeight, private readonly settlement?: SettlementPlan,
+    private readonly camp?: TacticalCampPlan) {
     this.posts = wallFootings(settlement);
     this.standingGround = settlement ? (point) => settlementElevation(settlement, point) : heightAt;
   }
@@ -792,6 +811,7 @@ export class Actors {
       }
       const layout = formations.get(actor);
       if (layout) {
+        if (this.camp && !elevated) layout.compression = campCompression(this.camp, layout);
         badge.rotation.y = formationHeading;
         badge.scaling.x = elevated ? Math.min(layout.width, (actor.post?.tangentLimit ?? 1.16) + 0.14) : layout.width * layout.compression;
         badge.scaling.z = elevated ? 0.26 : layout.depth * layout.compression;

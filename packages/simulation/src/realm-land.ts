@@ -16,6 +16,7 @@ import { realmArmyOnLand } from './realm-model';
 import type { RealmArmy, RealmCity, RealmLandEncounter, RealmMarchPlan, RealmState, RealmUnit } from './realm-model';
 import { wallSegmentDistance } from './settlement-fortifications';
 import { planSettlement, tacticalSettlementTerrain } from './settlement-plan';
+import { planTacticalCamp, tacticalCampContains, whiteBraidCampCity } from './tactical-camp';
 
 export { refreshRealmSight, realmVisibleTo } from './realm-intel';
 
@@ -260,12 +261,12 @@ export function realmBattleTerrain(encounter: Pick<RealmLandEncounter, 'field' |
   const assault = encounter.mode === 'assault';
   return tacticalSettlementTerrain(encounter.field, {
     cityId: assault ? encounter.cityId : undefined, gateOpen: assault, settlement: encounter.battle.settlement,
-    naturalRelief: encounter.battle.naturalRelief,
+    naturalRelief: encounter.battle.naturalRelief, fieldCamp: encounter.battle.fieldCamp,
   });
 }
 
 function fallbackDeploymentPoint(encounter: RealmLandEncounter, deployed: BattleUnitSpec[], attacker: boolean, legal: (point: Point) => boolean,
-  connected?: (point: Point) => boolean): Point | undefined {
+  connected?: (point: Point) => boolean, deployClear?: (point: Point) => boolean): Point | undefined {
   const { battle, field } = encounter;
   const { gate, approach } = battle;
   const meeting = battle.meeting!;
@@ -282,7 +283,7 @@ function fallbackDeploymentPoint(encounter: RealmLandEncounter, deployed: Battle
       const depth = relative[0] * approach[0] + relative[1] * approach[1];
       const lateral = relative[0] * -approach[1] + relative[1] * approach[0];
       if (depth * sign < 5 || (inside && !polygon && (depth > (gate?.depth ?? 36) - 3 || Math.abs(lateral) > (gate?.wallWidth ?? 44) / 2 - 3))) continue;
-      if (deployed.some(({ position }) => distance(position, point) < 7) || !footprintFits(point, 2, legal)) continue;
+      if (deployClear?.(point) === false || deployed.some(({ position }) => distance(position, point) < 7) || !footprintFits(point, 2, legal)) continue;
       if (!polygon && !directLegal(from, point, (sample) => distance(sample, from) < 0.01 || legal(sample), 1.25)) continue;
       if (connected && !connected(point)) continue;
       return point;
@@ -297,6 +298,8 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
   const side = attacker ? 'attacker' : 'defender';
   const across: Point = [-approach[1], approach[0]];
   const terrain = realmBattleTerrain(encounter);
+  const camp = battle.fieldCamp ? planTacticalCamp(encounter.field, whiteBraidCampCity) : undefined;
+  const deployClear = camp && ((point: Point) => !tacticalCampContains(camp, tacticalToWorld(point, encounter.field), 4.1));
   const sign = attacker ? -1 : 1;
   const deployed: BattleUnitSpec[] = [];
   const gate = battle.gate;
@@ -338,6 +341,7 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
       for (const shift of ring ? [0, ring * 3, -ring * 3] : [0]) {
         const candidate = add(shifted, across, shift);
         if (deployed.every(({ position }) => distance(position, candidate) >= (walls?.length ? spacing - 2 : 5))
+          && deployClear?.(candidate) !== false
           && (battle.settlement ? footprintFits(candidate, 2, legal) : legal(candidate))
           && (!connected || connected(candidate))) {
           point = candidate;
@@ -345,7 +349,7 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
         }
       }
     }
-    point ??= fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected);
+    point ??= fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected, deployClear);
     if (!point) return null;
     const faction = attacker ? encounter.attackerFaction : encounter.defenderFaction;
     const fortShield = !attacker && city?.garrison.some(({ id }) => id === unit.id) ? cityFortification(city).garrisonShield : 0;
@@ -364,9 +368,9 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
     const depth = inside ? (gate!.depth ?? 36) - 6 : gate ? 62 + secondLine * spacing : 84 + secondLine * 17;
     const base = add(battle.meeting!, approach, sign * depth);
     const positions = [0, -10, 10, -16, 16].filter((offset) => !inside || Math.abs(offset) <= (gate!.wallWidth ?? 44) / 2 - 3);
-    const position = positions.map((offset) => add(base, across, offset)).find((point) => footprintFits(point, 2, legal)
+    const position = positions.map((offset) => add(base, across, offset)).find((point) => deployClear?.(point) !== false && footprintFits(point, 2, legal)
       && deployed.every((unit) => distance(unit.position, point) >= (walls?.length ? 15 : 8)) && (!connected || connected(point)))
-      ?? fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected);
+      ?? fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected, deployClear);
     if (!position) return null;
     const strength = 100;
     deployed.push({ id: `commander-${hero.id}`, kind: 'R', side, position, strength, commander: { id: hero.id, name: hero.name },
@@ -512,6 +516,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
       id, kind: mode === 'assault' ? 'assault' : 'field', size: [field.size[0] * 4, field.size[1] * 4],
       approach: courtAxis, meeting, units: [],
       ...(state.tutorial ? {} : { moraleRules: 'witness', naturalRelief: true }),
+      ...(!state.tutorial && mode !== 'assault' ? { fieldCamp: true } : {}),
       ...(settlement ? { settlement } : {}),
     };
     if (mode === 'assault' && city) {
