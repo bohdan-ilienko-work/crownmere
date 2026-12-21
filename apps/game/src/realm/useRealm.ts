@@ -38,7 +38,7 @@ interface RealmSnapshot {
 export type CampaignResumeResult = "loaded" | "recovered" | "damaged" | "incompatible" | "missing" | "error";
 
 function defaultCampaignName({ realm }: RealmSnapshot): string {
-  if (realm.tutorial) return "Первый колокол";
+  if (realm.tutorial) return "Обучение";
   const name = realmFactionIdentity(realm.player)?.name ?? "Кампания";
   return `${name} · ${realm.campaignStart?.mode === "random" ? "Случайный старт" : "Сценарная кампания"}`;
 }
@@ -425,7 +425,8 @@ export function useRealm(reducedMotion = false) {
       if (state.combat.stage !== "active" && (order.type === "build" || order.type === "wall" || order.type === "climb"
         || order.type === "deploy-ladder" || order.type === "wall-section" || order.type === "siege-tower")) return 0;
       const terrain = realmBattleTerrain(arena);
-      if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, ids, order.to, terrain);
+      if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, ids, order.to, terrain,
+        "viaBreach" in order ? order.viaBreach : undefined);
       else for (const id of ids) accepted += Number(issueBattleOrder(state.combat.state, id, order as BattleOrder, terrain));
     } else if (state.combat.kind === "naval" && arena.kind === "naval") {
       const terrain = navalTerrain(arena.spec);

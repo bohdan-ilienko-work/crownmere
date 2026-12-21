@@ -43,6 +43,7 @@
   scrollbar-color: #9c7d52 #291f16;
 }
 .codex-sections { padding: 3px 6px 6px; }
+.codex-sections .codex-training { width: 100%; margin-bottom: 4px; justify-content: flex-start; }
 .codex-sections h3 {
   position: sticky;
   top: 0;

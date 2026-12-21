@@ -262,6 +262,52 @@ export function battlePathCost(state: BattleState, start: BattlePoint, path: rea
   return path.reduce((total, point, index) => total + segmentCost(state, path[index - 1] ?? start, point, terrain, 0), 0)
 }
 
+interface BattlePassage {
+  outside: BattlePoint
+  position: BattlePoint
+  inside: BattlePoint
+  layer?: BattleWallLayer
+}
+
+const passageTerrains = new WeakMap<BattleState, { base?: BattleTerrain; regions: Map<string, BattleTerrain> }>()
+
+function passageTerrain(state: BattleState, layer: BattleWallLayer, inside: boolean, terrain?: BattleTerrain): BattleTerrain {
+  let cached = passageTerrains.get(state)
+  if (!cached || cached.base !== terrain) {
+    cached = { base: terrain, regions: new Map() }
+    passageTerrains.set(state, cached)
+  }
+  const key = `${layer}:${inside}`
+  let region = cached.regions.get(key)
+  if (!region) {
+    region = { costAt: (point) => insideBattleCourt(state, point, layer) === inside ? terrain?.costAt(point) ?? 1 : Infinity }
+    cached.regions.set(key, region)
+  }
+  return region
+}
+
+export function findBattlePassageRoute(state: BattleState, start: BattlePoint, passage: BattlePassage,
+  target: BattlePoint, terrain?: BattleTerrain): BattlePoint[] | null {
+  const { outside, position, inside } = passage
+  const layer = passage.layer ?? (insideBattleCourt(state, inside, 'inner') && !insideBattleCourt(state, outside, 'inner') ? 'inner' : 'outer')
+  const startedInside = insideBattleCourt(state, start, layer)
+  if (insideBattleCourt(state, target, layer) === startedInside
+    || insideBattleCourt(state, outside, layer) || !insideBattleCourt(state, inside, layer)) return null
+  const near = startedInside ? inside : outside
+  const far = startedInside ? outside : inside
+  if (!battleWidthClear(state, position, direction(near, far), terrain)
+    || !Number.isFinite(segmentCost(state, near, position, terrain) + segmentCost(state, position, far, terrain))) return null
+  const approach = passageTerrain(state, layer, startedInside, terrain)
+  const departure = passageTerrain(state, layer, !startedInside, terrain)
+  // A clear route at ordinary speed has no reason to search around its own wall.
+  const path = (from: BattlePoint, to: BattlePoint, region: BattleTerrain) =>
+    segmentCost(state, from, to, region) <= distance(from, to) + EPSILON ? [to] : findBattleRoute(state, from, to, region)
+  const before = path(start, near, approach)
+  if (!before) return null
+  const after = path(far, target, departure)
+  return after ? [...before, position, far, ...after] : null
+}
+
 interface SearchNode {
   id: number
   priority: number

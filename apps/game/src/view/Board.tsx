@@ -352,6 +352,7 @@ class BoardView {
     this.paused = paused;
     this.towerStrengths = towerStrengths;
     this.wallSectionStrengths = wallSectionStrengths;
+    this.actors.setWallSectionStrengths(wallSectionStrengths);
     this.actors.setMarkers(markers.filter(({ annotation }) => !annotation));
     this.actors.setRoute(route, this.mode === 'campaign');
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);

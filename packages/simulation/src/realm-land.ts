@@ -1,7 +1,7 @@
 import { atlas, battleWindow, cityCourtyard, findLandRoute, findTerrainRoute, landCost, limitRoute, provinceAt, tacticalToWorld, worldToTactical } from './atlas';
 import type { LandRoute, Point, Province } from './atlas';
 import { BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, createBattle, landUnitCanFight, LAND_UNITS } from './battle';
-import type { BattleReinforcement, BattleSpec, BattleTerrain, BattleUnitSpec } from './battle';
+import type { BattleAITemperament, BattleReinforcement, BattleSpec, BattleTerrain, BattleUnitSpec } from './battle';
 import { BATTLE_FRONT_GATE, battleReachability, insideBattleCourt } from './battle-navigation';
 import { footprintFits } from './battle-placement';
 import { canEnterLand, diplomaticStatus, getDiplomaticPair, treatyPartner } from './diplomacy';
@@ -10,6 +10,7 @@ import { heroBattleEffects, heroForGroup } from './heroes';
 import { battlefieldDrill } from './realm-drill';
 import { realmArmySupport } from './realm-agents';
 import { cityFortification } from './realm-development';
+import { realmRulerProfile } from './realm-dynasty';
 import { realmCitiesIntel } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
 import { realmArmyOnLand } from './realm-model';
@@ -592,6 +593,18 @@ function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter):
   return waves.sort((a, b) => a.arrivalTick - b.arrivalTick || a.armyId.localeCompare(b.armyId));
 }
 
+function battleLeadership(state: RealmState, faction: number | null, army?: RealmArmy): BattleAITemperament {
+  if (faction === null) return 'balanced';
+  const commander = army?.faction === faction ? heroForGroup(state.heroes, army.id) : undefined;
+  if (commander?.profession === 'general') {
+    if (commander.trait === 'initiative') return 'aggressive';
+    if (commander.trait === 'careful') return 'cautious';
+  }
+  const temperament = realmRulerProfile(state, faction)?.temperament;
+  if (temperament === 'hotheaded') return 'aggressive';
+  return temperament === 'friendly' || temperament === 'deceitful' ? 'cautious' : 'balanced';
+}
+
 export function prepareRealmLandBattle(state: RealmState, id: string, attacker: RealmArmy,
   mode: RealmLandEncounter['mode'], defender?: RealmArmy, city?: RealmCity, broadRanks = false): RealmLandEncounter | null {
   if (!realmArmyOnLand(attacker) || (defender && !realmArmyOnLand(defender))) return null;
@@ -606,6 +619,11 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     axis = direction(pointAlong(court[2], court[3], 0.5), exit);
   }
   const settlement = mode === 'assault' && city && !state.tutorial ? planSettlement(city) : undefined;
+  const defenderFaction = mode === 'assault' ? city?.owner ?? null : defender?.faction ?? null;
+  const aiTemperaments = !state.tutorial ? {
+    attacker: battleLeadership(state, attacker.faction, attacker),
+    defender: battleLeadership(state, defenderFaction, defender),
+  } : undefined;
   let courtAxis = axis;
   if (mode === 'assault' && city) {
     const court = cityCourtyard(province(city.id));
@@ -632,6 +650,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     const battle: BattleSpec = {
       id, kind: mode === 'assault' ? 'assault' : 'field', size: [field.size[0] * 4, field.size[1] * 4],
       approach: courtAxis, meeting, units: [],
+      ...(aiTemperaments ? { aiTemperaments } : {}),
       ...(state.tutorial ? {} : { moraleRules: 'witness', naturalRelief: true }),
       ...(!state.tutorial && mode !== 'assault' ? { fieldCamp: 'populated' } : {}),
       ...(settlement ? { settlement } : {}),
@@ -675,7 +694,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     }
     const encounter: RealmLandEncounter = {
       kind: 'land', phase: 'choice', mode, id, attackerId: attacker.id, defenderId: defender?.id ?? null,
-      attackerFaction: attacker.faction, defenderFaction: mode === 'assault' ? city?.owner ?? null : defender?.faction ?? null,
+      attackerFaction: attacker.faction, defenderFaction,
       cityId: city?.id, point, field, battle, attackerPosition, defenderPosition,
       canRetreat: mode === 'field' && defender && !defender.retreated ? landRetreatOptions(state, defender, attacker.position, attacker.id, axis) : [],
     };

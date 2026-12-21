@@ -80,8 +80,9 @@ function CodexEntry({ article, articles, player, province, open }: {
   </article>;
 }
 
-export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close, initialArticle }: {
-  atlas: Atlas; realm?: Pick<RealmState, "factions" | "player">; player?: number; close: () => void; initialArticle?: string;
+export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close, initialArticle, startTutorial }: {
+  atlas: Atlas; realm?: Pick<RealmState, "factions" | "player">; player?: number; close: () => void;
+  initialArticle?: string; startTutorial?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(initialArticle);
@@ -156,6 +157,9 @@ export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close
           <button type="submit" className="action realm-button codex-find">Найти</button>
         </form>
         <nav className="codex-sections" id={contentsId} aria-label="Статьи справочника">
+          {startTutorial && !terms.length && <Button className="codex-training" onClick={startTutorial}>
+            <Icon name="guard" /> Обучение
+          </Button>}
           {terms.length > 0 && <p className="codex-results" role="status">Совпадений {matching.length}</p>}
           {sections.map(([key, title]) => {
             const items = matching.filter(({ section }) => section === key);

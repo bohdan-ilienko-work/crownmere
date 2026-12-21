@@ -673,7 +673,7 @@ export function RealmView({ realm, session, settings, toggle }: {
             }}>Отправить</Button>
           </div>
         </section>}
-        {activeHint && <aside className="realm-hint"><b>Первый колокол</b><p>{tutorialHints[activeHint]}</p>
+        {activeHint && <aside className="realm-hint"><b>Обучение</b><p>{tutorialHints[activeHint]}</p>
           <Button onClick={closeHint}>Понятно</Button><Button onClick={() => { session.disableHints(); setHint(null); }}>Без подсказок</Button></aside>}
         {realm.turn !== realm.player && !match && !realm.diplomacy.pending && !realm.diplomacy.negotiation && realm.phase !== "finished" && <div className="realm-map-wait">
           <span role="status"><Crest id={realm.turn} /> Ход державы «{factionName(realm.turn)}»</span>

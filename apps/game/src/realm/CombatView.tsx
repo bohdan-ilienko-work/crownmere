@@ -532,7 +532,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     } else if (wallPoint && !ownDefender && !deploying && selected) {
       const section = wallId && nearestSiegeWallSection(wallSections, wallId, worldToTactical(wallPoint, field));
       if (section && !section.strength) {
-        order({ type: "move", to: section.inside });
+        order({ type: "move", to: section.inside, viaBreach: section.id });
         setSiegeTarget({ id: section.id, kind: "wall" });
       } else if (section && siegeAttackers.length) {
         order({ type: "wall-section", sectionId: section.id }, siegeAttackers.map(({ id }) => id));
@@ -611,7 +611,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
         } : undefined} />
     </div>
     {tutorialHint && <aside className="realm-hint realm-battle-hint">
-      <b>Первый колокол</b><p>{tutorialHint.text}</p>
+      <b>Обучение</b><p>{tutorialHint.text}</p>
       <Button onClick={tutorialHint.dismiss}>Понятно</Button><Button onClick={tutorialHint.disable}>Без подсказок</Button>
     </aside>}
     <div className="combat-top">

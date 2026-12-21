@@ -151,11 +151,7 @@ export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onSta
               <Button onClick={onBattles}><Icon name="sword" /> Тактические битвы</Button>
               <Button disabled={!ready || loading !== null} onClick={() => { setLoadError(null); setScreen("saves"); }}><Icon name="map" /> Сохранения</Button>
               <Button onClick={() => setScreen("help")}><Icon name="book" /> Справочник</Button>
-              <Button onClick={() => setScreen("options")}><Icon name="menu" /> Настройки</Button>
-              <Button disabled={!ready || loading !== null}
-                onClick={() => onStart({ player: 1, opponents: [4], difficulty: "calm", tutorial: true }, "Первый колокол")}>
-                <Icon name="guard" /> Первый колокол
-              </Button>
+              <Button className="campaign-main-settings" onClick={() => setScreen("options")}><Icon name="menu" /> Настройки</Button>
             </nav>
             {screen !== "saves" && saveIssue && <p className="start-save-warning" role="status">{saveIssue}</p>}
           </div>
@@ -240,7 +236,8 @@ export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onSta
     </Dialog>}
     {screen === "saves" && <CampaignSaves saves={saves} loading={loading} issue={saveIssue} load={(id) => void loadSave(id)}
       close={() => { setLoadError(null); setScreen("menu"); }} />}
-    {screen === "help" && <CampaignCodex atlas={atlas} player={latest?.player ?? 1} close={() => setScreen("menu")} />}
+    {screen === "help" && <CampaignCodex atlas={atlas} player={latest?.player ?? 1} close={() => setScreen("menu")}
+      startTutorial={ready && loading === null ? () => onStart({ player: 1, opponents: [4], difficulty: "calm", tutorial: true }, "Обучение") : undefined} />}
     {recovery && <Dialog title="Вернуться к точке перед боем?" onClose={() => setRecovery(null)}>
       <p>Незавершённый бой сохранён по предыдущим правилам. Можно возобновить кампанию с записи перед встречей.</p>
       <p>Расстановка и приказы этой встречи будут потеряны.</p>

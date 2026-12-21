@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 import { battleSiegeTowerStrength, battleWallSectionOpenAt, battleWallSectionStrength, createBattle,
-  deployBattleWallUnit, issueBattleOrder, stepBattle, withdrawBattleSide } from './battle'
-import type { BattleSpec, BattleState, BattleTerrain, BattleWallSegment } from './battle'
-import { battleTravelCost, crossesWall, findBattleRoute } from './battle-navigation'
+  deployBattleWallUnit, issueBattleOrder, issueGroupBattleMove, stepBattle, withdrawBattleSide } from './battle'
+import type { BattleSpec, BattleState, BattleTerrain, BattleUnitSpec, BattleWallSegment } from './battle'
+import { battleTravelCost, crossesWall, findBattlePassageRoute, findBattleRoute, insideBattleCourt } from './battle-navigation'
 import { createBattleReplay, stepBattleReplay } from './battle-replay'
 
 const outer: BattleWallSegment[] = [
@@ -117,4 +117,103 @@ it('restores already destroyed curtain sections and towers with zero strength', 
   expect(deployBattleWallUnit(loaded, 'wall-archer', 'parapet', plain)).toBe(false)
   expect(findBattleRoute(loaded, [38, 57], [108, 57], plain)).not.toBeNull()
   expect(issueBattleOrder(loaded, 'ballista', { type: 'siege-tower', towerId: 'flank-tower' }, plain)).toBe(false)
+})
+
+function openApproaches(guards: BattleUnitSpec[] = []): BattleState {
+  const spec = structuredClone(specification)
+  spec.units = [{ ...spec.units[1], position: [43, 57] }, spec.units[3], ...guards]
+  spec.gate = { ...spec.gate!, strength: 0, position: [80, 98] }
+  spec.siege!.entries = [
+    { ...spec.siege!.entries[0], position: [80, 98], outside: [73, 98], inside: [87, 98], approach: [[73, 98]], strength: 0 },
+    spec.siege!.entries[1],
+  ]
+  spec.siege!.sections = spec.siege!.sections!.filter(({ id }) => id === 'panel-0' || id === 'panel-1')
+    .map((section) => ({ ...section, strength: 0 }))
+  return createBattle(spec)
+}
+
+it('orders AI infantry through the cheaper breach and follows its actual aperture', () => {
+  const state = openApproaches()
+  stepBattle(state, plain, ['attacker'])
+  const order = state.logs.find((event) => event.type === 'order' && event.unitId === 'spears')
+  expect(order).toMatchObject({ order: { type: 'move', viaBreach: 'panel-0' }, path: expect.arrayContaining([[80, 57]]) })
+  expect(state.units[0].path).not.toContainEqual([80, 98])
+  for (let tick = 0; tick < 140; tick++) stepBattle(state, plain, ['attacker'])
+  expect(insideBattleCourt(state, state.units[0].position)).toBe(true)
+  expect(state.logs.filter((event) => event.type === 'order' && event.order.type === 'move' && event.order.viaBreach)).toHaveLength(1)
+})
+
+it('routes around impassable rubble through a different breach', () => {
+  const state = openApproaches()
+  const rubble = { costAt: ([x, y]: readonly [number, number]) => x >= 79 && x <= 81 && y >= 52 && y <= 62 ? Infinity : 1 }
+  stepBattle(state, rubble, ['attacker'])
+  const order = state.logs.find((event) => event.type === 'order' && event.unitId === 'spears')
+  expect(order).toMatchObject({ order: { type: 'move', viaBreach: 'panel-1' }, path: expect.arrayContaining([[80, 69]]) })
+})
+
+it('redirects marching infantry from an intact gate when a nearby artillery breach opens', () => {
+  const state = openApproaches()
+  state.gateStrength = 100
+  state.wallSectionStrengths!['panel-0'] = 1
+  state.wallSectionStrengths!['panel-1'] = 1
+  expect(issueBattleOrder(state, 'spears', { type: 'gate', gateId: 'gate-front' }, plain)).toBe(true)
+  advanceClashes(state, 1)
+  expect(state.units[0].order.type).toBe('gate')
+  state.wallSectionStrengths!['panel-0'] = 0
+  stepBattle(state, plain, ['attacker'])
+  expect(state.units[0].order).toMatchObject({ type: 'move', viaBreach: 'panel-0' })
+  expect(state.units[0].path).toContainEqual([80, 57])
+  expect(state.gateStrength).toBe(100)
+})
+
+it('chooses a safer open gate over nearby defended breaches without reacting to unseen defenders', () => {
+  const guards: BattleUnitSpec[] = [
+    { id: 'guard-a', side: 'defender', kind: 'P', strength: 100, position: [87, 57] },
+    { id: 'guard-b', side: 'defender', kind: 'H', strength: 100, position: [91, 63] },
+  ]
+  const exposed = openApproaches(guards)
+  stepBattle(exposed, plain, ['attacker'])
+  const visibleOrder = exposed.logs.find((event) => event.type === 'order' && event.unitId === 'spears')
+  expect(visibleOrder).toMatchObject({ order: { type: 'move' }, path: expect.arrayContaining([[80, 98]]) })
+  const concealed = openApproaches(guards)
+  const forest = { ...plain, forestAt: ([x, y]: readonly [number, number]) => x >= 83 && x <= 93 && y <= 68 }
+  stepBattle(concealed, forest, ['attacker'])
+  const hiddenOrder = concealed.logs.find((event) => event.type === 'order' && event.unitId === 'spears')
+  expect(hiddenOrder).toMatchObject({ order: { type: 'move', viaBreach: 'panel-0' }, path: expect.arrayContaining([[80, 57]]) })
+})
+
+it('honours the chosen opening when routing through the wall in either direction', () => {
+  const state = openApproaches()
+  const passage = { outside: [74, 69] as const, position: [80, 69] as const, inside: [86, 69] as const }
+  const outside = [43, 57] as const
+  const inside = [109, 57] as const
+  const entry = findBattlePassageRoute(state, outside, passage, inside, plain)
+  const exit = findBattlePassageRoute(state, inside, passage, outside, plain)
+  expect(entry).toEqual(expect.arrayContaining([passage.outside, passage.position, passage.inside]))
+  expect(exit).toEqual(expect.arrayContaining([passage.inside, passage.position, passage.outside]))
+  expect(entry).not.toContainEqual([80, 57])
+  state.wallSectionStrengths!['panel-1'] = 1
+  expect(findBattlePassageRoute(state, outside, passage, inside, plain)).toBeNull()
+})
+
+it('keeps orders assigned to their chosen breaches and moves both formations clear of the wall', () => {
+  const spec = structuredClone(specification)
+  spec.units = [
+    { id: 'swords', side: 'attacker', kind: 'L', strength: 100, position: [48, 69] },
+    { id: 'spears', side: 'attacker', kind: 'P', strength: 100, position: [48, 57] },
+    spec.units.find(({ id }) => id === 'reserve')!,
+  ]
+  spec.siege!.sections![0].strength = 0
+  spec.siege!.sections![1].strength = 0
+  const state = createBattle(spec)
+  expect(issueGroupBattleMove(state, ['swords'], [119, 90], plain, 'panel-0')).toBe(1)
+  expect(issueGroupBattleMove(state, ['spears'], [112, 52], plain, 'panel-1')).toBe(1)
+  expect(issueGroupBattleMove(state, ['spears'], [112, 52], plain, 'panel-2')).toBe(0)
+  expect(state.pending.find(({ unitId }) => unitId === 'swords')?.path).toContainEqual([80, 57])
+  expect(state.pending.find(({ unitId }) => unitId === 'spears')?.path).toContainEqual([80, 69])
+  advanceClashes(state, 8)
+  expect(state.units.find(({ id }) => id === 'swords')).toMatchObject({ position: [119, 90], path: [], strength: 100 })
+  expect(state.units.find(({ id }) => id === 'spears')).toMatchObject({ position: [112, 52], path: [], strength: 100 })
+  expect(state.gateStrength).toBe(100)
+  expect(state.ladders ?? []).toHaveLength(0)
 })

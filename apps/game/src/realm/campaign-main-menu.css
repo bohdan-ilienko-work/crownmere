@@ -54,6 +54,7 @@
 }
 .campaign-main-links .realm-button > svg { flex: 0 0 18px; width: 18px; height: 18px; }
 .realm-root .campaign-main-links .campaign-main-continue { grid-column: 1 / -1; min-height: 50px; font-size: clamp(15px, 1.9vw, 19px); }
+.campaign-main-settings { grid-column: 1 / -1; }
 .campaign-main-continue > svg:last-child { margin-inline-start: auto; }
 .campaign-main-illustration {
   min-width: 0;

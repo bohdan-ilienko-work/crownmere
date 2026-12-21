@@ -35,6 +35,19 @@ function advance(state: BattleState, count: number, terrain: BattleTerrain = pla
 }
 
 describe('defensive wall orders', () => {
+  it('keeps more archers in reserve under a cautious commander during a siege', () => {
+    const spec = fortress([
+      archer('first', [72, 81]), archer('second', [72, 119]), archer('third', [95, 78]), archer('fourth', [97, 106]),
+      { ...invader, position: [28, 93] },
+    ]);
+    const aggressive = createBattle({ ...spec, aiTemperaments: { defender: 'aggressive' } });
+    const cautious = createBattle({ ...spec, aiTemperaments: { defender: 'cautious' } });
+    for (const battle of [aggressive, cautious]) advance(battle, 1);
+    const sentToWalls = (battle: BattleState) => battle.units.filter(({ order }) => order.type === 'wall').length;
+    expect(sentToWalls(aggressive)).toBe(3);
+    expect(sentToWalls(cautious)).toBe(2);
+  });
+
   it('prefers a clear shot, commits separate posts and leaves a formation in the courtyard', () => {
     const state = createBattle(fortress([
       archer('first', [72, 81]), archer('second', [72, 119]), archer('third', [95, 78]),
