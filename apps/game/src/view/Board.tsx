@@ -17,6 +17,7 @@ import { CampaignRoutes, type BoardMarchLeg, type BoardTradeRoute } from './map-
 import { battleBackdrop, boardSurfaceHeight, drawCampaignCities, drawOwnership, drawTerrain, WORLD_BOUNDS,
   type CampaignCityProfile, type ProvinceColor } from './terrain';
 import { WorldFog, type FogArea } from './Fog';
+import { tacticalRelief } from './tactical-relief';
 
 export type { BoardBounds, BoardMarker, BoardMarchLeg, BoardTradeRoute, CampaignCityProfile };
 
@@ -254,14 +255,17 @@ class BoardView {
     this.camera.minZ = 1;
     this.camera.maxZ = 1500;
     this.scene.activeCamera = this.camera;
-    const material = this.terrainMaterial = boardMaterial(this.scene);
-    this.groundHeight = settlement ? (point) => boardSurfaceHeight(point) + settlementElevation(settlement, point) : boardSurfaceHeight;
-    this.actors = new Actors(this.scene, material, this.groundHeight, settlement);
     const tactical = mode === 'battle';
+    const relief = tactical ? tacticalRelief(bounds, settlement) : undefined;
+    const material = this.terrainMaterial = boardMaterial(this.scene);
+    this.groundHeight = relief || settlement
+      ? (point) => boardSurfaceHeight(point) + (relief?.height(point) ?? 0) + (settlement ? settlementElevation(settlement, point) : 0)
+      : boardSurfaceHeight;
+    this.actors = new Actors(this.scene, material, this.groundHeight, settlement);
     if (!tactical) this.campaignRoutes = new CampaignRoutes(this.scene, material, bounds, this.groundHeight);
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
-    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical);
+    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief);
 
     this.resize = new ResizeObserver(this.onResize);
     this.resize.observe(canvas);
@@ -471,7 +475,7 @@ class BoardView {
     this.advanceApproach(start);
     const pixelsPerStep = this.width / this.worldWidth;
     this.animating = this.actors.frame(Math.min(delta, 0.05), this.paused, (point) => {
-      const [x, y] = this.pixelAt(point);
+      const [x, y] = this.pixelAt(point, this.groundHeight(point));
       const margin = 6 * pixelsPerStep + 4;
       return x >= -margin && x <= this.width + margin && y >= -margin && y <= this.height + margin;
     }, 1.8 * cos * pixelsPerStep);
@@ -657,8 +661,12 @@ class BoardView {
     const x = this.center[0] + (point[0] - this.width / 2) * scale;
     const planeY = this.center[1] + (point[1] - this.height / 2) * scale / sin;
     let y = planeY;
-    if (onGround && this.settlement) {
-      for (let pass = 0; pass < 5; pass++) y = planeY + this.groundHeight([x, y]) * cos / sin;
+    if (onGround && (this.mode === 'battle' || this.settlement)) {
+      for (let pass = 0; pass < 7; pass++) {
+        const next = planeY + this.groundHeight([x, y]) * cos / sin;
+        if (Math.abs(next - y) < 0.002) return [x, next];
+        y = next;
+      }
     }
     return [x, y];
   }

@@ -10,8 +10,11 @@ import {
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
 import { drawDirtRoad } from './roads';
+import { drawTacticalGroundDetails, drawTacticalStreamDetails } from './tactical-ground-detail';
+import { drawTacticalLand, type tacticalRelief } from './tactical-relief';
 import { drawHarbor } from './harbor';
 import { drawSettlement } from './settlements';
+import { drawTacticalForest } from './tactical-forest';
 import { isTrainingWard, trainingWardColors } from './settlement-wards';
 import { palisadeFinish, pointedPalisade, timberCurtain, timberFinish, timberRoof, woodenWatchtower,
   type WallFinish, type WallWalk } from './wooden-fortifications';
@@ -260,17 +263,24 @@ function groundTiles(surface: Surface, bounds: BoardBounds) {
 }
 
 function waterAndRoads(surface: Surface, bounds: BoardBounds, campaign: boolean, roads = surface) {
-  if (campaign) provinceBorders(surface, bounds);
-  for (const forest of forestAreas) {
-    surface.polygon(forest.ring, 0.035, biomeColors[forest.palette].ground);
+  if (campaign) {
+    provinceBorders(surface, bounds);
+    for (const forest of forestAreas) surface.polygon(forest.ring, 0.035, biomeColors[forest.palette].ground);
+    for (const patch of willowThickets) surface.polygon(patch, 0.04, palette.thicket);
   }
-  for (const patch of willowThickets) surface.polygon(patch, 0.04, palette.thicket);
   const visibleForests = forestAreas.filter((forest) => intersects(forest.bounds, bounds));
   for (const road of atlas.roads) if (intersects(extents(road.centerline), bounds)) {
-    drawDirtRoad(roads, road, (point) => Boolean(forestAt(point, visibleForests)));
+    drawDirtRoad(roads, road, (point) => Boolean(forestAt(point, visibleForests)), campaign ? undefined : bounds);
   }
-  for (const river of landscape.streams) stream(surface, river.centerline, river.width, -0.009);
-  for (const river of atlas.water.tributaries) stream(surface, river.centerline.slice(0, -1), tributaryWidth);
+  for (const river of landscape.streams) {
+    stream(surface, river.centerline, river.width, -0.009);
+    if (!campaign) drawTacticalStreamDetails(surface, bounds, river.centerline, river.width, -0.009);
+  }
+  for (const river of atlas.water.tributaries) {
+    const channel = river.centerline.slice(0, -1);
+    stream(surface, channel, tributaryWidth);
+    if (!campaign) drawTacticalStreamDetails(surface, bounds, channel, tributaryWidth);
+  }
 }
 
 const bridgeDeckHeight = 0.35;
@@ -381,12 +391,36 @@ function rockFace(surface: Surface, a: Elevation, b: Elevation, c: Elevation, sh
   surface.triangle(a, b, c, tint(shade, 0.80 + Math.max(-0.3, light) * 0.27 + bright));
 }
 
-function drawCrag(surface: Surface, crag: Crag) {
-  const contours = crag.ring.map((foot, index) => {
+const rockSkirts = [
+  ['#777B60', '#858367', '#71785D'],
+  ['#838472', '#93907C', '#797B6E'],
+  ['#948E7F', '#A6A08E', '#818476'],
+  ['#9E998A', '#AAA593', '#8F9080'],
+  ['#A6A091', '#B4AC9A', '#8F9282'],
+  ['#9C9C8E', '#B5AE9E', '#989A8A'],
+] as const;
+
+function drawCrag(surface: Surface, crag: Crag, tactical = false) {
+  const perimeter = tactical ? crag.ring.flatMap((from, index) => {
+    const to = crag.ring[(index + 1) % crag.ring.length];
+    const count = Math.max(1, Math.ceil(distance(from, to) / 4.1));
+    return Array.from({ length: count }, (_, station): Point => [
+      from[0] + (to[0] - from[0]) * station / count,
+      from[1] + (to[1] - from[1]) * station / count,
+    ]);
+  }) : crag.ring;
+  const contours = perimeter.map((foot, index) => {
     const ridge = ridgePoint(crag, foot);
     const random = rng(Math.floor(foot[0] * 1723 + foot[1] * 379 + index));
     const stoneAt = (t: number, height: number): Elevation => [foot[0] + (ridge.point[0] - foot[0]) * t,
-      foot[1] + (ridge.point[1] - foot[1]) * t, ridge.height * height + 0.035];
+      foot[1] + (ridge.point[1] - foot[1]) * t, ridge.height * (tactical ? 0.89 : 1) * height + 0.035];
+    if (tactical) {
+      const strata = Math.sin(foot[0] * 0.31 + foot[1] * 0.22) * 0.045;
+      const breaks = (random() - 0.5) * 0.08;
+      return [stoneAt(0, 0), stoneAt(0.13 + breaks, 0.07), stoneAt(0.28 + strata, 0.20 + breaks),
+        stoneAt(0.46 + strata, 0.44 + breaks), stoneAt(0.68 + breaks, 0.66 + strata),
+        stoneAt(0.82 + strata, 0.86 + breaks), stoneAt(1, 1)];
+    }
     return [stoneAt(0, 0), stoneAt(0.27 + random() * 0.12, 0.24 + random() * 0.12),
       stoneAt(0.62 + random() * 0.12, 0.64 + random() * 0.14), stoneAt(1, 1)] as const;
   });
@@ -394,12 +428,13 @@ function drawCrag(surface: Surface, crag: Crag) {
     const left = contours[index];
     const right = contours[(index + 1) % contours.length];
     const random = rng(Math.floor(crag.center[0] * 29 + crag.center[1] * 91 + index * 7109));
-    for (let level = 0; level < 3; level += 1) {
-      const shades = level === 0 ? ['#6F7A5D', '#758166', '#89896C'] : level === 1 ?
+    for (let level = 0; level < left.length - 1; level += 1) {
+      const shades = tactical ? rockSkirts[level] : level === 0 ? ['#6F7A5D', '#758166', '#89896C'] : level === 1 ?
         ['#888A79', '#9C9785', '#787E70'] : ['#AAA798', '#B4B1A2', '#8F9386'];
       const shade = shades[Math.floor(random() * shades.length)];
-      rockFace(surface, left[level], right[level], left[level + 1], shade, random() * 0.10);
-      rockFace(surface, left[level + 1], right[level], right[level + 1], shade, random() * 0.08);
+      const grain = tactical && level % 2 !== 0 ? 0.045 : 0;
+      rockFace(surface, left[level], right[level], left[level + 1], shade, random() * 0.10 + grain);
+      rockFace(surface, left[level + 1], right[level], right[level + 1], shade, random() * 0.08 + grain);
     }
   }
 }
@@ -1145,9 +1180,9 @@ function bankDetails(surface: Surface, bounds: BoardBounds, line: readonly Point
   }
 }
 
-function foliageAndRipples(surface: Surface, bounds: BoardBounds, excluded?: (point: Point) => boolean) {
+function foliageAndRipples(surface: Surface, bounds: BoardBounds, excluded?: (point: Point) => boolean, campaignTrees = true) {
   const step = 3.8;
-  const visibleForests = forestAreas.filter(({ bounds: forestBounds }) => intersects(bounds, forestBounds));
+  const visibleForests = campaignTrees ? forestAreas.filter(({ bounds: forestBounds }) => intersects(bounds, forestBounds)) : [];
   for (let x = Math.floor(bounds.minX / step) * step; x < bounds.maxX; x += step) {
     for (let y = Math.floor(bounds.minY / step) * step; y < bounds.maxY; y += step) {
       const random = rng(Math.round(x * 161291 + y * 23447 + 1921));
@@ -1168,12 +1203,12 @@ function foliageAndRipples(surface: Surface, bounds: BoardBounds, excluded?: (po
         continue;
       }
       const cost = landCost(point, { window: decorWindow });
-      if (!(cost === 1 || cost === 1.5)) continue;
+      if (!(cost === 1 || (campaignTrees && cost === 1.5))) continue;
       const forest = forestAt(point, visibleForests);
       const biome = forest?.palette ?? (cost === 1.5 ? 'wetland' : 'mixed');
       const grove = 0.4 + Math.sin(x * 0.093 + y * 0.117) * Math.cos(y * 0.072 - x * 0.043) * 0.6;
       const density = forest ? forest.density * (0.82 + Math.max(0, grove) * 0.24) : cost === 1.5 ? 0.88 : 0.10 * Math.max(0, grove);
-      if (chance < density) {
+      if (campaignTrees && chance < density) {
         const canopy = (forest ? 0.96 : 0.56) + random() * (forest ? 1.6 : 1.45);
         const height = canopy * (biome === 'pine' ? 2.45 + random() * 1.50 : 1.50 + random() * 1.03);
         const shades = forest || cost === 1.5 ? biomeColors[biome].canopy : palette.leaf;
@@ -1196,8 +1231,9 @@ function foliageMeshes(scene: Scene, material: StandardMaterial, bounds: BoardBo
   excluded?: (point: Point) => boolean, elevation?: (point: Point) => number) {
   if (!campaign) {
     const surface = new Surface(bounds, elevation);
-    foliageAndRipples(surface, bounds, excluded);
-    surface.mesh('Battle vegetation and ripples', scene, material).freezeWorldMatrix();
+    drawTacticalForest(surface, bounds, excluded);
+    foliageAndRipples(surface, bounds, excluded, false);
+    surface.mesh('Tactical woodland and ground details', scene, material).freezeWorldMatrix();
     return;
   }
   // Keep the campaign scenery static, while allowing Babylon to skip foliage beyond the camera.
@@ -1307,9 +1343,10 @@ function builtArea(plan: SettlementPlan) {
 }
 
 export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,
-  arena?: BoardBounds, settlement?: SettlementPlan, dynamicCampaignCities = false) {
+  arena?: BoardBounds, settlement?: SettlementPlan, dynamicCampaignCities = false, relief?: ReturnType<typeof tacticalRelief>) {
   const surface = new Surface(bounds);
-  const elevation = settlement ? (point: Point) => settlementElevation(settlement, point) : undefined;
+  const elevation = settlement || relief ? (point: Point) => (relief?.height(point) ?? 0)
+    + (settlement ? settlementElevation(settlement, point) : 0) : undefined;
   const raised = elevation ? new Surface(bounds, elevation) : surface;
   if (campaign) {
     // The camera can pan past the shoreline even with the whole atlas in view.
@@ -1323,9 +1360,15 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
     oceanTiles(surface, bounds);
   }
   groundTiles(surface, bounds);
+  if (relief) drawTacticalLand(raised, relief);
   if (settlement && elevation) cityGround(raised, bounds, settlement, elevation);
+  if (!campaign && arena) {
+    const apron = { minX: Math.max(bounds.minX, arena.minX - 18), minY: Math.max(bounds.minY, arena.minY - 18),
+      maxX: Math.min(bounds.maxX, arena.maxX + 18), maxY: Math.min(bounds.maxY, arena.maxY + 18) };
+    drawTacticalGroundDetails(raised, apron, settlement ? builtArea(settlement) : undefined, elevation);
+  }
   waterAndRoads(surface, bounds, campaign, raised);
-  for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(surface, crag);
+  for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(raised, crag, !campaign);
   for (const ring of worldCoastlines) bankDetails(surface, bounds, joinRing(ring), 0.2, Math.sign(areaOf(ring)));
   for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline.slice(0, -1), tributaryWidth / 2);
   for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
@@ -1333,7 +1376,7 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   const gates = campaign && dynamicCampaignCities ? [] : cityModels(surface, scene, material, bounds, campaign, settlement, raised, elevation);
   if (arena) tacticalPerimeter(raised, arena);
   surface.mesh('Crownmere atlas terrain', scene, material).freezeWorldMatrix();
-  if (raised !== surface) raised.mesh('Settlement terrain and roads', scene, material).freezeWorldMatrix();
+  if (raised !== surface) raised.mesh('Tactical relief and roads', scene, material).freezeWorldMatrix();
   const outlets = riverMouths.flatMap(({ channels }) => channels).filter(({ ring }) => intersects(extents(ring), bounds));
   if (outlets.length) {
     const mouths = new Surface(bounds);

@@ -715,7 +715,7 @@ export class Actors {
     if (!actor.model || !actor.matrices) return;
     const isNear = actor.model === actor.nearModel;
     const dense = actor.capacity >= 40;
-    const near = isNear ? pixels >= (dense ? 31 : 24) : pixels > (dense ? 40 : 32);
+    const near = isNear ? pixels >= (dense ? 25 : 21) : pixels > (dense ? 33 : 27);
     if (isNear === near) return;
     if (near && !actor.nearModel) {
       actor.nearModel = model(actor.marker, this.scene, this.material, true);

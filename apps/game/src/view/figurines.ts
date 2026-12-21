@@ -114,6 +114,11 @@ function animalHead(figure: Figure, { faction, detailed }: TrooperStyle, livery:
     triangle([-0.155, -0.205, 1.71], [0, -0.68, 1.63], [0, -0.215, 1.55], '#B5793B');
     triangle([0.155, -0.205, 1.71], [0, -0.215, 1.55], [0, -0.68, 1.63], '#D4984B');
     quad([-0.15, -0.17, 1.75], [0.15, -0.17, 1.75], [0.12, -0.192, 1.70], [-0.12, -0.192, 1.70], '#555A63');
+    if (detailed) {
+      triangle([-0.104, 0.01, 1.80], [-0.21, 0.34, 1.76], [-0.087, 0.13, 1.89], '#405065');
+      triangle([-0.018, 0.04, 1.83], [0.016, 0.38, 1.76], [0.05, 0.15, 1.89], livery.pale);
+      strut([0, -0.227, 1.685], [0, -0.589, 1.646], 0.017, 0.006, '#F1CD82');
+    }
     eyes(figure, 0.10, -0.224, 1.725, detailed);
   } else if (species === 1) {
     tower([0, -0.04], 1.15, 1.49, 0.269, 0.295, livery.skin, facets);
@@ -284,6 +289,7 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
       } else {
         box([x, x * 0.42 - 0.035], detailed ? 0.17 : 0.36, 0.33, 0.055, 0.29, hide);
         if (detailed) strut([x, -x * 0.32 - 0.045, 0.20], [x * 0.81, 0.04, 0.58], 0.082, 0.102, livery.dark);
+        if (detailed && heavy) box([x, -x * 0.32 - 0.124], 0.148, 0.055, 0.25, 0.48, '#9C8C70');
       }
     }
   }
@@ -295,6 +301,18 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
     const trim = heavy ? brass : livery.accent;
     quad([-0.237, -0.26, 0.83], [0.239, -0.26, 0.83], [0.263, -0.249, 0.89], [-0.262, -0.249, 0.89], trim);
     if (heavy) quad([-0.288, -0.262, 0.947], [0.285, -0.262, 0.947], [0.30, -0.247, 1.003], [-0.30, -0.247, 1.003], brass);
+  }
+  if (detailed) {
+    const binding = engineer || militia ? '#B19368' : heavy ? brass : livery.accent;
+    quad([-0.168, -0.212, 1.13], [0.158, -0.212, 1.13], [0.091, -0.256, 1.04], [-0.10, -0.256, 1.04], binding);
+    box([0.038, -0.267], 0.109, 0.042, 0.692, 0.753, '#C1A16B');
+    if (heavy) for (const direction of [-1, 1]) {
+      const shoulderEdge = direction * (shoulder + 0.10);
+      const collar = direction * 0.125;
+      quad([collar, -0.132, 1.158], [shoulderEdge, -0.136, 1.055], [shoulderEdge, 0.175, 1.023], [collar, 0.153, 1.133], '#AB9270');
+      quad([collar, -0.144, 1.158], [shoulderEdge, -0.149, 1.056], [shoulderEdge * 1.02, -0.15, 1.012],
+        [collar, -0.153, 1.10], brass);
+    }
   }
   const cape = commander || kind === 'L' || kind === 'R' || kind === 'RW';
   if (cape) {
