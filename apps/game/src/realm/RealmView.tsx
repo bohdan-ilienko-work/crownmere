@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   atlas, availableSkills, BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, cityDevelopment, cityGateCapacity, cityIrrigationCondition, cityProduction, cityProvision, commodityNames,
   diplomaticStatus, forecastRealmIncome, forecastRealmTrade, heroForGroup, imperialCapitalId, LAND_UNITS,
-  NAVAL_SHIPS, nextRealmOpener, realmAssaultProblem, realmSortieProblem, realmCityKind, realmCityYield, realmDiplomacyActor,
+  NAVAL_SHIPS, nextRealmOpener, realmAssaultProblem, realmSortieProblem, realmCityCanEnterWithoutBattle, realmCityDamage, realmCityKind, realmCityYield, realmDiplomacyActor,
   planRealmAgentMarch, REALM_AGENT_RULES, realmAgentList, realmArmyLoyalty, realmCityTaxes, realmTaxRateNames,
   realmIrrigationRaidProblem, realmPortBlockaders,
   realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, realmPassageDecision, realmPassageLocked, realmOccupationDecision, realmRestorationCandidates, realmTradeRoutes, tradeInterceptRange,
@@ -31,6 +31,7 @@ import { ForeignRelations } from "./ForeignRelations";
 import { Dynasty } from "./Dynasty";
 import { CityServices, Deficit, GroupRoster } from "./Services";
 import type { Group } from "./Services";
+import { CityDamage } from "./CityDamage";
 import { ArmyRecruitment } from "./Training";
 import { Forces } from "./Forces";
 import { Button, Crest, Dialog, factionColor, factionName, GulkaPortrait, Preferences, provinceName } from "./ui";
@@ -196,7 +197,7 @@ export function RealmView({ realm, session, settings, toggle }: {
     const intel = cityIntel[city.id];
     if (intel?.status !== "live" || !intel.details) return [];
     const { level, districts, portLevel, marketLevel, uniqueLevel } = cityDevelopment(city);
-    return [{ id: city.id, level, districts, portLevel, marketLevel, uniqueLevel }];
+    return [{ id: city.id, level, districts, portLevel, marketLevel, uniqueLevel, damage: realmCityDamage(city) }];
   }), [realm.cities, cityIntel]);
   const fog = useMemo(() => realmSightAreas(realm, realm.player), [realm]);
   const agents = useMemo(() => realmAgentList(realm, realm.player), [realm]);
@@ -699,6 +700,7 @@ export function RealmView({ realm, session, settings, toggle }: {
           </div>
           <h1 className="context-title">{detailsTitle}</h1>
           {city && <div className="context-ownership"><IntelCrest intel={intel} /> <span>{intelOwnerName(intel)}</span>
+            {intel?.status === "remembered" && <small>Последний известный владелец</small>}
             {cityDetails?.sieged && <strong className="context-siege">Осада</strong>}</div>}
           {focusedGroup && <div className="context-ownership"><Crest id={focusedGroup.faction} /> <span>{factionName(focusedGroup.faction)}</span>
             <strong>{focusedGroup.faction === realm.player ? `${fmt(focusedGroup.movement)} ОП` : "В поле зрения"}</strong></div>}
@@ -734,7 +736,9 @@ export function RealmView({ realm, session, settings, toggle }: {
             {hostile && selected?.type === "army" && pointDistance(selected.position, province.gate) <= 8.00001 && <>
               <div className="realm-segments">
                 <Button primary disabled={!canAct || !!assaultProblem}
-                  onClick={() => send({ type: "assault", cityId: city.id, armyId: selected.id })}>Штурм</Button>
+                  onClick={() => send({ type: "assault", cityId: city.id, armyId: selected.id })}>
+                  {cityDetails && realmCityCanEnterWithoutBattle(realm, city) ? "Занять город" : "Штурм"}
+                </Button>
                 {selected.siegeCityId === city.id
                   ? <Button disabled={!canAct} onClick={() => send({ type: "lift-siege", armyId: selected.id })}>Снять осаду</Button>
                   : <Button disabled={!canAct || !!assaultProblem} onClick={() => send({ type: "siege", cityId: city.id, armyId: selected.id })}>Осада</Button>}
@@ -778,6 +782,7 @@ export function RealmView({ realm, session, settings, toggle }: {
             {showingPort && displayTrade?.income === 0 && <Button onClick={() => setTutorial("trade")}>Сведения о рейсе</Button>}
           </div>
           <div className="context-paper">
+            {cityDetails && <CityDamage cityId={city.id} damage={realmCityDamage(city)} />}
             {((!realm.tutorial && development) || cityDetails) && <dl className="context-fortification">
               {!realm.tutorial && development && <div><dt><Icon name="guard" /> Крепость</dt>
                 <dd><b>{development.level}</b> <small>ур.</small></dd></div>}
@@ -1006,7 +1011,7 @@ export function RealmView({ realm, session, settings, toggle }: {
         <Button primary onClick={() => { send({ type: "dismiss-report" }); if (realm.report?.cityId) {
           const site = atlas.provinces.find(({ id }) => id === realm.report?.cityId);
           if (site) { setFocus({ kind: "city", id: site.id }); recenter(site.gate); }
-        } }}>Вернуться к карте</Button>
+        } }}>{occupation ? "Решить судьбу города" : "Вернуться к карте"}</Button>
         {lastBattle && <Button onClick={() => setReplayOpen(true)}>Смотреть повтор</Button>}
       </div>
     </Dialog>}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { atlas } from './atlas';
 import { LAND_UNITS } from './battle';
+import { declareWar } from './diplomacy';
 import { factionTraditionBonus, realmFactionTradition } from './faction-traditions';
 import { NAVAL_SHIPS } from './naval';
 import { actRealm, createRealm } from './realm';
@@ -152,6 +153,7 @@ describe('faction traditions', () => {
 
   it('reduces actual gate damage on a besieger’s turn', () => {
     const { state, town } = factionStart(20);
+    expect(declareWar(state.diplomacy, 1, 20).ok).toBe(true);
     const besieger = state.armies.find(({ faction }) => faction === 1)!;
     besieger.siegeCityId = town.id;
     town.siegeArmyId = besieger.id;

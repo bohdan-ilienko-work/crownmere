@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { getDiplomaticPair, declareWar } from './diplomacy';
 import { actRealm, createRealm, forecastRealmIncome } from './realm';
-import { cityDevelopment, cityFoodUpkeep, damageCityDevelopment, ensureCityProvision } from './realm-development';
+import { advanceCityProject, applyCityProjectResult, cityDevelopment, cityFoodUpkeep, damageCityDevelopment, ensureCityProvision,
+  initialCityDevelopment } from './realm-development';
 import { applyRealmFoodAndGrowth } from './realm-events';
 import { province } from './realm-land';
 import type { RealmAction, RealmState } from './realm-model';
-import { applyRealmPlunderPopulation, prepareRealmBotTaxes, realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes,
+import { applyRealmPlunderPopulation, prepareRealmBotTaxes, realmCityDamage, realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes,
   realmPlunderPopulationLoss, realmTaxPolicy, recordRealmStructuralDamage } from './realm-tax';
 import { advanceRealmTurn, buildRealmArmy } from './realm-turn';
 
@@ -207,5 +208,67 @@ describe('province taxes', () => {
     expect(factors()['intact-districts']).toMatchObject({ loyalty: 0, unrest: -1 });
     applyRealmFoodAndGrowth(state, 1);
     expect(town.structuralDamage).toBeUndefined();
+  });
+});
+
+describe('visible province damage', () => {
+  it('combines pre-plunder ranks with current port and irrigation conditions and clears on rebuild', () => {
+    const town = city(createRealm({ player: 1, opponents: [2] }));
+    town.development = {
+      ...initialCityDevelopment(town.id), level: 5, districts: { barracks: 3, stables: 2 },
+      portLevel: 3, marketLevel: 3, uniqueLevel: 2,
+      provision: { growth: 0, hunger: 0, irrigation: 2 },
+    };
+    recordRealmStructuralDamage(town);
+    const development = cityDevelopment(town);
+    Object.assign(development, { level: 3, districts: { barracks: 2 }, portLevel: 2, marketLevel: 2, uniqueLevel: 1 });
+    const provision = ensureCityProvision(town);
+    Object.assign(provision, { irrigation: 1, irrigationCondition: 30, dockCondition: 40 });
+
+    expect(realmCityDamage(town)).toEqual({
+      keep: 2 / 5, barracks: 1 / 3, stables: 1, port: 0.6, market: 1 / 3, unique: 1 / 2, irrigation: 0.7,
+    });
+    applyCityProjectResult(town, { request: { kind: 'repair-port' }, target: 100 });
+    applyCityProjectResult(town, { request: { kind: 'repair-irrigation' }, target: 100 });
+    expect(realmCityDamage(town)).toMatchObject({ port: 1 / 3, irrigation: 1 / 2, stables: 1 });
+
+    Object.assign(development, { level: 5, districts: { barracks: 3, stables: 2 }, portLevel: 3, marketLevel: 3, uniqueLevel: 2 });
+    provision.irrigation = 2;
+    expect(realmCityDamage(town)).toEqual({});
+  });
+
+  it('normalizes each gate, tower and wall section by its own intact hit points', () => {
+    const town = city(createRealm({ player: 1, opponents: [2] }));
+    town.development = { ...initialCityDevelopment(town.id), level: 5, districts: { walls: 3 } };
+    town.gate = 72;
+    expect(realmCityDamage(town)).toEqual({ walls: 0.28 });
+    town.flankGateDamage = { 'gate-left': 39 };
+    expect(realmCityDamage(town)).toEqual({ walls: 0.5 });
+    town.fortificationDamage = { 'tower-inner-1': 102 };
+    expect(realmCityDamage(town)).toEqual({ walls: 0.75 });
+    town.fortificationDamage['section-outer-0-1'] = 99;
+    expect(realmCityDamage(town)).toEqual({ walls: 1 });
+    town.gate = 100;
+    delete town.flankGateDamage;
+    delete town.fortificationDamage;
+    expect(realmCityDamage(town)).toEqual({});
+  });
+
+  it('forgives only the intentionally demolished quarter after the project completes', () => {
+    const town = city(createRealm({ player: 1, opponents: [2] }));
+    town.development = {
+      ...initialCityDevelopment(town.id), level: 5, districts: { stables: 2 }, marketLevel: 2, uniqueLevel: 1,
+    };
+    recordRealmStructuralDamage(town);
+    cityDevelopment(town).districts.stables = 1;
+    expect(realmCityDamage(town)).toEqual({ stables: 0.5 });
+
+    for (const district of ['stables', 'market', 'unique'] as const) {
+      cityDevelopment(town).project = { request: { kind: 'demolish', district }, target: 0, remainingTurns: 1 };
+      expect(advanceCityProject(town)).toBeDefined();
+      expect(realmCityDamage(town)).toEqual({});
+    }
+    recordRealmStructuralDamage(town);
+    expect(realmCityDamage(town)).toEqual({});
   });
 });

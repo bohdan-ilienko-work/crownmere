@@ -177,6 +177,27 @@ export function settlementWallHeight(level: number, rank: number, material: Sett
   return height * (material === 'palisade' ? 0.80 : material === 'timber' ? 0.93 : 1);
 }
 
+const sectionMaterials = {
+  palisade: { strength: 49, resistance: 0.04 },
+  timber: { strength: 64, resistance: 0.14 },
+  stone: { strength: 82, resistance: 0.28 },
+};
+
+export function settlementWallSectionStrength(material: SettlementWallMaterial, level: number, rank: number): number {
+  return sectionMaterials[material].strength + rank * 3 + (level - 1) * 2;
+}
+
+export function settlementTowerStrength(material: SettlementWallMaterial, level: number, rank: number, layer?: SettlementWallLayer): number {
+  return (material === 'stone' ? 100 : 76) + rank * 6 + level * 2 + (layer === 'inner' ? 8 : 0);
+}
+
+export function settlementGateStrengthFactor(id: string): number {
+  if (id === 'gate-front') return 1;
+  if (id === 'gate-inner-front') return 0.91;
+  if (id.startsWith('gate-inner-')) return 0.84;
+  return id === 'gate-back' ? 0.65 : 0.78;
+}
+
 function boxOf(points: readonly Point[]): Box {
   let minX = Infinity;
   let minY = Infinity;
@@ -963,7 +984,7 @@ export function planSettlement(city: Pick<RealmCity, 'id' | 'development'>): Set
   plan.siege.towers = bastions.map(({ id, position, radius, height, layerId: layer }) => {
     const material = settlementWallMaterial(city.id, level, wallRank, layer);
     const stone = material === 'stone';
-    const strength = (stone ? 100 : 76) + wallRank * 6 + level * 2 + (layer === 'inner' ? 8 : 0);
+    const strength = settlementTowerStrength(material, level, wallRank, layer);
     return { id, position, radius, height, layer, strength, damageResistance: stone ? 0.39 : 0.19 };
   });
   return plan;
@@ -1281,20 +1302,14 @@ export function settlementBlocksSight(plan: SettlementPlan, from: Point, to: Poi
 function planWallSections(plan: SettlementPlan, siege: SettlementSiege, dry: (point: Point) => boolean): SettlementWallSection[] {
   const fort = plan.fortifications;
   if (!fort || !siege.walls) return [];
-  const materials = {
-    palisade: { strength: 49, resistance: 0.04 },
-    timber: { strength: 64, resistance: 0.14 },
-    stone: { strength: 82, resistance: 0.28 },
-  };
   return siege.walls.flatMap(({ id: wallId, from, to, layer, inward }) => {
     const length = distance(from, to);
     const along: Point = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
     const at = (offset: number) => add(from, along, offset);
     const material = fort.layers?.find(({ id }) => id === layer)?.material
       ?? settlementWallMaterial(plan.cityId, plan.level, fort.rank, layer);
-    const wall = materials[material];
-    const strength = wall.strength + fort.rank * 3 + (plan.level - 1) * 2;
-    const damageResistance = wall.resistance + fort.rank * 0.035 + (layer === 'inner' ? 0.04 : 0);
+    const strength = settlementWallSectionStrength(material, plan.level, fort.rank);
+    const damageResistance = sectionMaterials[material].resistance + fort.rank * 0.035 + (layer === 'inner' ? 0.04 : 0);
     const setback = (point: Point) => {
       const tower = fort.bastions.find((item) => item.layerId === layer && distance(item.position, point) < 0.01);
       return tower ? tower.radius + 0.2 : 0.3;
@@ -1407,7 +1422,7 @@ function settlementSiege(plan: SettlementPlan, frame: BattleWindow): SettlementS
     const inside = add(start, plan.facing, 1.25);
     const approach = routeIn.ward(primary.inside, wardSquare) ?? [wardSquare];
     entries.push({ id: 'gate-inner-front', kind: 'gate', wall: 'front', wallId: innerFront.id,
-      position: start, outside: wardSquare, inside, openingWidth: 2.45, approach, strengthFactor: 0.91 });
+      position: start, outside: wardSquare, inside, openingWidth: 2.45, approach, strengthFactor: settlementGateStrengthFactor('gate-inner-front') });
     plan.lanes.push({ centerline: [wardSquare, start, plan.objective], width: 2.1 });
   }
   const layerZones = (layer: SettlementWallLayer): [Zone, Zone] => layer === 'outer' ? ['outside', 'ward'] : ['ward', 'keep'];
@@ -1467,7 +1482,7 @@ function settlementSiege(plan: SettlementPlan, frame: BattleWindow): SettlementS
       const id = `${kind}-${prefix}${wall}${postern ? '-postern' : ''}`;
       const entry: SettlementSiegeEntry = { id, kind, wall, position, outside, inside, openingWidth, approach,
         ...(plan.fortifications?.layers ? { wallId: edge.id } : {}) };
-      if (kind === 'gate') entry.strengthFactor = layer === 'inner' ? 0.84 : wall === 'back' ? 0.65 : 0.78;
+      if (kind === 'gate') entry.strengthFactor = settlementGateStrengthFactor(id);
       else if (!markStation(edge, position, `wall-${prefix}${wall}-ladder`, entry)) continue;
       entries.push(entry);
       plan.lanes.push({ centerline: entryStreet, width: 1.1 });

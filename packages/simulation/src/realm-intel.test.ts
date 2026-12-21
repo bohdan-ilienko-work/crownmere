@@ -40,6 +40,42 @@ it('remembers the last witnessed owner and round without exposing an unseen tran
   expect(realmCityIntel(restored, 1, port.id)).toMatchObject({ status: 'live', owner: 3, round: 3 });
 });
 
+it('tells a former owner who captured a distant city while keeping a later unseen transfer hidden', () => {
+  const state = createRealm({ player: 1, opponents: [2, 3] });
+  const port = city(state, 'P05');
+  const gate = province(port.id).gate;
+  port.owner = 1;
+  refreshRealmSight(state);
+  expect(realmCityIntel(state, 1, port.id)).toMatchObject({ status: 'live', owner: 1, source: 'own' });
+  const stale = state.cityIntel![1][port.id];
+
+  state.round = 2;
+  transferRealmCity(state, port, 2, 'lost-at-a-distance');
+  expect(realmVisibleTo(state, 1, gate)).toBe(false);
+  expect(realmCityIntel(state, 1, port.id)).toEqual({ status: 'remembered', owner: 2, source: 'capture', round: 2, age: 0 });
+  expect(state.seen[1].some(({ id, kind }) => id === port.id && kind === 'garrison')).toBe(false);
+  refreshRealmSight(state);
+
+  state.round = 4;
+  transferRealmCity(state, port, 3, 'unseen-recapture');
+  refreshRealmSight(state);
+  expect(realmCityIntel(state, 1, port.id)).toEqual({ status: 'remembered', owner: 2, source: 'capture', round: 2, age: 2 });
+  expect(realmVisibleLog(state, 1).filter(({ provinceId, capture }) => provinceId === port.id && capture).map(({ capture }) => capture?.to)).toEqual([2]);
+
+  const legacy = JSON.parse(JSON.stringify(state)) as RealmState;
+  legacy.cityIntel![1][port.id] = stale;
+  expect(realmCityIntel(legacy, 1, port.id)).toEqual({ status: 'remembered', owner: 2, source: 'capture', round: 2, age: 2 });
+  refreshRealmSight(legacy);
+  expect(legacy.cityIntel![1][port.id]).toEqual({ owner: 2, source: 'capture', round: 2 });
+
+  // A legacy save without the relevant dispatch must not infer the hidden owner.
+  legacy.cityIntel![1][port.id] = stale;
+  legacy.log = legacy.log.filter(({ capture }) => capture?.from !== 1);
+  expect(realmCityIntel(legacy, 1, port.id)).toEqual({ status: 'unknown', owner: undefined });
+  refreshRealmSight(legacy);
+  expect(legacy.cityIntel![1][port.id]).toBeUndefined();
+});
+
 it('shares current ownership with trade partners and real sight with allies', () => {
   const state = createRealm({ player: 1, opponents: [2, 3] });
   const remote = city(state, 'P05');

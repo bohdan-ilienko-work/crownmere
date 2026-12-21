@@ -7,7 +7,7 @@ import {
 } from "@crownmere/simulation";
 import type {
   battleConstructionQuote, BattleOrder, BattleReinforcement, BattleSide, BattleSpec, BattleState, BattleUnit, BattleWindow,
-  NavalBattleState, NavalOrder, Point, SettlementPlan,
+  NavalBattleState, NavalOrder, Point, RealmCityDamage, SettlementPlan,
 } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { UnitPortrait } from "./UnitPortrait";
@@ -170,30 +170,35 @@ export function battleStructureMarkers(state: BattleState, location: CombatLocat
   return structures;
 }
 
-export function battleSettlementMarkers(settlement?: SettlementPlan, breached = false): BoardMarker[] {
+export function battleSettlementMarkers(settlement?: SettlementPlan, breached = false, damage?: RealmCityDamage): BoardMarker[] {
   if (!settlement) return [];
   const { buildings, citadel, cityId, districts, level } = settlement;
-  const annotations: BoardMarker[] = [{ id: `${cityId}/citadel`, kind: "landmark", point: citadel.origin, label: `Цитадель · ур. ${level}`,
-    color: "#dcb472", annotation: true, prominent: true, labelAnchor: "above", elevation: buildings.find(({ kind }) => kind === "hall")?.height },
+  const damaged = (site: keyof RealmCityDamage) => damage?.[site] ? " · повреждён" : "";
+  const annotations: BoardMarker[] = [{ id: `${cityId}/citadel`, kind: "landmark", point: citadel.origin,
+    label: `Цитадель · ур. ${level}${damage?.keep ? " · повреждена" : ""}`,
+    color: damage?.keep ? "#e6a180" : "#dcb472", annotation: true, prominent: true, labelAnchor: "above", elevation: buildings.find(({ kind }) => kind === "hall")?.height },
   ...districts.map(({ kind, name, center }): BoardMarker => ({ id: `${cityId}/${kind}`, kind: "landmark", point: center,
-    label: name, color: "#a88761", annotation: true }))];
+    label: damage?.[kind] ? `${name} · ущерб` : name, color: damage?.[kind] ? "#e6a180" : "#a88761", annotation: true }))];
   if (settlement.fortifications?.rank) {
     const { rank, layers } = settlement.fortifications;
     const material = layers?.find(({ id }) => id === "outer")?.material ?? settlementWallMaterial(cityId, level, rank, "outer");
     annotations.push({ id: `${cityId}/perimeter`, kind: "landmark", point: settlement.fortifications.label,
-      label: `${settlementWallNames[material]} · ур. ${rank}`, color: "#c6a378", annotation: true });
+      label: `${settlementWallNames[material]} · ур. ${rank}${damage?.walls ? " · ущерб" : ""}`,
+      color: damage?.walls ? "#e6a180" : "#c6a378", annotation: true });
   }
   const { port, unique } = settlement;
   if (port) annotations.push({ id: `${cityId}/port`, kind: "landmark", point: port.center,
-    label: `${port.condition < 45 ? "Порт закрыт" : ["", "Пристань", "Порт", "Гавань"][port.level]} · ур. ${port.level}`,
-    color: "#77beba", annotation: true });
+    label: `${port.condition < 45 ? "Порт закрыт" : ["", "Пристань", "Порт", "Гавань"][port.level]} · ур. ${port.level}${damage?.port ? " · ущерб" : ""}`,
+    color: damage?.port ? "#e6a180" : "#77beba", annotation: true });
   if (unique?.center && unique.level) annotations.push({ id: `${cityId}/unique`, kind: "landmark", point: unique.center,
-    label: `${unique.name} · ур. ${unique.level}`, color: "#ecac55", annotation: true });
+    label: `${unique.name} · ур. ${unique.level}${damage?.unique ? " · ущерб" : ""}`,
+    color: damage?.unique ? "#e6a180" : "#ecac55", annotation: true });
   const market = settlement.markets?.at(0);
   const stall = !market && buildings.find(({ kind }) => kind === "market");
   if (market) {
     annotations.push({ id: `${cityId}/market`, kind: "landmark", point: market.center,
-      label: `Рынок · ур. ${settlement.marketLevel ?? 1}`, color: "#a88761", annotation: true });
+      label: `Рынок · ур. ${settlement.marketLevel ?? 1}${damaged("market")}`,
+      color: damage?.market ? "#e6a180" : "#a88761", annotation: true });
   } else if (stall) {
     const [a, , b] = stall.footprint;
     annotations.push({ id: `${cityId}/market`, kind: "landmark", point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
@@ -327,6 +332,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     };
   }, [combat.auto, deploying, field, landSpec, location.playerSide, navalSpec]);
   const settlement = landBattle?.spec.settlement;
+  const settlementDamage = landBattle?.spec.settlementDamage;
   const naturalRelief = landBattle?.spec.naturalRelief;
   const fieldCamp = landBattle?.spec.fieldCamp;
   const [reliefView, setReliefView] = useState<{ center: Point; key: number }>();
@@ -593,7 +599,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
   }));
   const land = landBattle && tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate, naturalRelief, fieldCamp });
   if (landBattle && land) markers.push(...battleStructureMarkers(landBattle, location), ...alliedBattleAnnotations(landBattle, location, land));
-  markers.push(...battleSettlementMarkers(settlement, !!gateSites.length || gateStrength === 0));
+  markers.push(...battleSettlementMarkers(settlement, !!gateSites.length || gateStrength === 0, settlementDamage));
   if (landBattle && siegeSites.length) markers.push(...siegeSiteMarkers(availableSites, field, seekingWall));
   else if (location.gate) markers.push({ id: "combat-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: gateStrength ?? 0 });
   if (aimedSite) {
@@ -617,7 +623,8 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     <div className="realm-combat-board">
       <Board mode="battle" center={reliefView?.center} cameraKey={reliefView?.key} viewKey={`realm/battle/${selectionKey}`}
         bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
-        markers={markers} settlement={settlement} wallSectionStrengths={landBattle?.wallSectionStrengths} towerStrengths={landBattle?.towerStrengths}
+        markers={markers} settlement={settlement} settlementDamage={settlementDamage}
+        wallSectionStrengths={landBattle?.wallSectionStrengths} towerStrengths={landBattle?.towerStrengths}
         naturalRelief={naturalRelief} fieldCamp={fieldCamp}
         route={planned} deploymentZones={deployment?.onBoard} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
         renderProfile={highQuality ? "high" : "basic"} adaptiveQuality

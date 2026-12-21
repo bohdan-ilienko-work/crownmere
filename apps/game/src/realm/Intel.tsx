@@ -7,6 +7,7 @@ const sourceNames = {
   alliance: "Сведения союзника",
   trade: "Сведения из торгового договора",
   spy: "Агентурная сеть",
+  capture: "Сведения о захвате",
 };
 
 export function intelOwnerName(intel?: RealmCityIntel) {

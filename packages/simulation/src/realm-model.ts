@@ -201,7 +201,7 @@ export interface RealmSighting {
   visible: boolean;
 }
 
-export type RealmCaptureCause = 'assault' | 'bribery' | 'restoration';
+export type RealmCaptureCause = 'assault' | 'unopposed' | 'surrender' | 'bribery' | 'restoration';
 
 export interface RealmLogEntry {
   sequence: number;

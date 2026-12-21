@@ -13,14 +13,15 @@ import { advanceRealmNegotiations } from './realm-negotiation';
 import { applyNavalResult, autoResolveNavalBattle, canBlockade, fleetRetreat, fleetRetreatOptions, prepareNavalEncounter } from './naval';
 import type { Fleet, NavalBattleResult, Ship } from './naval';
 import { atWar, cityCount, CONTACT_COST, distance, landRetreatOptions, prepareRealmLandBattle, province, realmBattleTerrain, realmFaction } from './realm-land';
-import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGarrison, noteRealm, noteRealmBlockade,
+import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGarrison, noteRealm, noteRealmBlockade, realmCityCanEnterWithoutBattle,
   realmPorts, relocateRealmPortFleet, removeRealmArmy, removeRealmFleet } from './realm-turn';
+import { clearRealmLandPortBlockade } from './realm-port-blockades';
 import { synchronizeRealmCargo } from './realm-transport';
 import { BOT_NAVAL_RETRY_TURNS, realmArmyOnLand } from './realm-model';
 import type { RealmAction, RealmArmy, RealmBattleReport, RealmCaptureCause, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective } from './realm-objective';
 import { cityFieldCapacity } from './realm-development';
-import { realmEventWitnesses } from './realm-intel';
+import { realmEventWitnesses, recordRealmCityCaptureIntel } from './realm-intel';
 import { nominateFighter } from './realm-distinction';
 import { unitExperience } from './unit-experience';
 
@@ -28,8 +29,9 @@ export function captureRealmCity(state: RealmState, city: RealmCity, attacker: R
   transferRealmCity(state, city, attacker.faction, eventId, attacker, 'assault');
 }
 
-function conquerRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy): void {
-  if (!pursueRealmOccupation(state, city, faction, eventId, attacker)) transferRealmCity(state, city, faction, eventId, attacker, 'assault');
+function conquerRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string,
+  attacker?: RealmArmy, cause: RealmCaptureCause = 'assault'): void {
+  if (!pursueRealmOccupation(state, city, faction, eventId, attacker, cause)) transferRealmCity(state, city, faction, eventId, attacker, cause);
 }
 
 export function transferRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy,
@@ -74,8 +76,9 @@ export function transferRealmCity(state: RealmState, city: RealmCity, faction: n
   }
   const place = province(city.id);
   const capture = { from: previous, to: faction, ...(cause ? { cause } : {}), ...(actor === undefined ? {} : { actor }) };
-  noteRealm(state, 'capture', realmCaptureHeadline(place.name, capture), faction,
-    realmEventWitnesses(state, place.gate, faction, previous), undefined, { provinceId: city.id, capture });
+  const witnesses = realmEventWitnesses(state, place.gate, faction, previous);
+  recordRealmCityCaptureIntel(state, city.id, faction, witnesses);
+  noteRealm(state, 'capture', realmCaptureHeadline(place.name, capture), faction, witnesses, undefined, { provinceId: city.id, capture });
   recordCapture(state.diplomacy, previous, faction, eventId);
   recognizeRealmCommunity(state, faction, city);
 
@@ -273,7 +276,9 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
     };
     const involved = new Set([attacker?.id, defender?.id, ...reinforcements.map(({ army }) => army.id)]);
     for (const army of state.armies) if (involved.has(army.id)) award(army.units, army.faction);
-    if (city && pending.mode === 'assault' && city.owner === originalOwner) award(city.garrison, city.owner, true);
+    if (city && pending.mode === 'assault' && (city.owner === originalOwner || state.occupation?.secured)) {
+      award(city.garrison, originalOwner, true);
+    }
   }
   if (pending.mode === 'sortie' && city && attackerSurvives && attacker) {
     attacker.position = province(city.id).gate;
@@ -357,9 +362,14 @@ function botRetreats(state: RealmState, pending: RealmLandEncounter): boolean {
 export function enterRealmLandBattle(state: RealmState, attacker: RealmArmy, mode: RealmLandEncounter['mode'],
   defender?: RealmArmy, city?: RealmCity): string | undefined {
   const id = `land-${state.serial}`;
-  if (mode === 'assault' && city && !city.garrison.some(({ strength }) => strength > 0) && !defender?.units.length) {
+  if (mode === 'assault' && city && realmCityCanEnterWithoutBattle(state, city)) {
     state.serial++;
-    conquerRealmCity(state, city, attacker.faction, id, attacker);
+    const cause = city.siegeArmyId === attacker.id ? 'surrender' : 'unopposed';
+    attacker.movement = 0;
+    delete attacker.marchOrder;
+    delete attacker.dispatch;
+    clearRealmLandPortBlockade(attacker);
+    conquerRealmCity(state, city, attacker.faction, id, attacker, cause);
     state.applied.push(id);
     return;
   }

@@ -4,6 +4,7 @@ import { add, BATTLE_FRONT_GATE, battleGateStrength, battlePathCost, battleTrave
 import { footprintFits, footprintLineFits, nearbyBattlePoints } from './battle-placement'
 import { battleDeploymentZone, deploymentZoneFits } from './battle-deployment'
 import type { SettlementPlan } from './settlement-plan'
+import type { RealmCityDamage } from './realm-tax'
 import { unitExperience } from './unit-experience'
 
 export const BATTLE_TICK_MS = 50
@@ -206,6 +207,7 @@ export interface BattleSpec {
   naturalRelief?: boolean
   fieldCamp?: true | 'populated'
   settlement?: SettlementPlan
+  settlementDamage?: RealmCityDamage
   siege?: BattleSiegeSpec
   gate?: {
     position: BattlePoint

@@ -4,13 +4,14 @@ import {
   cityPortCapacity, cityPortCondition, cityPortLevel, cityUniqueDistrict, cityProduction, cityProjectName, cityProjectRank, cityProjectResultLabel, cityProvision,
   commodityNames, districtTypes, fleetDockedAt, realmProvinceWeatherStatus,
   heroForGroup, heroRank, LAND_UNITS, NAVAL_SHIPS, portTradeBlockade, provinceAt, provinceCommodities, provinceStock, realmCommanderAssignments, realmDynastyView, realmRecruitOptions, realmTransferQuote,
-  realmCityConstruction, realmConstructionQuote, settlementWallMaterial, settlementWallNames,
+  realmCityConstruction, realmCityDamage, realmConstructionQuote, settlementWallMaterial, settlementWallNames,
 } from "@crownmere/simulation";
 import type { CityProjectRequest, Fleet, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { UnitPortrait } from "./UnitPortrait";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
 import { Training } from "./Training";
+import { CityDamage } from "./CityDamage";
 import { MarketServices } from "./Market";
 import { unitExperienceLabel } from "./unitExperienceLabel";
 import type { RealmSession } from "./useRealm";
@@ -108,6 +109,7 @@ function ConstructionServices({ city, realm, owner, session }: {
   if (dock) projects.splice(1, 0, { kind: "port" });
   if (dock && cityPortCondition(city) < 100) projects.unshift(repairPort);
   return <section className="city-works">
+    <CityDamage cityId={city.id} damage={realmCityDamage(city)} expanded />
     <nav className="construction-tools" aria-label="Городские работы">
       <Button aria-pressed={section === "build"} onClick={() => setSection("build")}>Постройки</Button>
       <Button aria-pressed={section === "demolish"} onClick={() => setSection("demolish")}>Снос районов</Button>

@@ -13,15 +13,16 @@ import { atlas, clipLineToWindow, deploymentZoneFits, districtTypes, LAND_UNITS,
   type BattleSpec, type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
 import { drawDeploymentZones, type BoardDeploymentZone } from './deployment-zones';
+import { drawDistrictDamage, drawDistrictSmoke, tacticalDamageSites, type CityDamageVisual, type DistrictDamageSite } from './district-damage';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
-import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
+import { boardMaterial, distance, isWithin, Surface, type BoardBounds } from './geometry';
 import { CampaignRoutes, type BoardMarchLeg, type BoardTradeRoute } from './map-routes';
 import { battleBackdrop, boardSurfaceHeight, drawCampaignCities, drawOwnership, drawTerrain, WORLD_BOUNDS,
   type CampaignCityProfile, type ProvinceColor } from './terrain';
 import { WorldFog, type FogArea } from './Fog';
 import { tacticalRelief } from './tactical-relief';
 
-export type { BoardBounds, BoardDeploymentZone, BoardMarker, BoardMarchLeg, BoardTradeRoute, CampaignCityProfile };
+export type { BoardBounds, BoardDeploymentZone, BoardMarker, BoardMarchLeg, BoardTradeRoute, CampaignCityProfile, CityDamageVisual };
 
 export interface BoardSelection {
   point: Point;
@@ -45,6 +46,7 @@ export interface BoardProps {
   bounds?: BoardBounds;
   markers: readonly BoardMarker[];
   settlement?: SettlementPlan;
+  settlementDamage?: CityDamageVisual;
   wallSectionStrengths?: Readonly<Record<string, number>>;
   towerStrengths?: Readonly<Record<string, number>>;
   naturalRelief?: boolean;
@@ -205,6 +207,9 @@ class BoardView {
   private pickTradeRoutes = false;
   private campaignCities?: ReturnType<typeof drawCampaignCities>;
   private cityProfileKey?: string;
+  private districtSmoke?: ReturnType<typeof drawDistrictSmoke>;
+  private tacticalScars?: ReturnType<Surface['mesh']>;
+  private settlementDamageKey?: string;
   private ownershipOverlay?: ReturnType<typeof drawOwnership>;
   private ownershipMaterial?: ReturnType<typeof boardMaterial>;
   private ownershipKey?: string;
@@ -417,12 +422,34 @@ class BoardView {
 
   setCityProfiles(profiles: readonly CampaignCityProfile[] = []) {
     if (this.mode !== 'campaign') return;
-    const key = profiles.map(({ id, level, districts, portLevel, marketLevel, uniqueLevel }) =>
-      [id, level, portLevel, marketLevel, uniqueLevel, ...districtTypes.map((district) => districts[district] ?? 0)].join(':')).join('/');
+    const key = profiles.map(({ id, level, districts, portLevel, marketLevel, uniqueLevel, damage }) =>
+      [id, level, portLevel, marketLevel, uniqueLevel, JSON.stringify(damage), ...districtTypes.map((district) => districts[district] ?? 0)].join(':')).join('/');
     if (key === this.cityProfileKey) return;
     this.campaignCities?.dispose();
-    this.campaignCities = drawCampaignCities(this.scene, this.terrainMaterial, this.bounds, profiles);
+    this.districtSmoke?.dispose(false, true);
+    const sites: DistrictDamageSite[] = [];
+    this.campaignCities = drawCampaignCities(this.scene, this.terrainMaterial, this.bounds, profiles, sites);
+    this.districtSmoke = drawDistrictSmoke(this.scene, sites, this.bounds, this.groundHeight, 1.14);
     this.cityProfileKey = key;
+    this.invalidate();
+  }
+
+  setSettlementDamage(damage?: CityDamageVisual) {
+    if (this.mode !== 'battle' || !this.settlement) return;
+    const key = JSON.stringify(damage);
+    if (key === this.settlementDamageKey) return;
+    this.settlementDamageKey = key;
+    this.tacticalScars?.dispose();
+    this.tacticalScars = undefined;
+    this.districtSmoke?.dispose(false, true);
+    const sites = damage ? tacticalDamageSites(this.settlement, damage, this.bounds) : [];
+    if (sites.length) {
+      const surface = new Surface(this.bounds, this.groundHeight);
+      for (const site of sites) drawDistrictDamage(surface, site, 1.3);
+      this.tacticalScars = surface.mesh('Damaged-quarter rubble and scorch', this.scene, this.terrainMaterial);
+      this.tacticalScars.freezeWorldMatrix();
+    }
+    this.districtSmoke = drawDistrictSmoke(this.scene, sites, this.bounds, this.groundHeight, 1.27);
     this.invalidate();
   }
 
@@ -1134,7 +1161,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp, deploymentZones, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, settlementDamage, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp, deploymentZones, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
@@ -1229,6 +1256,10 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   useLayoutEffect(() => {
     view.current?.setCityProfiles(cityProfiles);
   }, [mode, minX, minY, maxX, maxY, cityProfiles, settlement]);
+
+  useLayoutEffect(() => {
+    view.current?.setSettlementDamage(settlementDamage);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, settlementDamage]);
 
   useLayoutEffect(() => {
     view.current?.setFog(fog);

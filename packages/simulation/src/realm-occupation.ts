@@ -8,7 +8,7 @@ import { initializeRealmDynasties, realmRulerProfile } from './realm-dynasty';
 import { realmFactionIdentity } from './realm-faction-identity';
 import { atWar, cityCount, distance, province, realmFaction } from './realm-land';
 import { realmArmyOnLand } from './realm-model';
-import type { RealmAction, RealmArmy, RealmCity, RealmState } from './realm-model';
+import type { RealmAction, RealmArmy, RealmCaptureCause, RealmCity, RealmState } from './realm-model';
 import { advanceRealmNegotiations } from './realm-negotiation';
 import { applyRealmPlunderPopulation, cityTaxLoyalty, realmPlunderPopulationLoss, recordRealmStructuralDamage } from './realm-tax';
 import { buildRealmArmy, clearRealmSiege, evictRealmGuests, makeGarrison, nextRealmId, noteRealm, realmPorts } from './realm-turn';
@@ -22,6 +22,8 @@ export interface RealmOccupation {
   canPlunder: boolean;
   restoreFactions: number[];
   attackerId?: string;
+  secured?: true;
+  cause?: RealmCaptureCause;
 }
 
 export interface RealmOccupationLoot {
@@ -67,8 +69,8 @@ function quoteOccupationLoot(city: RealmCity, round: number): RealmOccupationLoo
 export function realmOccupationLoot(state: RealmState, cityId: string): RealmOccupationLoot | undefined {
   const occupation = realmOccupationDecision(state);
   if (!occupation?.canPlunder || occupation.cityId !== cityId) return;
-  const city = state.cities.find(({ id, owner }) => id === cityId && owner === occupation.defender);
-  return city && quoteOccupationLoot(city, state.round);
+  const city = state.cities.find(({ id, owner }) => id === cityId && owner === (occupation.secured ? occupation.faction : occupation.defender));
+  return city && quoteOccupationLoot({ ...city, owner: occupation.defender }, state.round);
 }
 
 export function realmRestorationCandidates(state: RealmState, viewer: number, cityId: string): number[] {
@@ -87,8 +89,8 @@ function wouldCycle(state: RealmState, suzerain: number, subject: number): boole
   return false;
 }
 
-function canVassalize(state: RealmState, faction: number, defender: number | null): defender is number {
-  return defender !== null && state.diplomacy.factionIds.includes(defender) && cityCount(state, defender) === 1
+function canVassalize(state: RealmState, faction: number, defender: number | null, secured = false): defender is number {
+  return defender !== null && state.diplomacy.factionIds.includes(defender) && cityCount(state, defender) === (secured ? 0 : 1)
     && atWar(state, faction, defender) && !wouldCycle(state, faction, defender);
 }
 
@@ -133,9 +135,9 @@ function acceptSurrender(state: RealmState, city: RealmCity, occupation: RealmOc
 function annexRealmCity(state: RealmState, city: RealmCity, occupation: RealmOccupation, attacker?: RealmArmy, plunder = false) {
   const loyalty = cityTaxLoyalty(city);
   const loot = plunder ? quoteOccupationLoot(city, state.round) : undefined;
-  transferRealmCity(state, city, occupation.faction, occupation.id, attacker, 'assault');
+  transferRealmCity(state, city, occupation.faction, occupation.id, attacker, occupation.cause ?? 'assault');
   if (!loot) {
-    city.loyalty = Math.max(0, Math.min(63, loyalty - 10));
+    city.loyalty = loyalty;
     return;
   }
   const treasury = realmFaction(state, occupation.faction)!;
@@ -158,15 +160,17 @@ function annexRealmCity(state: RealmState, city: RealmCity, occupation: RealmOcc
     occupation.faction, [occupation.faction, ...(occupation.defender === null ? [] : [occupation.defender])], undefined, { provinceId: city.id });
 }
 
-export function pursueRealmOccupation(state: RealmState, city: RealmCity, faction: number, id: string, attacker?: RealmArmy): boolean {
+export function pursueRealmOccupation(state: RealmState, city: RealmCity, faction: number, id: string,
+  attacker?: RealmArmy, cause: RealmCaptureCause = 'assault'): boolean {
   const uprising = realmFaction(state, faction)?.uprising;
   if (state.tutorial || uprising && uprising.foundedRound === undefined) return false;
   const surrender = canVassalize(state, faction, city.owner);
   const restoreFactions = historicFactions(state, city, faction);
   const occupation = { id, cityId: city.id, faction, defender: city.owner, canVassalize: surrender,
-    canPlunder: true, restoreFactions, ...(attacker ? { attackerId: attacker.id } : {}) };
+    canPlunder: true, restoreFactions, cause, ...(attacker ? { attackerId: attacker.id } : {}) };
   if (faction === state.player) {
-    state.occupation = occupation;
+    city.owner = faction;
+    state.occupation = { ...occupation, secured: true };
     return true;
   }
   const wars = state.diplomacy.factionIds.filter((id) => atWar(state, faction, id)).length;
@@ -220,14 +224,17 @@ export function resolveRealmOccupation(state: RealmState, action: Extract<RealmA
   const occupation = realmOccupationDecision(state);
   if (!occupation || occupation.id !== action.id || occupation.faction !== state.turn || state.report) return 'Сначала закройте отчёт о победе и выберите действующее решение.';
   const city = state.cities.find(({ id }) => id === occupation.cityId);
-  if (!city || city.owner !== occupation.defender) return 'Владение этой провинцией уже изменилось.';
-  if (action.choice === 'vassalize' && !canVassalize(state, occupation.faction, occupation.defender)) return 'Вассализация недоступна.';
+  if (!city || city.owner !== (occupation.secured ? occupation.faction : occupation.defender)) return 'Владение этой провинцией уже изменилось.';
+  if (action.choice === 'vassalize' && !canVassalize(state, occupation.faction, occupation.defender, occupation.secured)) return 'Вассализация недоступна.';
   if (action.choice === 'plunder' && !occupation.canPlunder) return 'Разграбление недоступно.';
   if (action.choice === 'restore' && (action.subject === undefined || !historicFactions(state, city, occupation.faction).includes(action.subject))) {
     return 'Восстановление этой державы недоступно.';
   }
   const attacker = state.armies.find(({ id, faction }) => id === occupation.attackerId && faction === occupation.faction);
   delete state.occupation;
+  // The troops already control the town. Settle the prior owner's claims once
+  // the player has decided whether they will retain it through vassalage.
+  city.owner = occupation.defender;
   if (action.choice === 'vassalize') {
     acceptSurrender(state, city, occupation, attacker);
     return;

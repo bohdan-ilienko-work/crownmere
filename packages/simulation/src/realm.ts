@@ -857,6 +857,12 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
   }
   const error = perform(next, action);
   if (error) return { state, error };
+  // The victor holds the city during the occupation decision, but trade,
+  // passage and the previous ruler's claims are settled by that decision.
+  if (next.occupation?.secured) {
+    if (action.type !== 'dismiss-report') refreshRealmSight(next);
+    return { state: next };
+  }
   for (const contract of closeInvalidRealmTradeContracts(next)) {
     noteRealm(next, 'naval', `Контракт прекращён · ${realmTradeContractText(contract)}`, contract.faction, [contract.faction, contract.partnerId]);
   }

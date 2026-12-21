@@ -60,3 +60,29 @@
 .irrigation-district p { margin: 3px 0; }
 .irrigation-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .irrigation-status meter { width: 84px; }
+.city-damage {
+  padding: 0.45rem 0.65rem;
+  border: 1px solid #aa7348a6;
+  border-radius: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.city-damage summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.city-damage dl {
+  margin: 0.35rem 0 0;
+}
+
+.city-damage dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.city-damage dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}

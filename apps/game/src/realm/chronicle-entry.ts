@@ -60,7 +60,8 @@ function captureStory(entry: RealmLogEntry, viewer: number): ChronicleStory | un
     : former ? `До этого провинция принадлежала державе «${former.name}».` : undefined;
   const restoration = cause === "restoration" && patron ? `Восстановленная держава стала вассалом державы «${patron.name}».` : undefined;
   const consequence = capture ? "Местные городские услуги приостановлены до следующего хода нового владельца." : undefined;
-  const title = cause === "restoration" ? "Восстановление державы" : cause === "bribery" ? "Подкуп города" : cause === "assault" ? "Взятие города" : "Смена владельца";
+  const title = cause === "restoration" ? "Восстановление державы" : cause === "bribery" ? "Подкуп города"
+    : cause === "surrender" ? "Сдача гарнизона" : cause === "assault" || cause === "unopposed" ? "Взятие города" : "Смена владельца";
   return { type: "capture", title, city, headline, lead: headline,
     details: [previous, restoration, consequence, entry.details].filter((item): item is string => Boolean(item)) };
 }

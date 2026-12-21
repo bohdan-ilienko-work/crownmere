@@ -11,6 +11,7 @@ import { directLegal, distance } from './realm-land';
 import { realmArmyOnLand, realmCityKind, realmCityYield } from './realm-model';
 import type { RealmArmy, RealmCity, RealmState } from './realm-model';
 import { realmProvinceFloodTaxLoss } from './realm-weather';
+import { settlementGateStrengthFactor, settlementTowerStrength, settlementWallMaterial, settlementWallSectionStrength } from './settlement-plan';
 
 export const realmTaxRates = ['off', 'low', 'normal', 'high'] as const;
 export type RealmTaxRate = typeof realmTaxRates[number];
@@ -39,6 +40,9 @@ export interface RealmStructuralDamage {
   industry: number;
   irrigation: number;
 }
+
+/** Damage relative to the intact structure, from 0 to 1. Intact quarters are omitted. */
+export type RealmCityDamage = Partial<Record<DistrictType | 'keep' | 'market' | 'unique' | 'port' | 'irrigation', number>>;
 
 export interface RealmCityContentmentFactor {
   id: string;
@@ -90,18 +94,52 @@ export function recordRealmStructuralDamage(city: RealmCity): void {
     if (rank) districts[kind] = rank;
   }
   city.structuralDamage = { districts, level: Math.max(previous?.level ?? 1, development.level),
-    port: Math.max(previous?.port ?? 0, cityPortLevel(city)), market: Math.max(previous?.market ?? 1, cityMarketLevel(city)),
+    port: Math.max(previous?.port ?? 0, cityPortLevel(city)), market: Math.max(previous?.market ?? 0, cityMarketLevel(city)),
     industry: Math.max(previous?.industry ?? 0, cityUniqueDistrict(city).level),
     irrigation: Math.max(previous?.irrigation ?? 0, cityProvision(city).irrigation) };
 }
 
-function missingStructures(city: RealmCity): boolean {
-  const damage = city.structuralDamage;
-  if (!damage) return false;
+function missingStructures(city: RealmCity): RealmCityDamage {
+  const baseline = city.structuralDamage;
+  const damage: RealmCityDamage = {};
+  if (!baseline) return damage;
   const { level, districts } = cityDevelopment(city);
-  return damage.level > level || districtTypes.some((kind) => (damage.districts[kind] ?? 0) > (districts[kind] ?? 0))
-    || damage.port > cityPortLevel(city) || damage.market > cityMarketLevel(city) || damage.industry > cityUniqueDistrict(city).level
-    || damage.irrigation > cityProvision(city).irrigation;
+  const compare = (key: keyof RealmCityDamage, baselineRank: number, rank: number) => {
+    if (baselineRank > rank) damage[key] = (baselineRank - rank) / baselineRank;
+  };
+  compare('keep', baseline.level, level);
+  for (const kind of districtTypes) compare(kind, baseline.districts[kind] ?? 0, districts[kind] ?? 0);
+  compare('port', baseline.port, cityPortLevel(city));
+  compare('market', baseline.market, cityMarketLevel(city));
+  compare('unique', baseline.industry, cityUniqueDistrict(city).level);
+  compare('irrigation', baseline.irrigation, cityProvision(city).irrigation);
+  return damage;
+}
+
+export function realmCityDamage(city: RealmCity): RealmCityDamage {
+  const damage = missingStructures(city);
+  const record = (key: keyof RealmCityDamage, severity: number) => {
+    if (severity > (damage[key] ?? 0)) damage[key] = Math.min(1, severity);
+  };
+  if (cityPortLevel(city)) record('port', (100 - cityPortCondition(city)) / 100);
+  if (cityProvision(city).irrigation) record('irrigation', (100 - cityIrrigationCondition(city)) / 100);
+
+  const gate = cityGateCapacity(city);
+  record('walls', (gate - city.gate) / gate);
+  for (const [id, loss] of Object.entries(city.flankGateDamage ?? {})) {
+    const capacity = Math.ceil(gate * settlementGateStrengthFactor(id));
+    record('walls', loss / capacity);
+  }
+  const { level, districts } = cityDevelopment(city);
+  const rank = districts.walls ?? 0;
+  for (const [id, loss] of Object.entries(city.fortificationDamage ?? {})) {
+    const layer = id.includes('-inner-') ? 'inner' : 'outer';
+    const material = settlementWallMaterial(city.id, level, rank, layer);
+    const capacity = id.startsWith('tower-') ? settlementTowerStrength(material, level, rank, layer)
+      : settlementWallSectionStrength(material, level, rank);
+    record('walls', loss / capacity);
+  }
+  return damage;
 }
 
 function validRate(value: unknown): value is RealmTaxRate {
@@ -179,7 +217,7 @@ function cityPressure(state: RealmState, city: RealmCity, rate: RealmTaxRate, mi
   if (presence?.alliedArmy) add('allied-army', 'Союзная армия поблизости', 1, -2);
   if ((city.agentProtectedThrough ?? 0) >= state.round) add('agent-protection', 'Город под защитой монаха', 1, -4);
   else if (presence?.allyAgent) add('agent-presence', 'Свой или союзный агент поблизости', 1, -2);
-  if (missingStructures(city)) add('damaged-districts', 'Разрушенные кварталы', -2, 4);
+  if (city.structuralDamage && Object.keys(missingStructures(city)).length) add('damaged-districts', 'Разрушенные кварталы', -2, 4);
   if (cityProvision(city).irrigation && cityIrrigationCondition(city) < 50) add('damaged-irrigation', 'Разрушенное орошение', -2, 3);
   else if (cityDevelopment(city).level >= 2 || Object.values(cityDevelopment(city).districts).some((rank) => rank > 0)) {
     add('intact-districts', 'Исправные кварталы', 0, -1);
@@ -255,7 +293,7 @@ export function applyRealmCityTaxTurn(state: RealmState, city: RealmCity, missin
   const provision = ensureCityProvision(city);
   provision.population = realmCityPopulation(city) + populationDelta;
   city.loyalty = nextLoyalty;
-  if (city.structuralDamage && !missingStructures(city)) delete city.structuralDamage;
+  if (city.structuralDamage && !Object.keys(missingStructures(city)).length) delete city.structuralDamage;
   if (nextUnrest) city.unrest = nextUnrest;
   else delete city.unrest;
   const alert = initialUnrest < 80 && nextUnrest >= 80 ? 'Город на грани восстания.'

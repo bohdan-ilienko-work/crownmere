@@ -47,15 +47,15 @@ export type { RealmProvinceWeatherStatus } from "./realm-weather";
 export { realmFactionIdentity, realmUprisingIdentity } from "./realm-faction-identity";
 export { realmFactionTradition } from "./faction-traditions";
 export { revoltThreshold } from "./realm-rebellion";
-export { realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes, realmTaxPolicy, realmTaxRateFactors,
+export { realmCityDamage, realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes, realmTaxPolicy, realmTaxRateFactors,
   realmTaxRateNames, realmTaxRates } from './realm-tax';
-export type { RealmCityContentmentFactor, RealmTaxRate } from './realm-tax';
+export type { RealmCityContentmentFactor, RealmCityDamage, RealmTaxRate } from './realm-tax';
 export { realmVictoryProvinces, realmVictoryRounds } from './realm-objective';
 export { realmCaptureHeadline, realmChronicleWarEntry, realmWarHeadline } from './realm-chronicle';
 export { realmDiplomaticIntel, realmDiplomaticLeads, realmDiplomaticOperationResults } from './realm-diplomatic-intel';
 export type { RealmDiplomaticIntel, RealmDiplomaticLead, RealmDiplomaticOperationResult } from './realm-diplomatic-intel';
 export { realmAgentDiplomaticMission } from './realm-agents';
-export { realmIndependenceForecast } from './realm-turn';
+export { realmCityCanEnterWithoutBattle, realmIndependenceForecast } from './realm-turn';
 export { realmIrrigationRaidProblem, realmLandPortBlockadeAvailability, realmPortBlockadeProblem, realmPortReliefProblem } from './realm-port-actions';
 export { portBlockadeFoodPayment, portBlockadeGoldShare, portBlockadeRationCost, portTradeBlockade, realmPortBlockaders } from './realm-port-blockades';
 export type { PortBlockadePolicy, RealmPortBlockader } from './realm-port-blockades';

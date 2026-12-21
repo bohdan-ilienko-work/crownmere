@@ -20,6 +20,7 @@ import { settlementPaving, type PavementCut } from './settlement-paving';
 import { drawTacticalForest } from './tactical-forest';
 import { tacticalVegetation } from './tactical-vegetation';
 import { drawTacticalCamp } from './tactical-camp';
+import { drawDistrictDamage, type CityDamageVisual, type DistrictDamageSite } from './district-damage';
 import { isTrainingWard, trainingWardColors } from './settlement-wards';
 import { drawTowerDamage, drawTowerRubble, drawWallDamage, drawWallRubble } from './wall-damage';
 import { palisadeFinish, pointedPalisade, timberCurtain, timberFinish, timberRoof, woodenWatchtower,
@@ -99,6 +100,7 @@ export interface CampaignCityProfile {
   uniqueLevel?: number;
   level: number;
   districts: Partial<Record<DistrictType, number>>;
+  damage?: CityDamageVisual;
 }
 
 export interface ProvinceColor {
@@ -1160,7 +1162,7 @@ function campaignDistrict(surface: Surface, center: Point, angle: number, distri
 }
 
 export function drawCampaignCities(scene: Scene, material: StandardMaterial, bounds: BoardBounds,
-  profiles: readonly CampaignCityProfile[] = []): Mesh {
+  profiles: readonly CampaignCityProfile[] = [], damageSites: DistrictDamageSite[] = []): Mesh {
   const surface = new Surface(bounds);
   const known = new Map(profiles.map((profile) => [profile.id, profile]));
   for (const city of atlas.provinces) {
@@ -1178,6 +1180,12 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
     const rear: Point = [(backLeft[0] + backRight[0]) / 2, (backLeft[1] + backRight[1]) / 2];
     const inside = Math.sign((rear[0] - city.gate[0]) * -Math.sin(angle) + (rear[1] - city.gate[1]) * Math.cos(angle));
     const at = (x: number, depth: number) => offset(city.gate, x, depth * inside, angle);
+    const recordDamage = (point: Point, severity: number | undefined, options: Omit<DistrictDamageSite, 'point' | 'severity'> = {}) => {
+      if (!severity) return;
+      const site = { point, severity, ...options };
+      damageSites.push(site);
+      drawDistrictDamage(surface, site);
+    };
     surface.polygon(court, 0.065, palette.gravel);
     const walls: readonly (readonly [Point, Point])[] = [[left, at(-0.95, 0)], [at(0.95, 0), right],
       [right, backRight], [backRight, backLeft], [backLeft, left]];
@@ -1218,14 +1226,18 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
     else campaignKeep(surface, at(0, 5.79), angle, profile.level);
     if (!profile) continue;
 
+    const damage = profile.damage ?? {};
+    recordDamage(at(1.7, 0.6), damage.walls, { height: outerHeight * 0.8 });
+    recordDamage(at(-1.6, 6.15), damage.keep, { height: 1.65 + level * 0.67 });
+    if (city.dock) recordDamage(city.dock, damage.port, { height: 0.44, wet: true });
     const districts = (['barracks', 'sword-school', 'spear-school', 'forge', 'stables', 'workshop', 'works'] as const).flatMap((district) => {
       const rank = profile.districts[district];
-      return rank ? [{ district, rank }] : [];
+      return rank || damage[district] ? [{ district, rank: rank ?? 0 }] : [];
     });
     const market = city.type === 'marketTown' || !!city.dock || (profile.marketLevel ?? 1) > 1;
     const layout = [
       ...(market ? [{ district: 'market' as const, rank: profile.marketLevel ?? 1 }] : []),
-      ...(profile.uniqueLevel ? [{ district: 'unique' as const, rank: profile.uniqueLevel }] : []),
+      ...(profile.uniqueLevel || damage.unique ? [{ district: 'unique' as const, rank: profile.uniqueLevel ?? 0 }] : []),
       ...districts,
     ];
     const occupied: Point[] = [];
@@ -1246,10 +1258,17 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
           }));
         });
         if (!location) continue;
-        campaignDistrict(surface, location, angle, district, rank, available);
+        if (rank) campaignDistrict(surface, location, angle, district, rank, available);
+        const scar = rank ? offset(location, 0, (1.14 + rank * 0.13) * inside * available, angle) : location;
+        recordDamage(scar, damage[district], { height: rank ? 1.04 + rank * 0.19 : 0.42, ruin: !rank });
         occupied.push(location);
         break;
       }
+    }
+    if (damage.irrigation) {
+      const point = [[-4.9, 0.5], [4.9, 0.5], [2.4, -2.35], [-2.4, -2.35]].map(([x, y]) => at(x, y))
+        .find((point) => Number.isFinite(landCost(point)) && occupied.every((lot) => distance(point, lot) >= 2.8));
+      if (point) recordDamage(point, damage.irrigation, { ruin: true, wet: true });
     }
   }
   const mesh = surface.mesh('Campaign city models', scene, material);

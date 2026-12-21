@@ -8,7 +8,8 @@ import { realmArmyOnLand } from './realm-model';
 import type { RealmCity, RealmLogEntry, RealmSighting, RealmState, RealmUnit } from './realm-model';
 import { provinceWeatherRules, realmProvinceWeatherKind } from './realm-weather';
 
-export type RealmIntelSource = 'own' | 'vision' | 'alliance' | 'trade' | 'spy';
+export type RealmIntelSource = 'own' | 'vision' | 'alliance' | 'trade' | 'spy' | 'capture';
+type RealmSightSource = Exclude<RealmIntelSource, 'capture'>;
 
 export interface RealmCityObservation {
   owner: number | null;
@@ -18,7 +19,7 @@ export interface RealmCityObservation {
 
 export type RealmCityIntel = { status: 'unknown'; owner: undefined }
   | (RealmCityObservation & { status: 'remembered'; age: number })
-  | (RealmCityObservation & { status: 'live'; age: 0; details?: { gate: number; garrison: number; sieged: boolean } });
+  | (RealmCityObservation & { status: 'live'; source: RealmSightSource; age: 0; details?: { gate: number; garrison: number; sieged: boolean } });
 
 export interface RealmSightArea {
   point: Point;
@@ -80,11 +81,33 @@ export function realmEventWitnesses(state: RealmState, point: Point, ...particip
   return state.factions.filter(({ id, eliminated }) => participants.includes(id) || (!eliminated && realmVisibleTo(state, id, point))).map(({ id }) => id);
 }
 
+export function recordRealmCityCaptureIntel(state: RealmState, cityId: string, owner: number | null, witnesses: readonly number[]): void {
+  for (const viewer of witnesses) {
+    const cities = (state.cityIntel ??= {})[viewer] ??= {};
+    cities[cityId] = { owner, round: state.round, source: 'capture' };
+    const sightings = state.seen[viewer];
+    if (sightings) state.seen[viewer] = sightings.filter(({ id, kind }) => id !== cityId || kind !== 'garrison');
+  }
+}
+
+function recoverCityLoss(state: RealmState, viewer: number, cityId: string, since: number): RealmCityObservation | undefined {
+  for (let index = state.log.length - 1; index >= 0; index--) {
+    const { type, provinceId, round, capture, visibleTo, faction } = state.log[index];
+    if (round < since) break;
+    if (type !== 'capture' || provinceId !== cityId || !capture) continue;
+    const participant = capture.from === viewer || capture.to === viewer || capture.actor === viewer;
+    const witnessed = visibleTo ? visibleTo.includes(viewer) : faction === viewer;
+    if (!participant && !witnessed) continue;
+    if (capture.to !== viewer) return { owner: capture.to, round, source: 'capture' };
+    break;
+  }
+}
+
 const strength = (units: readonly RealmUnit[]) => units.reduce((sum, unit) => sum + unit.strength, 0);
 
 function cityReport(state: RealmState, viewer: number, city: RealmCity, areas: readonly RealmSightArea[], traders: ReadonlySet<number>): RealmCityIntel {
   const position = cityPoints.get(city.id);
-  let source: RealmIntelSource | undefined;
+  let source: RealmSightSource | undefined;
   if (city.owner === viewer) source = 'own';
   else if (position && areas.some((area) => area.faction === viewer && sees(area, position))) source = 'vision';
   else if (position && areas.some((area) => sees(area, position))) source = 'alliance';
@@ -94,7 +117,10 @@ function cityReport(state: RealmState, viewer: number, city: RealmCity, areas: r
     const details = source === 'trade' ? undefined : { gate: city.gate, garrison: strength(city.garrison), sieged: Boolean(city.siegeArmyId) };
     return { status: 'live', owner: city.owner, source, round: state.round, age: 0, details };
   }
-  const memory = state.cityIntel?.[viewer]?.[city.id] ?? state.seen[viewer]?.find(({ id, kind }) => id === city.id && kind === 'garrison');
+  const last = state.cityIntel?.[viewer]?.[city.id] ?? state.seen[viewer]?.find(({ id, kind }) => id === city.id && kind === 'garrison');
+  // Old saves can remember a former holding as ours. Recover only ownership
+  // that this viewer could have learned, even if it changed again out of sight.
+  const memory = last?.owner === viewer ? recoverCityLoss(state, viewer, city.id, last.round) : last;
   if (!memory) return unknown;
   return { status: 'remembered', owner: memory.owner, round: memory.round, source: 'source' in memory ? memory.source : 'vision',
     age: Math.max(0, state.round - memory.round) };
@@ -133,7 +159,8 @@ export function refreshRealmSight(state: RealmState): void {
     ];
     for (const city of state.cities) {
       const report = cityReport(state, id, city, areas, traders);
-      if (report.status !== 'unknown') memory[city.id] = { owner: report.owner, round: report.round, source: report.source };
+      if (report.status === 'unknown') delete memory[city.id];
+      else memory[city.id] = { owner: report.owner, round: report.round, source: report.source };
       if (report.status === 'live' && report.details && city.owner !== id) {
         present.push({ id: city.id, kind: 'garrison', owner: city.owner, position: cityPoints.get(city.id)!,
           strength: report.details.garrison, round: state.round, visible: true });

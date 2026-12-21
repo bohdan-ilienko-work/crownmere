@@ -568,6 +568,13 @@ export function advanceCityProject(city: RealmCity, blockaded = city.marineBlock
     city.garrison.length = Math.min(city.garrison.length, cityGuardKinds(city.id, development).length);
     delete city.flankGateDamage;
   }
+  // Demolishing a damaged quarter deliberately abandons its former rank.
+  if (project.request.kind === 'demolish' && city.structuralDamage) {
+    const { district } = project.request;
+    if (district === 'market') city.structuralDamage.market = 0;
+    else if (district === 'unique') city.structuralDamage.industry = 0;
+    else delete city.structuralDamage.districts[district];
+  }
   development.project = null;
   return project;
 }

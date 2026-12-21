@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { createBattle, withdrawBattleSide } from './battle';
 import { declareWar, diplomaticStatus, vassalageBetween } from './diplomacy';
 import { actRealm, createRealm, forecastRealmIncome, realmOccupationDecision, realmOccupationLoot, realmRestorationCandidates } from './realm';
 import { transferRealmCity } from './realm-combat';
@@ -7,7 +8,7 @@ import { realmDynastyView } from './realm-dynasty';
 import { realmCommunityId } from './realm-faction-identity';
 import { province } from './realm-land';
 import type { RealmAction, RealmState } from './realm-model';
-import { realmCityPopulation } from './realm-tax';
+import { cityTaxLoyalty, realmCityDamage, realmCityPopulation } from './realm-tax';
 
 const cityId = 'P28';
 const defender = 7;
@@ -41,14 +42,19 @@ it('preserves a surrender decision across saves and ends the war without destroy
   const { state, action, side } = siegeFixture();
   const before = realmDynastyView(state, defender, defender)!.ruler;
   const taken = act(state, action);
-  expect(city(taken).owner).toBe(defender);
+  expect(city(taken).owner).toBe(side);
   const offer = realmOccupationDecision(taken)!;
-  expect(offer).toMatchObject({ cityId, faction: side, defender, canVassalize: true, restoreFactions: [] });
+  expect(offer).toMatchObject({ cityId, faction: side, defender, secured: true, canVassalize: true, restoreFactions: [] });
   expect(realmOccupationDecision(taken, 8)).toBeUndefined();
   expect(actRealm(taken, { type: 'end-turn' }).state).toBe(taken);
   expect(actRealm(taken, { type: 'resolve-occupation', id: 'expired', choice: 'vassalize' }).state).toBe(taken);
   const restored = JSON.parse(JSON.stringify(taken)) as RealmState;
+  const legacy = JSON.parse(JSON.stringify(taken)) as RealmState;
+  delete legacy.occupation!.secured;
+  delete legacy.occupation!.cause;
+  city(legacy).owner = defender;
   const vassal = act(restored, { type: 'resolve-occupation', id: offer.id, choice: 'vassalize' });
+  expect(act(legacy, { type: 'resolve-occupation', id: offer.id, choice: 'vassalize' })).toEqual(vassal);
   expect(vassal.occupation).toBeUndefined();
   expect(city(vassal).owner).toBe(defender);
   expect(vassal.factions.find(({ id }) => id === defender)?.eliminated).toBe(false);
@@ -67,7 +73,7 @@ it('annexes the last province and can restore the historical faction without rev
   expect(city(annexed).owner).toBe(side);
   expect(city(annexed).historicalOwners).toContain(defender);
   expect(annexed.log).toContainEqual(expect.objectContaining({ type: 'capture', faction: side, provinceId: cityId,
-    capture: { from: defender, to: side, cause: 'assault' }, text: expect.stringContaining('взяла провинцию') }));
+    capture: { from: defender, to: side, cause: 'unopposed' }, text: expect.stringContaining('без боя') }));
   expect(city(annexed).conqueredRound).toBe(annexed.round);
   expect(annexed.factions.find(({ id }) => id === defender)?.eliminated).toBe(true);
   expect(annexed.fleets.some(({ faction }) => faction === defender)).toBe(false);
@@ -109,6 +115,7 @@ it('offers occupation on an ordinary province and pays the quoted loot once whil
   defended.owner = null;
   const waiting = act(state, action);
   const choice = realmOccupationDecision(waiting)!;
+  expect(city(waiting).owner).toBe(side);
   expect(choice).toMatchObject({ canVassalize: false, canPlunder: true, restoreFactions: [] });
   expect(realmOccupationLoot(waiting, 'P02')).toBeUndefined();
   const quote = realmOccupationLoot(waiting, cityId)!;
@@ -116,11 +123,14 @@ it('offers occupation on an ordinary province and pays the quoted loot once whil
   const plunder = act(waiting, { type: 'resolve-occupation', id: choice.id, choice: 'plunder' });
   const fund = (result: RealmState) => result.factions.find(({ id }) => id === side)!;
   expect(city(annex).owner).toBe(side);
+  expect(city(annex).loyalty).toBe(cityTaxLoyalty(defended));
+  expect(realmCityDamage(city(annex))).toEqual(realmCityDamage(defended));
   expect(city(annex).loyalty).toBeGreaterThan(quote.loyalty);
   expect(city(plunder).owner).toBe(side);
   expect(city(plunder).loyalty).toBe(quote.loyalty);
   expect(city(plunder).plunderedRound).toBe(plunder.round);
   expect(city(plunder).unrest).toBe(45);
+  expect(realmCityDamage(city(plunder))).toMatchObject({ port: expect.any(Number), walls: expect.any(Number) });
   expect(realmCityPopulation(city(annex)) - realmCityPopulation(city(plunder))).toBe(quote.populationLoss);
   expect(cityDevelopment(city(annex)).level - cityDevelopment(city(plunder)).level).toBe(quote.developmentLevels);
   expect(city(annex).gate - city(plunder).gate).toBe(quote.gateDamage);
@@ -131,6 +141,42 @@ it('offers occupation on an ordinary province and pays the quoted loot once whil
   }
   expect(forecastRealmIncome(plunder, side).reserves).toBeLessThan(forecastRealmIncome(annex, side).reserves);
   expect(actRealm(plunder, { type: 'resolve-occupation', id: choice.id, choice: 'plunder' }).state).toBe(plunder);
+});
+
+it('secures a defended city on victory, then applies the occupation policy without a second battle', () => {
+  const { state, action, side } = siegeFixture();
+  const before = city(state);
+  before.loyalty = 84;
+  before.garrison = [{ id: 'defending-watch', kind: 'P', strength: 40 }];
+  const encounter = act(state, action);
+  const fight = act(encounter, { type: 'answer-battle', choice: 'manual' });
+  if (fight.pending?.kind !== 'land') throw new Error('Expected an assault.');
+  const battle = createBattle(fight.pending.battle);
+  battle.gateStrength = 50;
+  withdrawBattleSide(battle, 'defender');
+  const won = act(fight, { type: 'apply-land-battle', battle });
+  expect(won.pending).toBeNull();
+  expect(won.report).toMatchObject({ winner: side, cityId });
+  expect(city(won)).toMatchObject({ owner: side, gate: 50, loyalty: 84 });
+  expect(won.factions.find(({ id }) => id === defender)?.eliminated).toBe(false);
+  expect(won.occupation).toMatchObject({ cause: 'assault', secured: true });
+  const decision = { type: 'resolve-occupation', id: won.occupation!.id, choice: 'annex' } as const;
+  expect(actRealm(won, decision).state).toBe(won);
+  const occupied = act(act(won, { type: 'dismiss-report' }), decision);
+  expect(occupied.pending).toBeNull();
+  expect(city(occupied)).toMatchObject({ owner: side, gate: 50, loyalty: 84, armyId: action.armyId });
+  expect(occupied.log.filter(({ capture }) => capture?.to === side && capture.from === defender)).toHaveLength(1);
+});
+
+it('secures a surrendered siege objective without opening a tactical battle', () => {
+  const { state, action, side } = siegeFixture();
+  const sieged = act(state, { ...action, type: 'siege' });
+  sieged.armies.find(({ id }) => id === action.armyId)!.movement = 100;
+  const occupied = act(sieged, action);
+  expect(occupied.pending).toBeNull();
+  expect(occupied.report).toBeNull();
+  expect(city(occupied).owner).toBe(side);
+  expect(occupied.occupation).toMatchObject({ cause: 'surrender', secured: true });
 });
 
 it('allows a cash-strapped bot to plunder on conquest, with no second payout from already plundered land', () => {

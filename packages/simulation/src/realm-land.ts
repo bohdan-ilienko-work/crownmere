@@ -15,6 +15,7 @@ import { realmCitiesIntel } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
 import { realmArmyOnLand } from './realm-model';
 import type { RealmArmy, RealmCity, RealmLandEncounter, RealmMarchPlan, RealmState, RealmUnit } from './realm-model';
+import { realmCityDamage } from './realm-tax';
 import { wallSegmentDistance } from './settlement-fortifications';
 import { planSettlement, tacticalSettlementTerrain } from './settlement-plan';
 import { planTacticalCamp, tacticalCampContains, whiteBraidCampCity } from './tactical-camp';
@@ -653,7 +654,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
       ...(aiTemperaments ? { aiTemperaments } : {}),
       ...(state.tutorial ? {} : { moraleRules: 'witness', naturalRelief: true }),
       ...(!state.tutorial && mode !== 'assault' ? { fieldCamp: 'populated' } : {}),
-      ...(settlement ? { settlement } : {}),
+      ...(settlement && city ? { settlement, settlementDamage: realmCityDamage(city) } : {}),
     };
     if (mode === 'assault' && city) {
       const scale = atlas.coordinates.tacticalUnitsPerStep;

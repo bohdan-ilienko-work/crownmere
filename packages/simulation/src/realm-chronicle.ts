@@ -11,6 +11,8 @@ export function realmCaptureHeadline(city: string, { to, cause }: Pick<NonNullab
   if (cause === 'restoration') return `В провинции «${city}» восстановлена держава «${name(to)}».`;
   if (cause === 'bribery') return `Провинция «${city}» перешла к державе «${name(to)}» после подкупа.`;
   if (cause === 'assault') return `Держава «${name(to)}» взяла провинцию «${city}» штурмом.`;
+  if (cause === 'surrender') return `Держава «${name(to)}» заняла провинцию «${city}» после сдачи гарнизона.`;
+  if (cause === 'unopposed') return `Держава «${name(to)}» заняла провинцию «${city}» без боя.`;
   return `Провинция «${city}» перешла под власть державы «${name(to)}».`;
 }
 

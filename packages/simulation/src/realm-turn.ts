@@ -59,6 +59,30 @@ function innerGateOf(city: RealmCity) {
   return innerGates.get(key);
 }
 
+function cityFieldDefenders(state: RealmState, city: RealmCity) {
+  return state.armies.find((army) => army.id === city.armyId && army.faction === city.owner
+    && army.cityId === city.id && realmArmyOnLand(army));
+}
+
+export function realmCityCanEnterWithoutBattle(state: RealmState, city: RealmCity): boolean {
+  return !city.garrison.some(({ strength }) => strength > 0)
+    && !cityFieldDefenders(state, city)?.units.some(({ strength }) => strength > 0);
+}
+
+function exhaustCityDefenders(state: RealmState, city: RealmCity, blockaded: boolean) {
+  const garrisonLoss = blockaded ? 30 : 25;
+  for (const unit of city.garrison) {
+    unit.strength = Math.max(0, unit.strength - garrisonLoss);
+    if (!unit.strength) delete unit.battles;
+  }
+  const army = cityFieldDefenders(state, city);
+  if (!army) return;
+  const armyLoss = blockaded ? 25 : 20;
+  for (const unit of army.units) unit.strength = Math.max(0, unit.strength - armyLoss);
+  army.units = army.units.filter(({ strength }) => strength > 0);
+  if (!army.units.length) removeRealmArmy(state, army);
+}
+
 export function nextRealmId(state: RealmState, prefix: string): string {
   return `${prefix}-${state.serial++}`;
 }
@@ -454,8 +478,8 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
     const localReadiness = region ? realmProvinceEffectValue(state, faction.id, region, 'army-movement') : 0;
     army.movement = realmArmyMarchBudget(faction.id) + consumeRealmArmyMovementAdjustment(state, army, faction.turns) + localReadiness;
     army.retreated = false;
-    const city = state.cities.find(({ id }) => id === army.siegeCityId);
-    if (!city) continue;
+    const city = state.cities.find(({ id, siegeArmyId }) => id === army.siegeCityId && siegeArmyId === army.id);
+    if (!city || !atWar(state, army.faction, city.owner)) continue;
     const blockaded = state.blockades.some(({ portId, fleetId }) => portId === city.id
       && state.fleets.some((fleet) => !fleet.held && fleet.id === fleetId && fleet.faction === faction.id));
     const resistance = cityFortification(city).siegeResistance + factionTraditionBonus(city.owner, 'siege-resistance');
@@ -463,16 +487,21 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
     const capacity = cityGateCapacity(city);
     // Once the outer gate is half ruined, siege crews can reach the inner gate.
     const innerDamage = Math.max(0, damage - Math.max(0, city.gate - capacity / 2));
+    const inner = !state.tutorial && innerDamage > 0 ? innerGateOf(city) : undefined;
+    const exhaustedGates = city.gate === 0 && (!inner || (city.flankGateDamage?.[inner.id] ?? 0) >= inner.capacity);
     city.gate = Math.max(0, city.gate - damage);
-    const inner = innerDamage > 0 && !state.tutorial && innerGateOf(city);
     let status = `${province(city.id).name} · ворота ${city.gate} / ${capacity}`;
     if (inner) {
       const losses = city.flankGateDamage ??= {};
       losses[inner.id] = Math.min(inner.capacity, (losses[inner.id] ?? 0) + innerDamage);
       status += ` · ворота цитадели ${inner.capacity - losses[inner.id]} / ${inner.capacity}`;
     }
+    if (!state.tutorial && exhaustedGates && !realmCityCanEnterWithoutBattle(state, city)) {
+      exhaustCityDefenders(state, city, blockaded);
+      status += realmCityCanEnterWithoutBattle(state, city) ? ' · защитники сдались.' : ' · силы защитников истощаются.';
+    }
     noteRealm(state, 'siege', status, faction.id,
-      realmEventWitnesses(state, province(city.id).gate, faction.id, city.owner));
+      realmEventWitnesses(state, province(city.id).gate, faction.id, city.owner), undefined, { provinceId: city.id });
   }
   for (const fleet of state.fleets.filter((fleet) => fleet.faction === faction.id)) {
     if (fleet.held) relocateRealmPortFleet(state, fleet);

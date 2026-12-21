@@ -44,7 +44,7 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     });
     return markers;
   }
-  const { settlement, naturalRelief, fieldCamp } = combat.state.spec;
+  const { settlement, settlementDamage, naturalRelief, fieldCamp } = combat.state.spec;
   const terrain = tacticalSettlementTerrain(location.field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate, naturalRelief, fieldCamp });
   const siege = battleSiegeSites(combat.state);
   const markers: BoardMarker[] = combat.state.units.filter((unit) => unit.strength > 0 && (unit.morale > 0 || unit.routed)
@@ -56,7 +56,7 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed, ...battleUnitWallView(combat.state, unit, terrain),
   }));
   markers.push(...battleStructureMarkers(combat.state, location), ...alliedBattleAnnotations(combat.state, location, terrain),
-    ...battleSettlementMarkers(settlement, siege.length > 0 || combat.state.gateStrength === 0));
+    ...battleSettlementMarkers(settlement, siege.length > 0 || combat.state.gateStrength === 0, settlementDamage));
   if (siege.length) markers.push(...siegeSiteMarkers(siege.filter(({ kind }) => kind !== "wall"), location.field));
   else if (location.gate) markers.push({
     id: "replay-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: combat.state.gateStrength,
@@ -73,6 +73,7 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
   const field = location.field;
   const gate = location.gate?.point;
   const settlement = opening.kind === "land" ? opening.state.spec.settlement : undefined;
+  const settlementDamage = opening.kind === "land" ? opening.state.spec.settlementDamage : undefined;
   const naturalRelief = opening.kind === "land" ? opening.state.spec.naturalRelief : undefined;
   const fieldCamp = opening.kind === "land" ? opening.state.spec.fieldCamp : undefined;
   const cursor = useMemo(() => {
@@ -133,7 +134,7 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
       <div className="battle-replay-board">
         <Board mode="battle" center={reliefView?.center ?? tacticalToWorld(center, field)} cameraKey={reliefView?.key}
           bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
-          markers={replayMarkers(current, location)} settlement={settlement}
+          markers={replayMarkers(current, location)} settlement={settlement} settlementDamage={settlementDamage}
           wallSectionStrengths={current.kind === "land" ? current.state.wallSectionStrengths : undefined}
           towerStrengths={current.kind === "land" ? current.state.towerStrengths : undefined}
           naturalRelief={naturalRelief} fieldCamp={fieldCamp} paused={!playing || reducedMotion}

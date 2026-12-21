@@ -26,7 +26,7 @@ function OutcomeOption({ selected, icon, faction, label, description, onSelect }
 }
 
 function ConquestChoices({ decision, realm, session }: { decision: Occupation; realm: RealmState; session: RealmSession }) {
-  const [picked, setPicked] = useState<Outcome>();
+  const [picked, setPicked] = useState<Outcome>({ choice: "annex" });
   const { cityId, defender, faction } = decision;
   const restore = picked?.choice === "restore" ? picked.subject : undefined;
   const subject = restore ?? (picked?.choice === "vassalize" ? defender : faction);
@@ -42,27 +42,28 @@ function ConquestChoices({ decision, realm, session }: { decision: Occupation; r
     loot.dockDamage ? `состояние порта −${loot.dockDamage}` : "",
     loot.populationLoss ? `население −${loot.populationLoss}` : "",
   ].filter(Boolean).join(" · ");
-  return <Dialog title="Судьба завоёванной провинции" wide blocked footer={<div className="conquest-footer">
+  return <Dialog title={decision.secured ? "Город взят" : "Судьба завоёванной провинции"} wide blocked footer={<div className="conquest-footer">
     {session.notice && <small role="status">{session.notice}</small>}
-    <Button primary disabled={!picked} onClick={() => {
-      if (picked) session.send({ type: "resolve-occupation", id: decision.id, ...picked });
-    }}><Icon name="check" /> Утвердить решение</Button>
+    <Button primary onClick={() => session.send({ type: "resolve-occupation", id: decision.id, ...picked })}>
+      <Icon name="check" /> Утвердить решение
+    </Button>
   </div>}>
     <article className="conquest-decision campaign-artwork-layout">
-      <CampaignArtwork scene={!picked || picked.choice === "annex" || picked.choice === "plunder" ? "siege" : "council"}
+      <CampaignArtwork scene={picked.choice === "annex" || picked.choice === "plunder" ? "siege" : "council"}
         faction={subject} variant="panel" />
       <div>
         <h3>{provinceName(cityId)}</h3>
         <div className="conquest-options" role="group" aria-label="Решение о провинции">
-          <OutcomeOption selected={picked?.choice === "annex"} icon="city" faction={faction} label="Присоединить провинцию"
-            description="Провинция перейдёт под ваше прямое управление." onSelect={() => setPicked({ choice: "annex" })} />
-          {loot && <OutcomeOption selected={picked?.choice === "plunder"} icon="sword" faction={faction} label="Разграбить провинцию"
-            description={<>Присоединить и забрать добычу. {spoils}
-              {picked?.choice === "plunder" && damage && <span className="conquest-plunder-preview">{damage}</span>}</>}
+          <OutcomeOption selected={picked?.choice === "annex"} icon="city" faction={faction} label="Занять без разграбления"
+            description="Оставить город под своим управлением. Сохранить кварталы, население и текущую лояльность."
+            onSelect={() => setPicked({ choice: "annex" })} />
+          {loot && <OutcomeOption selected={picked?.choice === "plunder"} icon="sword" faction={faction} label="Разграбить и занять"
+            description={<>Забрать добычу. {spoils}
+              {damage && <span className="conquest-plunder-preview">{damage}</span>}</>}
             onSelect={() => setPicked({ choice: "plunder" })} />}
           {decision.canVassalize && defender !== null && <OutcomeOption selected={picked?.choice === "vassalize"} icon="guard" faction={defender}
-            label={`Принять капитуляцию державы «${factionName(defender)}»`}
-            description="Соперник сохранит провинцию, прекратит войну с вами и станет вашим вассалом."
+            label={`Сделать державу «${factionName(defender)}» вассалом`}
+            description="Передать город вассалу и закончить войну."
             onSelect={() => setPicked({ choice: "vassalize" })} />}
           {decision.restoreFactions.map((id) => <OutcomeOption key={id} selected={restore === id} icon="flag"
             faction={id} label={`Восстановить державу «${factionName(id)}»`}
