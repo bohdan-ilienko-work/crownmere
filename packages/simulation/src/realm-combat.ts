@@ -166,6 +166,19 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
         damage[id] = Math.min(100, (damage[id] ?? 0) + loss);
       }
     }
+    for (const [targets, strengths] of [
+      [pending.battle.siege?.sections, battle.wallSectionStrengths],
+      [pending.battle.siege?.towers, battle.towerStrengths],
+    ] as const) {
+      for (const { id, strength, capacity } of targets ?? []) {
+        const remaining = strengths?.[id] ?? strength;
+        const loss = Number.isFinite(remaining) ? Math.min(strength, Math.max(0, strength - remaining)) : 0;
+        if (loss > 0) {
+          const damage = city.fortificationDamage ??= {};
+          damage[id] = Math.min(capacity ?? strength, (damage[id] ?? 0) + loss);
+        }
+      }
+    }
     city.garrison = city.garrison.map((unit) => {
       if (!deployed.has(unit.id)) return unit;
       const guard = { ...unit, strength: after(unit) };

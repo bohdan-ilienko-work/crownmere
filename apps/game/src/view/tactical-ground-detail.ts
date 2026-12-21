@@ -3,7 +3,8 @@ import { distance, isWithin, offset, rng, tint, type BoardBounds, type Surface }
 
 type Vertex = readonly [x: number, y: number, height: number];
 type FieldSlice = { along: number; middle: number; halfWidth: number };
-type Cultivation = { center: Point; angle: number; rows: number; slices: FieldSlice[]; reach: number };
+type GroundPatch = { center: Point; reach: number };
+type Cultivation = GroundPatch & { angle: number; rows: number; slices: FieldSlice[] };
 
 const fieldPalettes = [
   { soil: '#9E8967', furrow: '#807254', crop: '#AAA169', edge: '#8B8D62' },
@@ -106,12 +107,13 @@ function drawCultivation(surface: Surface, field: Cultivation, noise: () => numb
       const width = 1.76 / field.rows;
       const furrow = start + width * (0.26 + noise() * 0.11);
       band(start, furrow, groundClearance, palette.furrow, exposure + noise() * 0.03);
-      band(furrow, start + width, groundClearance + 0.005, cropRows ? palette.crop : palette.soil, exposure + noise() * 0.07);
+      band(furrow, start + width, groundClearance, cropRows ? palette.crop : palette.soil, exposure + noise() * 0.07);
     }
   }
 }
 
-function drawMeadow(surface: Surface, center: Point, clear: (point: Point) => boolean, noise: () => number) {
+function drawMeadow(surface: Surface, center: Point, clear: (point: Point) => boolean, noise: () => number,
+  meadows: GroundPatch[]) {
   const size = 1.5 + noise() * 3.8;
   const angle = noise() * Math.PI;
   const ring = Array.from({ length: 7 }, (_, index) => {
@@ -119,14 +121,15 @@ function drawMeadow(surface: Surface, center: Point, clear: (point: Point) => bo
     const reach = 0.69 + noise() * 0.38;
     return offset(center, size * reach * Math.cos(bearing), size * reach * Math.sin(bearing) * 0.64, angle);
   });
-  if (!ring.every(clear)) return false;
+  const reach = Math.max(...ring.map((point) => distance(center, point)));
+  if (!ring.every(clear) || meadows.some((patch) => distance(center, patch.center) < reach + patch.reach)) return;
   const tones = meadowPalettes[Math.floor(noise() * meadowPalettes.length)];
   for (let index = 0; index < ring.length; index++) {
     const shade = tint(tones[index % tones.length], 0.97 + noise() * 0.035);
     surface.triangle(vertex(center, groundClearance - 0.007), vertex(ring[index], groundClearance - 0.007),
       vertex(ring[(index + 1) % ring.length], groundClearance - 0.007), shade);
   }
-  return true;
+  meadows.push({ center, reach });
 }
 
 function crossingsNear(bounds: BoardBounds) {
@@ -165,15 +168,15 @@ export function drawTacticalGroundDetails(surface: Surface, bounds: BoardBounds,
     }
   }
 
-  let painted = 0;
+  const meadows: GroundPatch[] = [];
   const spacing = 8.5;
   const open = (point: Point) => clear(point) && !plots.some(({ center, reach }) => distance(center, point) < reach + 0.6);
-  for (let x = Math.floor(bounds.minX / spacing) * spacing; x < bounds.maxX && painted < 96; x += spacing) {
-    for (let y = Math.floor(bounds.minY / spacing) * spacing; y < bounds.maxY && painted < 96; y += spacing) {
+  for (let x = Math.floor(bounds.minX / spacing) * spacing; x < bounds.maxX && meadows.length < 96; x += spacing) {
+    for (let y = Math.floor(bounds.minY / spacing) * spacing; y < bounds.maxY && meadows.length < 96; y += spacing) {
       const noise = rng(Math.round(x * 38171 + y * 5381 + 29));
       const center: Point = [x + noise() * spacing, y + noise() * spacing];
       const bands = (Math.sin(x * 0.037 + y * 0.052) + 1) * 0.21;
-      if (noise() < 0.14 + bands && open(center) && drawMeadow(surface, center, open, noise)) painted++;
+      if (noise() < 0.14 + bands && open(center)) drawMeadow(surface, center, open, noise, meadows);
     }
   }
   return (point: Point) => plots.some((field) => plantedAt(field, point));

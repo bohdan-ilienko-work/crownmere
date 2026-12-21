@@ -560,6 +560,10 @@ export function advanceCityProject(city: RealmCity, blockaded = city.marineBlock
   project.remainingTurns = Math.max(0, project.remainingTurns - progress);
   if (project.remainingTurns > 0) return undefined;
   applyCityProjectResult(city, project);
+  if (project.request.kind === 'level'
+    || ((project.request.kind === 'district' || project.request.kind === 'demolish') && project.request.district === 'walls')) {
+    delete city.fortificationDamage;
+  }
   if (project.request.kind === 'demolish' && project.request.district === 'walls') {
     city.garrison.length = Math.min(city.garrison.length, cityGuardKinds(city.id, development).length);
     delete city.flankGateDamage;

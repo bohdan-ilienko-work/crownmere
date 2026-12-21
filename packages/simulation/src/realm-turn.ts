@@ -413,12 +413,14 @@ function repairCity(state: RealmState, city: RealmCity) {
   const bonus = city.owner === null ? 0 : realmProvinceEffectValue(state, city.owner, city.id, 'gate-repair');
   const repair = Math.max(0, cityFortification(city).repair + bonus + factionTraditionBonus(city.owner, 'gate-repair'));
   city.gate = Math.min(cityGateCapacity(city), city.gate + repair);
-  if (city.flankGateDamage) {
-    for (const [id, damage] of Object.entries(city.flankGateDamage)) {
-      if (damage > repair) city.flankGateDamage[id] = damage - repair;
-      else delete city.flankGateDamage[id];
+  for (const key of ['flankGateDamage', 'fortificationDamage'] as const) {
+    const damageBySection = city[key];
+    if (!damageBySection) continue;
+    for (const [id, damage] of Object.entries(damageBySection)) {
+      if (damage > repair) damageBySection[id] = damage - repair;
+      else delete damageBySection[id];
     }
-    if (!Object.keys(city.flankGateDamage).length) delete city.flankGateDamage;
+    if (!Object.keys(damageBySection).length) delete city[key];
   }
   const { hunger, weather } = cityProvision(city);
   const care = city.owner === null ? 0 : realmProvinceEffectValue(state, city.owner, city.id, 'garrison-recovery');

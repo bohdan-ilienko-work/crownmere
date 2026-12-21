@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { autoResolveBattle, battleGateStrength, createBattle, deployBattleUnit, issueBattleOrder, stepBattle } from './battle';
+import { autoResolveBattle, BATTLE_TICK_MS, battleGateStrength, createBattle, deployBattleUnit, issueBattleOrder, stepBattle } from './battle';
 import type { BattlePoint, BattleState, BattleTerrain, BattleUnitSpec } from './battle';
 import { createBattleReplay, stepBattleReplay } from './battle-replay';
 import { add, distance, insideBattleCourt, scale } from './battle-navigation';
@@ -146,14 +146,16 @@ it('clears both Palace defenses when a ram and six formations advance together',
   const remote = positions.find((point) => Number.isFinite(terrain.costAt(point)) && distance(point, gate.courtyard) > 100)!;
   const guard = encounter.battle.units.find(({ side, kind }) => side === 'defender' && kind === 'P')!;
   const attackers = encounter.battle.units.filter(({ side }) => side === 'attacker');
-  const spec = { ...encounter.battle, units: [...attackers, { ...guard, position: remote }] };
+  // Isolate both gate approaches from the alternate routes opened by artillery.
+  const spec = { ...encounter.battle, siege: { ...encounter.battle.siege!, sections: undefined },
+    units: [...attackers, { ...guard, position: remote }] };
   const opening = createBattle(spec);
   const played = createBattle(spec);
   const inside = new Set<string>();
   let orderedInnerGate = false;
   const innerGate = 'gate-inner-front';
   expect(battleGateStrength(played, innerGate)).toBeGreaterThan(0);
-  for (let tick = 0; tick < 2600 && !played.result; tick++) {
+  for (let tick = 0; tick <= 240_000 / BATTLE_TICK_MS && !played.result; tick++) {
     if (!played.gateStrength && !orderedInnerGate) {
       orderedInnerGate = issueBattleOrder(played, 'siege-6', { type: 'gate', gateId: innerGate }, terrain);
     }

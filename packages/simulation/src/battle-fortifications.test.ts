@@ -1,0 +1,120 @@
+import { expect, it } from 'vitest'
+import { battleSiegeTowerStrength, battleWallSectionOpenAt, battleWallSectionStrength, createBattle,
+  deployBattleWallUnit, issueBattleOrder, stepBattle, withdrawBattleSide } from './battle'
+import type { BattleSpec, BattleState, BattleTerrain, BattleWallSegment } from './battle'
+import { battleTravelCost, crossesWall, findBattleRoute } from './battle-navigation'
+import { createBattleReplay, stepBattleReplay } from './battle-replay'
+
+const outer: BattleWallSegment[] = [
+  { id: 'front', from: [80, 40], to: [80, 230], inward: [1, 0], layer: 'outer', height: 5 },
+  { id: 'south', from: [80, 230], to: [242, 230], inward: [0, -1], layer: 'outer', height: 5 },
+  { id: 'east', from: [242, 230], to: [242, 40], inward: [-1, 0], layer: 'outer', height: 5 },
+  { id: 'north', from: [242, 40], to: [80, 40], inward: [0, 1], layer: 'outer', height: 5 },
+]
+const inner: BattleWallSegment[] = [
+  { id: 'keep-front', from: [145, 90], to: [145, 188], inward: [1, 0], layer: 'inner', height: 8 },
+  { id: 'keep-south', from: [145, 188], to: [216, 188], inward: [0, -1], layer: 'inner', height: 8 },
+  { id: 'keep-east', from: [216, 188], to: [216, 90], inward: [-1, 0], layer: 'inner', height: 8 },
+  { id: 'keep-north', from: [216, 90], to: [145, 90], inward: [0, 1], layer: 'inner', height: 8 },
+]
+const specification: BattleSpec = {
+  id: 'sectioned-siege', kind: 'assault', size: [288, 256], approach: [1, 0],
+  gate: { position: [80, 142], courtyard: [178, 142], strength: 100, openingWidth: 12 },
+  units: [
+    { id: 'ballista', side: 'attacker', kind: 'BAL', strength: 100, position: [37, 58] },
+    { id: 'spears', side: 'attacker', kind: 'P', strength: 100, position: [33, 75] },
+    { id: 'wall-archer', side: 'defender', kind: 'B', strength: 100, position: [101, 57] },
+    { id: 'reserve', side: 'defender', kind: 'P', strength: 100, position: [187, 143] },
+  ],
+  siege: {
+    walls: [...outer, ...inner],
+    entries: [
+      { id: 'gate-front', kind: 'gate', wall: 'front', wallId: 'front', position: [80, 142], outside: [73, 142], inside: [87, 142],
+        approach: [[73, 142]], openingWidth: 12, strength: 100 },
+      { id: 'inner-gate', kind: 'gate', wall: 'front', wallId: 'keep-front', position: [145, 142], outside: [138, 142], inside: [152, 142],
+        approach: [[138, 142]], openingWidth: 10, strength: 100 },
+    ],
+    wallPositions: [{ id: 'parapet', wall: 'front', wallId: 'front', position: [82, 57], access: [91, 57], elevation: 5 }],
+    sections: [
+      ...[52, 64, 76, 88, 100, 112, 124, 154, 166, 178, 190, 202].map((z, i) => ({
+        id: `panel-${i}`, wallId: 'front', from: [80, z] as const, to: [80, z + 10] as const,
+        strength: i === 0 ? 24 : 70, capacity: 70,
+      })),
+      { id: 'keep-panel', wallId: 'keep-front', from: [145, 108], to: [145, 120], strength: 90 },
+    ],
+    towers: [{ id: 'flank-tower', layer: 'outer', position: [80, 44], radius: 5, strength: 16, capacity: 80 }],
+  },
+}
+const plain: BattleTerrain = { costAt: () => 1 }
+
+function advanceClashes(state: BattleState, count: number, terrain = plain): void {
+  for (let tick = 0; tick < count * 40; tick++) stepBattle(state, terrain, [])
+}
+
+it('opens only the exact attacked curtain interval and clears the affected wall post', () => {
+  const state = createBattle(specification)
+  const outside = [44, 57] as const
+  const inside = [106, 57] as const
+  expect(state.spec.siege!.sections!.filter(({ wallId }) => wallId === 'front')).toHaveLength(12)
+  expect(deployBattleWallUnit(state, 'wall-archer', 'parapet', plain)).toBe(true)
+  expect(findBattleRoute(state, outside, inside, plain)).toBeNull()
+  expect(issueBattleOrder(state, 'spears', { type: 'wall-section', sectionId: 'panel-0' }, plain)).toBe(false)
+  expect(issueBattleOrder(state, 'ballista', { type: 'wall-section', sectionId: 'panel-0' }, plain)).toBe(true)
+  advanceClashes(state, 1)
+  expect(battleWallSectionStrength(state, 'panel-0')).toBe(8)
+  expect(crossesWall(state, outside, inside)).toBe(true)
+  advanceClashes(state, 1)
+  expect(battleWallSectionStrength(state, 'panel-0')).toBe(0)
+  expect(battleWallSectionStrength(state, 'panel-1')).toBe(70)
+  expect(battleWallSectionStrength(state, 'keep-panel')).toBe(90)
+  expect(battleSiegeTowerStrength(state, 'flank-tower')).toBe(16)
+  expect(state.gateStrength).toBe(100)
+  expect(state.gateStrengths?.['inner-gate']).toBe(100)
+  expect(battleWallSectionOpenAt(state, 'front', [82, 57])).toBe(true)
+  expect(battleTravelCost(state, [80, 57], plain)).toBe(1)
+  expect(battleTravelCost(state, [80, 62.01], plain)).toBe(Infinity)
+  expect(crossesWall(state, [77, 69], [83, 69])).toBe(true)
+  expect(crossesWall(state, [141, 114], [149, 114])).toBe(true)
+  expect(findBattleRoute(state, outside, inside, plain)).not.toBeNull()
+  expect(state.units.find(({ id }) => id === 'wall-archer')).toMatchObject({ position: [91, 57] })
+  expect(state.units.find(({ id }) => id === 'wall-archer')?.wallStationId).toBeUndefined()
+  expect(state.logs).toContainEqual({ type: 'wall-breach', tick: 80, sectionId: 'panel-0' })
+})
+
+it('tracks and replays tower damage independently of walls and reports ruined towers to projectile terrain', () => {
+  const seenRuins = new Set<string>()
+  const terrain: BattleTerrain = { ...plain, blocksSight: (_a, _b, destroyed) => {
+    for (const id of destroyed ?? []) seenRuins.add(id)
+    return false
+  } }
+  const state = createBattle(specification)
+  const opening = structuredClone(state)
+  expect(issueBattleOrder(state, 'ballista', { type: 'siege-tower', towerId: 'flank-tower' }, terrain)).toBe(true)
+  advanceClashes(state, 1, terrain)
+  expect(battleSiegeTowerStrength(state, 'flank-tower')).toBe(0)
+  expect(crossesWall(state, [76, 44], [84, 44])).toBe(true)
+  expect(battleWallSectionStrength(state, 'panel-0')).toBe(24)
+  expect(state.gateStrength).toBe(100)
+  expect(state.logs).toContainEqual({ type: 'tower-destroyed', tick: 40, towerId: 'flank-tower' })
+  expect(issueBattleOrder(state, 'ballista', { type: 'wall-section', sectionId: 'panel-0' }, terrain)).toBe(true)
+  advanceClashes(state, 2, terrain)
+  expect([...seenRuins]).toEqual(['flank-tower'])
+  expect(battleWallSectionStrength(state, 'panel-0')).toBe(0)
+  withdrawBattleSide(state, 'defender')
+  const replay = createBattleReplay({ kind: 'land', state: opening }, { kind: 'land', state }, terrain)!
+  while (replay.status === 'running') stepBattleReplay(replay)
+  expect(replay.status).toBe('complete')
+})
+
+it('restores already destroyed curtain sections and towers with zero strength', () => {
+  const spec = structuredClone(specification)
+  spec.siege!.sections![0].strength = 0
+  spec.siege!.towers![0].strength = 0
+  const state = createBattle(spec)
+  const loaded = JSON.parse(JSON.stringify(state)) as BattleState
+  expect(battleWallSectionStrength(loaded, 'panel-0')).toBe(0)
+  expect(battleSiegeTowerStrength(loaded, 'flank-tower')).toBe(0)
+  expect(deployBattleWallUnit(loaded, 'wall-archer', 'parapet', plain)).toBe(false)
+  expect(findBattleRoute(loaded, [38, 57], [108, 57], plain)).not.toBeNull()
+  expect(issueBattleOrder(loaded, 'ballista', { type: 'siege-tower', towerId: 'flank-tower' }, plain)).toBe(false)
+})

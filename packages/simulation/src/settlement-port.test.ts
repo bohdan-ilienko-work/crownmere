@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { atlas, battleWindow, cityCourtyard, findLandRoute, landCost, portLandingPoint, waterCost, worldContinentAt } from './atlas';
+import { atlas, battleWindow, findLandRoute, landCost, portLandingPoint, waterCost, worldContinentAt } from './atlas';
 import type { Point } from './atlas';
 import type { CityDevelopment } from './realm-development';
 import { ringContains, ringDistance } from './settlement-fortifications';
-import { planSettlementPort } from './settlement-port';
+import { planSettlement } from './settlement-plan';
 
 const coastal = atlas.provinces.filter(({ dock }) => dock !== null);
 const levels = [1, 2, 3];
@@ -25,12 +25,11 @@ describe('tactical port plans', () => {
   it('covers the 28 atlas ports and leaves inland cities without port structures', () => {
     expect(coastal).toHaveLength(28);
     for (const inland of atlas.provinces.filter(({ dock }) => !dock)) {
-      expect(planSettlementPort(inland, { id: inland.id, development: development(3) }, cityCourtyard(inland))).toBeUndefined();
+      expect(planSettlement({ id: inland.id, development: development(3) }).port).toBeUndefined();
     }
   });
 
   it.each(coastal)('$id keeps its landing, anchorage, sheds and berths legal at each level', (place) => {
-    const court = cityCourtyard(place);
     const window = battleWindow(place.gate);
     const land = { window, cityId: place.id, gateOpen: true };
     const shore = portLandingPoint(place);
@@ -43,9 +42,11 @@ describe('tactical port plans', () => {
     const shoreEdge = pier.indexOf(true);
     expect(shoreEdge, `${place.id} pier starts on land and reaches open water`).toBeGreaterThan(0);
     expect(pier.slice(shoreEdge).every(Boolean), `${place.id} pier leaves the shoreline once`).toBe(true);
-    const plans = levels.map((portLevel) => planSettlementPort(place, { id: place.id, development: development(portLevel) }, court));
-    for (const [index, port] of plans.entries()) {
+    const plans = levels.map((portLevel) => planSettlement({ id: place.id, development: development(portLevel) }));
+    for (const [index, plan] of plans.entries()) {
       const label = `${place.id} level ${levels[index]}`;
+      const port = plan.port;
+      const court = plan.fortifications?.perimeter ?? plan.court;
       expect(port, label).toBeDefined();
       if (!port) continue;
       const { dock, angle, center, lane, obstacles, boats } = port;
@@ -56,7 +57,7 @@ describe('tactical port plans', () => {
       expect(boats.length, label).toBeLessThanOrEqual(port.level);
       expect(obstacles.length, label).toBeLessThanOrEqual(port.level + Number(port.level === 3));
       if (index) {
-        const prior = plans[index - 1]!;
+        const prior = plans[index - 1].port!;
         expect(obstacles.slice(0, prior.obstacles.length)).toEqual(prior.obstacles);
         expect(boats.slice(0, prior.boats.length)).toEqual(prior.boats);
       }
@@ -84,7 +85,7 @@ describe('tactical port plans', () => {
       expect(lane, `${label} landing street`).toBeDefined();
       if (!lane) continue;
       expect(lane.centerline[0]).toEqual(shore);
-      expect(lane.centerline.at(-1)).toEqual(place.gate);
+      expect(lane.centerline.at(-1)).toEqual(plan.gate);
       expect(lane.width).toBeGreaterThan(1);
       for (let step = 1; step < lane.centerline.length; step++) {
         for (const point of samples(lane.centerline[step - 1], lane.centerline[step])) {

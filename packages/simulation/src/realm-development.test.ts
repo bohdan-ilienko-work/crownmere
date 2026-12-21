@@ -204,7 +204,8 @@ it('defends the level-six palace against a starting army and preserves its quart
   expect(result.result?.winner).toBe('defender');
   const unfortified = autoResolveBattle({ ...assault.battle, gate: { ...assault.battle.gate!, damageResistance: 0 } }, terrain);
   const opening = (battle: typeof result) => battle.logs.find(({ type }) => type === 'gate-open')?.tick ?? Infinity;
-  expect(opening(result)).toBeGreaterThan(opening(unfortified));
+  if (!result.gateStrength && !unfortified.gateStrength) expect(opening(result)).toBeGreaterThan(opening(unfortified));
+  else expect(result.gateStrength).toBeGreaterThan(unfortified.gateStrength);
   const veterans = ['H', 'H', 'P', 'H', 'B', 'B', 'R', 'S'] as const;
   const reinforced = { ...starter, units: veterans.map((kind, index) => ({ id: `veteran-${index}`, kind, strength: 100 })) };
   const districts = { ...cityDevelopment(city).districts };
@@ -246,7 +247,7 @@ it('normalizes old saves without moving provinces or unlocking scripted tutorial
   expect(tutorial.cities.every(({ development }) => !development)).toBe(true);
 });
 
-it('preserves a separately breached flank across a failed assault, a save and the next repair', () => {
+it('preserves separate gate and wall damage across a failed assault, a save and the next repair', () => {
   let state = createRealm({ player: 1, opponents: [4] });
   const place = province(imperialCapitalId);
   const road = atlas.roads.find(({ to }) => to === place.id)!;
@@ -256,12 +257,14 @@ it('preserves a separately breached flank across a failed assault, a save and th
   const encounter = prepareRealmLandBattle(state, 'failed-flank', army, 'assault', undefined, city())!;
   const battle = createBattle(encounter.battle);
   const [damaged, untouched] = battle.spec.siege!.entries.filter(({ kind, id }) => kind === 'gate' && id !== BATTLE_FRONT_GATE);
+  const [breached, unwounded] = battle.spec.siege!.sections!;
   expect(battleGateStrength(battle)).toBe(12);
   expect(battleGateStrength(battle, damaged.id)).toBeGreaterThan(60);
   expect(battleGateStrength(battle, untouched.id)).toBeGreaterThan(60);
   expect(damaged.capacity).toBe(damaged.strength);
   expect(damaged.capacity).toBeLessThan(100);
   battle.gateStrengths![damaged.id] = 0;
+  battle.wallSectionStrengths![breached.id] = 0;
   battle.gateStrength = 7;
   withdrawBattleSide(battle, 'attacker');
   state.pending = { ...encounter, phase: 'manual' };
@@ -269,14 +272,17 @@ it('preserves a separately breached flank across a failed assault, a save and th
   state = act(state, { type: 'apply-land-battle', battle });
   expect(city()).toMatchObject({ gate: 7, flankGateDamage: { [damaged.id]: damaged.strength } });
   expect(city().flankGateDamage?.[untouched.id]).toBeUndefined();
+  expect(city().fortificationDamage).toEqual({ [breached.id]: breached.capacity });
   state = JSON.parse(JSON.stringify(state)) as RealmState;
   const retry = () => createBattle(prepareRealmLandBattle(state, 'retry-flank', army, 'assault', undefined, city())!.battle);
   expect(battleGateStrength(retry(), damaged.id)).toBe(0);
   expect(retry().spec.siege!.entries.find(({ id }) => id === damaged.id)?.capacity).toBe(damaged.capacity);
   expect(battleGateStrength(retry(), untouched.id)).toBe(untouched.strength);
+  expect(retry().wallSectionStrengths).toMatchObject({ [breached.id]: 0, [unwounded.id]: unwounded.strength });
   state = act(state, { type: 'dismiss-report' });
   state = nextOwnTurn(state, 1);
   expect(battleGateStrength(retry())).toBe(7 + cityFortification(city()).repair);
   expect(battleGateStrength(retry(), damaged.id)).toBe(cityFortification(city()).repair);
   expect(battleGateStrength(retry(), untouched.id)).toBe(untouched.strength);
+  expect(retry().wallSectionStrengths).toMatchObject({ [breached.id]: cityFortification(city()).repair, [unwounded.id]: unwounded.strength });
 });

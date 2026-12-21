@@ -1,4 +1,4 @@
-import type { BattlePoint, BattleState, BattleTerrain, BattleWall, BattleWallLayer, BattleWallSegment } from './battle'
+import type { BattlePoint, BattleState, BattleTerrain, BattleWall, BattleWallLayer, BattleWallSection, BattleWallSegment } from './battle'
 
 const GRID_SIZE = 4
 const MIN_COST = 0.7
@@ -49,6 +49,11 @@ export function battleGateStrength(state: BattleState, gateId = BATTLE_FRONT_GAT
   return entry ? state.gateStrengths?.[gateId] ?? Math.min(100, Math.max(0, entry.strength ?? state.spec.gate?.strength ?? 0)) : 0
 }
 
+export function battleWallSectionStrength(state: BattleState, sectionId: string): number {
+  return state.wallSectionStrengths?.[sectionId]
+    ?? Math.max(0, state.spec.siege?.sections?.find(({ id }) => id === sectionId)?.strength ?? 0)
+}
+
 function secondaryGateOpenAt(state: BattleState, wall: BattleWall, point: BattlePoint): boolean {
   return state.spec.siege?.entries.some((entry) => entry.kind === 'gate' && entry.id !== BATTLE_FRONT_GATE && entry.wall === wall
     && battleGateStrength(state, entry.id) === 0 && distance(point, entry.position) <= entry.openingWidth / 2 + EPSILON) ?? false
@@ -92,9 +97,42 @@ function isOnLine(line: WallLine, [x, z]: BattlePoint): boolean {
   return Math.abs((x - line.wall.from[0]) * line.normal[0] + (z - line.wall.from[1]) * line.normal[1]) <= EPSILON
 }
 
+interface SectionInterval {
+  section: BattleWallSection
+  axis: BattlePoint
+  length: number
+}
+
+const wallSections = new WeakMap<readonly BattleWallSection[], Map<string, SectionInterval[]>>()
+
+export function battleWallSectionOpenAt(state: BattleState, wallId: string | undefined, point: BattlePoint): boolean {
+  const sections = state.spec.siege?.sections
+  if (!wallId || !sections?.length) return false
+  let byWall = wallSections.get(sections)
+  if (!byWall) {
+    byWall = new Map()
+    for (const section of sections) {
+      const { from, to } = section
+      const length = distance(from, to)
+      if (length <= EPSILON) continue
+      const interval = { section, axis: direction(from, to), length }
+      const list = byWall.get(section.wallId)
+      if (list) list.push(interval)
+      else byWall.set(section.wallId, [interval])
+    }
+    wallSections.set(sections, byWall)
+  }
+  return byWall.get(wallId)?.some(({ section, axis, length }) => {
+    if ((state.wallSectionStrengths?.[section.id] ?? section.strength) > 0) return false
+    const along = dot(subtract(point, section.from), axis)
+    return along >= -EPSILON && along <= length + EPSILON
+  }) ?? false
+}
+
 function wallOpening(state: BattleState, wall: BattleWallSegment, point: BattlePoint): boolean {
-  return state.spec.siege?.entries.some((entry) => entry.kind === 'gate' && entry.wallId === wall.id
-    && battleGateStrength(state, entry.id) === 0 && distance(point, entry.position) <= entry.openingWidth / 2 + EPSILON) ?? false
+  return battleWallSectionOpenAt(state, wall.id, point)
+    || (state.spec.siege?.entries.some((entry) => entry.kind === 'gate' && entry.wallId === wall.id
+      && battleGateStrength(state, entry.id) === 0 && distance(point, entry.position) <= entry.openingWidth / 2 + EPSILON) ?? false)
 }
 
 export function insideBattleCourt(state: BattleState, point: BattlePoint, layer: BattleWallLayer = 'outer'): boolean {
@@ -289,9 +327,13 @@ function terrainGrid(state: BattleState, terrain: BattleTerrain | undefined, cle
   const openGates = state.spec.siege?.entries.filter(({ id, kind }) => kind === 'gate' && id !== BATTLE_FRONT_GATE && battleGateStrength(state, id) === 0)
     .map(({ wall, wallId, position, openingWidth }) => [wall, wallId, position, openingWidth]);
   const walls = state.spec.siege?.walls?.map(({ id, from, to }) => [id, from, to])
-  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth, state.gateStrength > 0, openGates, walls, clearance])
+  const breaches = state.spec.siege?.sections?.filter(({ id }) => battleWallSectionStrength(state, id) <= 0)
+    .map(({ wallId, from, to }) => [wallId, from, to])
+  const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth,
+    state.gateStrength > 0, openGates, walls, breaches, clearance])
   const existing = grids.get(key)
   if (existing) return existing
+  if (grids.size >= 24) grids.delete(grids.keys().next().value!)
   const grid = { columns, rows, edges: new Map<number, number>() }
   grids.set(key, grid)
   return grid

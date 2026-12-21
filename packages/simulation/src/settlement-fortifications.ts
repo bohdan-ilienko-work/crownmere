@@ -13,6 +13,15 @@ export interface SettlementWallSegment {
   inward: Point;
 }
 
+export interface SettlementWallSection {
+  id: string;
+  wallId: string;
+  from: Point;
+  to: Point;
+  strength: number;
+  damageResistance: number;
+}
+
 export interface SettlementWallRing {
   id: SettlementWallLayer;
   material?: SettlementWallMaterial;
@@ -44,6 +53,25 @@ export function wallSegmentDistance(point: Point, from: Point, to: Point): numbe
   const y = point[1] - from[1];
   const fraction = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
   return Math.hypot(x - dx * fraction, y - dy * fraction);
+}
+
+/** Subdivide each unoccupied part of a curtain, with room for a column to pass. */
+export function wallSectionSpans(length: number, reserved: readonly Point[]): Point[] {
+  const spans: Point[] = [];
+  const minimum = 2.45;
+  let start = 0;
+  for (const [left, right] of [...reserved, [length, length] as Point].sort(([a], [b]) => a - b)) {
+    const end = Math.min(left, length);
+    const width = end - start;
+    if (width >= minimum) {
+      const count = Math.min(Math.floor(width / minimum), Math.max(1, Math.round(width / 3.25)));
+      for (let index = 0; index < count; index++) {
+        spans.push([start + width * index / count, start + width * (index + 1) / count]);
+      }
+    }
+    start = Math.max(start, right);
+  }
+  return spans;
 }
 
 export function ringDistance(point: Point, ring: readonly Point[]): number {

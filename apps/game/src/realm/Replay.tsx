@@ -9,7 +9,7 @@ import { Board } from "../view/Board";
 import type { BoardMarker } from "../view/Board";
 import { alliedBattleAnnotations, battleFaction, BattleReinforcements, battleSettlementMarkers, battleStructureMarkers } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
-import { battleSiegeSites, battleUnitWallView, siegeSiteMarkers, wallRepulseNotice } from "./battleSiege";
+import { battleSiegeSites, battleUnitWallView, siegeDamageNotice, siegeSiteMarkers, wallRepulseNotice } from "./battleSiege";
 import { Button, Dialog, factionColor, factionName } from "./ui";
 import "./Replay.css";
 
@@ -121,18 +121,22 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
     : `Победа · ${factionName(result.winner === "attacker" ? location.attacker : location.defender)}`;
   const summary = cursor.status === "mismatch" ? "Повтор разошёлся с записью. Показано сохранённое состояние боя."
     : result.reason === "withdrawal" ? "Одна из сторон отступила." : outcome;
-  const repulse = current.kind === "land" && !finished ? wallRepulseNotice(current.state, location.playerSide) : undefined;
+  const siegeNotice = current.kind === "land" && !finished
+    ? wallRepulseNotice(current.state, location.playerSide) ?? siegeDamageNotice(current.state) : undefined;
   return <Dialog title="Повтор боя" onClose={onClose} wide>
     <div className="battle-replay">
       <div className="battle-replay-summary">
         <span>{location.label}</span>
-        {repulse && <span className="battle-replay-repulse" role="status">{repulse}</span>}
+        {siegeNotice && <span className="battle-replay-repulse" role="status">{siegeNotice}</span>}
         <time>{formatTick(current.state.tick)} / {formatTick(result.tick)}</time>
       </div>
       <div className="battle-replay-board">
         <Board mode="battle" center={reliefView?.center ?? tacticalToWorld(center, field)} cameraKey={reliefView?.key}
           bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
-          markers={replayMarkers(current, location)} settlement={settlement} naturalRelief={naturalRelief} fieldCamp={fieldCamp} paused={!playing || reducedMotion}
+          markers={replayMarkers(current, location)} settlement={settlement}
+          wallSectionStrengths={current.kind === "land" ? current.state.wallSectionStrengths : undefined}
+          towerStrengths={current.kind === "land" ? current.state.towerStrengths : undefined}
+          naturalRelief={naturalRelief} fieldCamp={fieldCamp} paused={!playing || reducedMotion}
           showZoomControls pickMode="none" onSelect={ignoreBoardSelection} />
         {current.kind === "land" && <BattleReinforcements state={current.state} location={location}
           onFocus={(point) => setReliefView((prior) => ({ center: tacticalToWorld(point, field), key: (prior?.key ?? 0) + 1 }))} />}

@@ -1,10 +1,47 @@
 import { atlas, type Point } from '@crownmere/simulation';
 import { distance, isWithin, offset, rng, tint, type BoardBounds, type Surface } from './geometry';
+import { settlementRoadHeight, type PavementCut } from './settlement-paving';
 
 type Road = (typeof atlas.roads)[number];
 type Station = { point: Point; travelled: number; angle: number; left: number; right: number };
-const soilHeight = 0.051;
+const soilHeight = 0.074;
 const bridges = new Map(atlas.water.tributaries.map(({ bridge }) => [bridge.onRoad, bridge]));
+const junctionDistance = 3.6;
+const junctionCell = 20;
+type RoadEdge = { roadId: string; from: Point; to: Point };
+let junctionIndex: Map<string, RoadEdge[]> | undefined;
+
+function roadBorder(point: Point, from: Point, to: Point) {
+  const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+  const [x, y] = [point[0] - from[0], point[1] - from[1]];
+  const length = dx * dx + dy * dy;
+  const along = length ? Math.max(0, Math.min(1, (x * dx + y * dy) / length)) : 0;
+  return (x - dx * along) ** 2 + (y - dy * along) ** 2;
+}
+
+function campaignJunction(at: Point, roadId: string) {
+  if (!junctionIndex) {
+    junctionIndex = new Map();
+    for (const { id, centerline } of atlas.roads) {
+      for (let index = 1; index < centerline.length; index++) {
+        const from = centerline[index - 1], to = centerline[index];
+        const edge = { roadId: id, from, to };
+        for (let x = Math.floor((Math.min(from[0], to[0]) - junctionDistance) / junctionCell);
+          x <= Math.floor((Math.max(from[0], to[0]) + junctionDistance) / junctionCell); x++) {
+          for (let y = Math.floor((Math.min(from[1], to[1]) - junctionDistance) / junctionCell);
+            y <= Math.floor((Math.max(from[1], to[1]) + junctionDistance) / junctionCell); y++) {
+            const key = `${x}:${y}`;
+            const cell = junctionIndex.get(key);
+            if (cell) cell.push(edge);
+            else junctionIndex.set(key, [edge]);
+          }
+        }
+      }
+    }
+  }
+  return junctionIndex.get(`${Math.floor(at[0] / junctionCell)}:${Math.floor(at[1] / junctionCell)}`)
+    ?.some(({ roadId: id, from, to }) => id !== roadId && roadBorder(at, from, to) <= junctionDistance ** 2) ?? false;
+}
 
 function roadStations(road: Road, phase: number, tactical: boolean): Station[] {
   const [origin, ...waypoints] = road.centerline;
@@ -36,10 +73,13 @@ function roadStations(road: Road, phase: number, tactical: boolean): Station[] {
   });
 }
 
-function section(station: Station, position: number, height: number) {
+function roadPin(station: Station, position: number) {
   const width = position < 0 ? station.left : station.right;
-  const [x, y] = offset(station.point, 0, width * position, station.angle);
-  return [x, y, height] as const;
+  return offset(station.point, 0, width * position, station.angle);
+}
+
+function section(station: Station, position: number, height: number) {
+  return [...roadPin(station, position), height] as const;
 }
 
 function roadBands(station: Station, phase: number, cartRoad: boolean) {
@@ -52,7 +92,8 @@ function roadBands(station: Station, phase: number, cartRoad: boolean) {
     0.16, rightRut - 0.15, rightRut + 0.09, rightRut + 0.17, 0.88, rightEdge];
 }
 
-function drawTacticalTrack(surface: Surface, from: Station, to: Station, forest: boolean, cartRoad: boolean, phase: number) {
+function drawTacticalTrack(surface: Surface, from: Station, to: Station, forest: boolean, cartRoad: boolean, phase: number,
+  cut?: PavementCut) {
   const noise = rng(Math.round(from.point[0] * 4129 + from.point[1] * 7919));
   const light = 1 + Math.sin(from.travelled * 0.19 + phase) * 0.075 + (noise() - 0.5) * 0.11;
   const soil = forest ? '#8E7657' : '#A1885D';
@@ -66,22 +107,26 @@ function drawTacticalTrack(surface: Surface, from: Station, to: Station, forest:
     : [edge, bed, tint(soil, light * 0.89), bed, edge];
   const start = roadBands(from, phase, cartRoad);
   const end = roadBands(to, phase, cartRoad);
-  const height = 0.225;
+  const height = cut ? settlementRoadHeight : 0.225;
+  const drawBand = (vertices: readonly Point[], offsetHeight: number, shade: Parameters<Surface['polygon']>[2]) => {
+    for (const piece of cut?.(vertices) ?? [vertices]) surface.polygon(piece, height + offsetHeight, shade);
+  };
   // Adjacent bands share vertices so an uphill road bed cannot hide the wheel tracks.
   for (let index = 0; index < shades.length; index += 1) {
-    surface.quad(section(from, start[index], height), section(to, end[index], height),
-      section(to, end[index + 1], height), section(from, start[index + 1], height), shades[index]);
+    drawBand([roadPin(from, start[index]), roadPin(to, end[index]),
+      roadPin(to, end[index + 1]), roadPin(from, start[index + 1])], 0, shades[index]);
   }
 
   if (noise() < 0.43) {
     const side = noise() < 0.5 ? -1 : 1;
     const outside = side < 0 ? 0 : start.length - 1;
-    surface.triangle(section(from, start[outside], height + 0.006), section(to, end[outside], height + 0.006),
-      section(from, side * (0.81 + noise() * 0.13), height + 0.008), tint(shoulder, light * 0.90));
+    drawBand([roadPin(from, start[outside]), roadPin(to, end[outside]), roadPin(from, side * (0.81 + noise() * 0.13))],
+      0.007, tint(shoulder, light * 0.90));
   }
 }
 
-export function drawDirtRoad(surface: Surface, road: Road, forestAt: (point: Point) => boolean, tacticalBounds?: BoardBounds) {
+export function drawDirtRoad(surface: Surface, road: Road, forestAt: (point: Point) => boolean,
+  tacticalBounds?: BoardBounds, exclude?: (point: Point) => boolean, cut?: PavementCut) {
   const origin = road.centerline[0];
   if (!origin || road.centerline.length < 2) return;
   const random = rng(Math.round(origin[0] * 2609 + origin[1] * 1789) + Number(road.id.slice(1)) * 769);
@@ -92,30 +137,28 @@ export function drawDirtRoad(surface: Surface, road: Road, forestAt: (point: Poi
     const from = stations[index - 1];
     const to = stations[index];
     const midpoint: Point = [(from.point[0] + to.point[0]) / 2, (from.point[1] + to.point[1]) / 2];
-    if (tacticalBounds && !isWithin(midpoint, tacticalBounds, 5)) continue;
+    if (tacticalBounds && (!isWithin(midpoint, tacticalBounds, 5) || exclude?.(midpoint))) continue;
     const wooded = forestAt(midpoint);
     if (tacticalBounds) {
-      drawTacticalTrack(surface, from, to, wooded, cartRoad, phase);
+      drawTacticalTrack(surface, from, to, wooded, cartRoad, phase, cut);
       continue;
     }
+    const junction = campaignJunction(from.point, road.id) || campaignJunction(to.point, road.id);
     const variation = 1 + 0.07 * Math.sin(from.travelled * 0.15 + phase) + 0.035 * Math.cos(from.travelled * 0.54);
-    const soil = tint(wooded ? '#8D7955' : '#A18960', variation);
-    surface.quad(section(from, -1, soilHeight), section(to, -1, soilHeight),
-      section(to, 1, soilHeight), section(from, 1, soilHeight), soil);
-
-    if (!cartRoad || random() < 0.16) continue;
-    const rut = tint(soil, 0.83 + random() * 0.08);
-    for (const side of [-1, 1]) {
-      const drift = 0.07 * Math.sin(from.travelled * 0.23 + side * phase);
-      const inner = side * (0.33 + drift);
-      const outer = side * (0.56 + drift);
-      surface.quad(section(from, inner, 0.054), section(to, inner, 0.054),
-        section(to, outer, 0.054), section(from, outer, 0.054), rut);
-    }
-    if (random() < 0.35) {
-      const side = random() < 0.5 ? -1 : 1;
-      surface.triangle(section(from, side, 0.056), section(to, side, 0.056),
-        section(from, side * (0.62 + random() * 0.2), 0.056), wooded ? '#64744F' : '#8A8C60');
+    const soil = tint(junction ? '#9A825D' : wooded ? '#8D7955' : '#A18960', junction ? 1 : variation);
+    const rutBands = (station: Station) => {
+      const left = 0.07 * Math.sin(station.travelled * 0.23 - phase);
+      const right = 0.07 * Math.sin(station.travelled * 0.23 + phase);
+      return [-1, -0.56 - left, -0.33 - left, 0.33 + right, 0.56 + right, 1];
+    };
+    const tracks = cartRoad && !junction && random() > 0.16;
+    const start = tracks ? rutBands(from) : [-1, 1];
+    const end = tracks ? rutBands(to) : [-1, 1];
+    const rut = tint(soil, 0.91);
+    const shades = tracks ? [soil, rut, soil, rut, soil] : [soil];
+    for (let band = 0; band < shades.length; band++) {
+      surface.quad(section(from, start[band], soilHeight), section(to, end[band], soilHeight),
+        section(to, end[band + 1], soilHeight), section(from, start[band + 1], soilHeight), shades[band]);
     }
   }
 }

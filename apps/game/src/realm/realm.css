@@ -200,7 +200,7 @@
 .combat-message { display: block; font-size: var(--realm-label); padding: 4px 8px; border-radius: 6px; background: #142e2bee; color: var(--gold); text-align: center; }
 .combat-morale-message { color: #ffcdac; }
 .combat-cards .unit-commander svg { color: var(--gold); }
-.siege-overview.combat-objective { border-color: #9c8060; }
+.siege-overview.combat-objective { border-color: #9c8060; font-variant-numeric: tabular-nums; }
 .siege-overview-track { display: flex; gap: 3px; align-items: center; }
 .siege-overview-track progress { flex: 1 1 0; min-width: 0; }
 .siege-overview-track progress[data-breached] { background: #a4bd87; }

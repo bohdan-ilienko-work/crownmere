@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { autoResolveBattle, battleGateStrength, battleLadderQuote, battleSiegeEntries, battleWallClimbProgress,
-  battleWallGuardAt, battleWallPostCovers, createBattle, deployBattleWallUnit,
+  battleWallGuardAt, battleWallPostCovers, createBattle, deployBattleUnit, deployBattleWallUnit,
   issueBattleOrder, stepBattle, withdrawBattleSide } from './battle'
 import type { BattlePoint, BattleSiegeEntry, BattleSpec, BattleState, BattleUnitSpec, BattleWallLayer, BattleWallSegment, LandUnitKind } from './battle'
 import { crossesWall, direction, findBattleRoute, insideBattleCourt, scale, tangent } from './battle-navigation'
@@ -193,6 +193,22 @@ it('lets the garrison deploy on the inner curtain without opening any gate for l
   expect(deployBattleWallUnit(state, 'observer', 'upper-post', plain)).toBe(false)
   expect(deployBattleWallUnit(state, 'climber', 'upper-post', plain)).toBe(false)
   expect(deployBattleWallUnit(state, 'guard', 'upper-post', plain)).toBe(true)
+  expect(battleGateStrength(state, 'gate-inner-front')).toBe(16)
+  expect(state.gateStrength).toBe(16)
+  advance(state, 1)
+  expect(issueBattleOrder(state, 'guard', { type: 'move', to: [84, 92] }, plain)).toBe(false)
+})
+
+it('lets garrison formations take positions in either ward during deployment', () => {
+  const state = createBattle(fortress([
+    { id: 'guard', side: 'defender', kind: 'P', strength: 100, position: [84, 92] },
+    { id: 'attacker', side: 'attacker', kind: 'L', strength: 100, position: [45, 80] },
+  ]))
+  const innerCourt: BattlePoint = [123, 106]
+  expect(deployBattleUnit(state, 'guard', innerCourt, plain)).toBe(true)
+  expect(state.units[0].position).toEqual(innerCourt)
+  expect(deployBattleUnit(state, 'attacker', innerCourt, plain)).toBe(false)
+  expect(deployBattleUnit(state, 'guard', [48, 100], plain)).toBe(false)
   expect(battleGateStrength(state, 'gate-inner-front')).toBe(16)
   expect(state.gateStrength).toBe(16)
   advance(state, 1)

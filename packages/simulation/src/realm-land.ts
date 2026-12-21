@@ -330,13 +330,68 @@ function campBattleRanks(encounter: RealmLandEncounter, attackers: number, defen
   return forward === 1 ? [home, rival] : [rival, home];
 }
 
+function garrisonDeployment({ battle, field }: RealmLandEncounter, count: number, legal: (point: Point) => boolean,
+  connected?: (point: Point) => boolean): Point[] {
+  const gate = battle.gate!;
+  const halfWidth = (gate.wallWidth ?? 44) / 2;
+  const depth = gate.depth ?? 36;
+  const inward = battle.approach;
+  const across: Point = [-inward[1], inward[0]];
+  const slots: Point[] = [];
+  if (!count) return slots;
+
+  for (const outline of battle.settlement?.musterGrounds ?? []) {
+    const center = outline.reduce<Point>((point, vertex) => add(point, vertex, 1 / outline.length), [0, 0]);
+    const point = worldToTactical(center, field);
+    if (footprintFits(point, 10, legal) && connected?.(point) !== false && slots.every((prior) => distance(prior, point) >= 23)) {
+      slots.push(point);
+      if (slots.length === count) return slots;
+    }
+  }
+  // Use the full ward before tightening ranks around narrow streets or stairs.
+  for (const { clearance, spacing, stride } of [
+    { clearance: 10, spacing: 23, stride: 11 },
+    { clearance: 7, spacing: 19, stride: 9 },
+    { clearance: 4, spacing: 14, stride: 7 },
+  ]) {
+    for (let row = clearance + 4; row < depth - clearance; row += stride) {
+      const line = add(gate.position, inward, row);
+      for (let offset = clearance - halfWidth; offset <= halfWidth - clearance; offset += stride) {
+        const point = add(line, across, offset);
+        if (slots.some((prior) => distance(prior, point) < spacing)
+          || !footprintFits(point, clearance, legal) || connected?.(point) === false) continue;
+        slots.push(point);
+        if (slots.length === count) return slots;
+      }
+    }
+  }
+  return slots;
+}
+
+function siegeDeploymentTerrain(encounter: RealmLandEncounter) {
+  const { battle } = encounter;
+  const terrain = realmBattleTerrain(encounter);
+  if (!battle.gate || !battle.settlement) return { terrain };
+  const state = createBattle(battle);
+  // Both armies use the same reachability grid with the breach and inner passages open.
+  state.gateStrength = 0;
+  for (const entry of battle.siege?.entries ?? []) {
+    if (entry.kind === 'gate' && state.gateStrengths
+      && battle.siege?.walls?.some((wall) => wall.id === entry.wallId && wall.layer === 'inner')) {
+      state.gateStrengths[entry.id] = 0;
+    }
+  }
+  return { terrain, state, connected: battleReachability(state, battle.gate.courtyard, terrain) };
+}
+
 function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own: RealmArmy | undefined,
-  units: RealmUnit[], attacker: boolean, city?: RealmCity, broadRanks = false, ranks?: CampBattleRanks): BattleUnitSpec[] | null {
+  units: RealmUnit[], attacker: boolean, deployment: ReturnType<typeof siegeDeploymentTerrain>,
+  city?: RealmCity, broadRanks = false, ranks?: CampBattleRanks): BattleUnitSpec[] | null {
   const { battle } = encounter;
   const { approach } = battle;
   const side = attacker ? 'attacker' : 'defender';
   const across: Point = [-approach[1], approach[0]];
-  const terrain = realmBattleTerrain(encounter);
+  const { terrain } = deployment;
   const camp = battle.fieldCamp ? planTacticalCamp(encounter.field, whiteBraidCampCity,
     battle.fieldCamp === true ? 'original' : 'populated') : undefined;
   const deployClear = (point: Point) => {
@@ -352,20 +407,14 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
   const gate = battle.gate;
   const inside = Boolean(gate && !attacker);
   const walls = battle.siege?.walls;
-  const approachState = (attacker || walls?.length) && gate && battle.settlement ? createBattle(battle) : undefined;
-  // Check that the courtyard is reachable after breaching the gates. Never change the live battle.
-  if (approachState) {
-    approachState.gateStrength = 0;
-    for (const entry of battle.siege?.entries ?? []) {
-      if (entry.kind === 'gate' && approachState.gateStrengths && walls?.some((wall) => wall.id === entry.wallId && wall.layer === 'inner')) {
-        approachState.gateStrengths[entry.id] = 0;
-      }
-    }
-  }
-  const connected = approachState && gate ? battleReachability(approachState, gate.courtyard, terrain) : undefined;
+  const approachState = attacker || walls?.length ? deployment.state : undefined;
+  const connected = approachState ? deployment.connected : undefined;
   const legal = (point: Point) => Number.isFinite(terrain.costAt(point)) && (!walls?.length || !approachState ||
     (insideBattleCourt(approachState, point) === inside && walls.every((wall) => wallSegmentDistance(point, wall.from, wall.to) >= 0.6)));
   const hero = own && heroForGroup(state.heroes, own.id);
+  const general = battle.moraleRules && own?.units.length && hero?.profession === 'general' ? hero : undefined;
+  const garrisonSlots = inside && walls?.length
+    ? garrisonDeployment(encounter, units.length + Number(!!general), legal, connected) : [];
   const morale = battle.moraleRules && own ? realmArmySupport(state, own.id).morale : 0;
   const defendingHome = !attacker && encounter.mode === 'assault' && city?.owner === encounter.defenderFaction;
   const shieldId = city?.owner === 3 && !attacker ? city.garrison.find(({ strength }) => strength > 0)?.id : undefined;
@@ -387,7 +436,7 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
     const center = rowCenter(file, depth);
     const offset = (column - (columns - 1) / 2) * interval;
     const base = add(center, across, offset);
-    let point: Point | undefined;
+    let point: Point | undefined = garrisonSlots[index];
     for (let ring = 0; ring <= (inside ? 2 : 18) && !point; ring++) {
       const shifted = add(base, approach, sign * (ranks ? ring % 4 : ring) * 3);
       for (const shift of ring ? [0, ring * 3, -ring * 3] : [0]) {
@@ -414,20 +463,20 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
     deployed.push({ ...unit, side, position: point, facing: add([0, 0], approach, -sign), ...effects,
       rally: faction === 1 && (unit.kind === 'L' || unit.kind === 'P') });
   }
-  if (battle.moraleRules && hero?.profession === 'general' && own?.units.length) {
+  if (general && own) {
     const secondLine = Math.ceil(own.units.length / columns) - 1;
     const depth = inside ? (gate!.depth ?? 36) - 6 : gate ? 62 + secondLine * spacing : 84 + secondLine * 17;
     const base = rowCenter(ranks ? Math.floor(units.length / columns) : secondLine, depth);
     const offsets = ranks ? Array.from({ length: columns * 2 - 1 }, (_, slot) => Math.ceil(slot / 2) * (slot % 2 ? -1 : 1) * interval / 2)
       : [0, -10, 10, -16, 16];
     const positions = offsets.filter((offset) => !inside || Math.abs(offset) <= (gate!.wallWidth ?? 44) / 2 - 3);
-    let position = positions.map((offset) => add(base, across, offset)).find((point) => deployClear(point) && footprintFits(point, 2, legal)
+    let position: Point | undefined = garrisonSlots[units.length] ?? positions.map((offset) => add(base, across, offset)).find((point) => deployClear(point) && footprintFits(point, 2, legal)
       && deployed.every((unit) => distance(unit.position, point) >= (ranks ? rankSpacing : walls?.length ? 15 : 8)) && (!connected || connected(point)));
     if (!ranks) position ??= fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected, deployClear);
     if (!position) return null;
     const strength = 100;
-    deployed.push({ id: `commander-${hero.id}`, kind: 'R', side, position, strength, commander: { id: hero.id, name: hero.name },
-      facing: add([0, 0], approach, -sign), ...heroBattleEffects(hero, {
+    deployed.push({ id: `commander-${general.id}`, kind: 'R', side, position, strength, commander: { id: general.id, name: general.name },
+      facing: add([0, 0], approach, -sign), ...heroBattleEffects(general, {
         strength, morale: BATTLE_COMMANDER_GUARD.morale + morale, defendingHome,
       }) });
   }
@@ -562,9 +611,24 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     const court = cityCourtyard(province(city.id));
     courtAxis = settlement?.facing ?? direction(defenderPosition, pointAlong(court[2], court[3], 0.5));
   }
+  const broadFortress = settlement && (distance(settlement.court[1], settlement.court[2]) > 43
+    || distance(settlement.court[0], settlement.court[1]) > 50);
+  const fieldCenter = settlement && (broadFortress || distance(point, settlement.gate) > 18)
+    ? pointAlong(point, settlement.objective, 0.6) : point;
+  const port = settlement?.port;
+  const waterfront = port ? [port.shore, port.dock,
+    ...port.boats.flatMap(([x, y]): Point[] => [[x - 3, y - 3], [x + 3, y + 3]])] : [];
+  const developedGround = broadFortress && settlement ? [
+    ...settlement.buildings.flatMap(({ footprint }) => footprint),
+    ...settlement.lanes.flatMap(({ centerline }) => centerline),
+  ] : [];
   for (let size = 0; size < 3; size++) {
-    const field = battleWindow(point, size);
-    const meeting = worldToTactical(point, field);
+    const field = battleWindow(fieldCenter, size);
+    const outside = ([x, y]: Point) => x < field.origin[0] || x > field.origin[0] + field.size[0]
+      || y < field.origin[1] || y > field.origin[1] + field.size[1];
+    const walls = settlement?.fortifications?.perimeter;
+    if (walls?.some(outside) || (size < 2 && (waterfront.some(outside) || developedGround.some(outside)))) continue;
+    const meeting = worldToTactical(settlement?.gate ?? point, field);
     const battle: BattleSpec = {
       id, kind: mode === 'assault' ? 'assault' : 'field', size: [field.size[0] * 4, field.size[1] * 4],
       approach: courtAxis, meeting, units: [],
@@ -585,6 +649,14 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
         battle.siege = {
           walls: settlement.siege.walls?.map(({ from, to, id, layer, height, inward }) => ({
             id, layer, height, inward, from: tactical(from), to: tactical(to),
+          })),
+          sections: settlement.siege.sections?.map(({ id, wallId, from, to, strength: capacity, damageResistance }) => ({
+            id, wallId, from: tactical(from), to: tactical(to), capacity, damageResistance,
+            strength: Math.max(0, capacity - (city.fortificationDamage?.[id] ?? 0)),
+          })),
+          towers: settlement.siege.towers?.map(({ id, position, radius, layer, strength: capacity, damageResistance }) => ({
+            id, layer, position: tactical(position), radius: radius * scale, capacity, damageResistance,
+            strength: Math.max(0, capacity - (city.fortificationDamage?.[id] ?? 0)),
           })),
           entries: settlement.siege.entries.map(({ position, outside, inside, openingWidth, approach, strengthFactor, ...entry }) => {
             const factor = strengthFactor ?? 1;
@@ -609,11 +681,12 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     };
     const defending = [...(defender?.units ?? []), ...(mode === 'assault' ? city?.garrison.filter(({ strength }) => strength > 0) ?? [] : [])];
     const ranks = campBattleRanks(encounter, attacker.units.length, defending.length, broadRanks);
-    let attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city, broadRanks, ranks?.[0]);
-    let defenders = deployRealmUnits(state, encounter, defender, defending, false, city, broadRanks, ranks?.[1]);
+    const deployment = siegeDeploymentTerrain(encounter);
+    let attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, deployment, city, broadRanks, ranks?.[0]);
+    let defenders = deployRealmUnits(state, encounter, defender, defending, false, deployment, city, broadRanks, ranks?.[1]);
     if (ranks && (!attackers || !defenders)) {
-      attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city, broadRanks);
-      defenders = deployRealmUnits(state, encounter, defender, defending, false, city, broadRanks);
+      attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, deployment, city, broadRanks);
+      defenders = deployRealmUnits(state, encounter, defender, defending, false, deployment, city, broadRanks);
     }
     if (attackers && defenders) {
       encounter.battle.units = [...attackers, ...defenders];

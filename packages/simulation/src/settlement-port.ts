@@ -18,8 +18,8 @@ export interface SettlementPort {
 }
 
 export function planSettlementPort(place: Province, city: Pick<RealmCity, 'id' | 'development'>,
-  court: readonly Point[]): SettlementPort | undefined {
-  const { dock, gate } = place;
+  court: readonly Point[], tacticalGate: Point): SettlementPort | undefined {
+  const { dock } = place;
   if (!dock) return;
   const shore = portLandingPoint(place);
   if (!shore) return;
@@ -30,7 +30,7 @@ export function planSettlementPort(place: Province, city: Pick<RealmCity, 'id' |
     [shore[0] + c * out - s * along, shore[1] + s * out + c * along];
   const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const length = distance(shore, dock);
-  const window = battleWindow(gate);
+  const window = battleWindow(place.gate);
   const roads = atlas.roads.filter(({ centerline }) => centerline.some((p) => distance(p, shore) < 40));
   const obstacles: Point[][] = [];
   const clear = (p: Point) => Number.isFinite(landCost(p, { window })) && !ringContains(p, court) && ringDistance(p, court) > 2.6
@@ -45,8 +45,10 @@ export function planSettlementPort(place: Province, city: Pick<RealmCity, 'id' |
       at(out + depth / 2, along + width / 2), at(out - depth / 2, along + width / 2)];
     if (ring.every(clear) && clear(at(out, along))) obstacles.push(ring);
   }
-  const route = findTerrainRoute(shore, gate, { window, gridStep: 1.5, minCost: 1, costAt(p) {
-    if (ringContains(p, court) && distance(p, gate) > 0.05 || obstacles.some((ring) => ringContains(p, ring) || ringDistance(p, ring) < 1)) return Infinity;
+  const route = findTerrainRoute(shore, tacticalGate, { window, gridStep: 1.5, minCost: 1, costAt(p) {
+    const gateDistance = distance(p, tacticalGate);
+    if ((ringContains(p, court) && gateDistance > 0.05) || (gateDistance > 1.6 && ringDistance(p, court) < 0.75)
+      || obstacles.some((ring) => ringContains(p, ring) || ringDistance(p, ring) < 1)) return Infinity;
     return Number.isFinite(landCost(p, { window, cityId: city.id, gateOpen: true })) ? 1 : Infinity;
   } });
   // Moored craft are scenery, distinct from the movable navy at the dock.

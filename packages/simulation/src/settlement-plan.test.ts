@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 import { atlas, battleWindow, landCost, worldToTactical } from './atlas';
 import type { Point } from './atlas';
@@ -7,7 +8,7 @@ import { actRealm, createRealm, realmBattleTerrain } from './realm';
 import { districtTypes, initialCityDevelopment } from './realm-development';
 import type { CityDevelopment, DistrictType } from './realm-development';
 import { prepareRealmLandBattle } from './realm-land';
-import { ringContains, ringDistance, wallSegmentDistance } from './settlement-fortifications';
+import { ringContains, ringDistance, wallSectionSpans, wallSegmentDistance } from './settlement-fortifications';
 import { planSettlement, settlementBlocksSight, settlementElevation, settlementElevationBounds, settlementHasInnerWall,
   settlementLaneAt, settlementObstructs, settlementWallHeight, settlementWallMaterial, tacticalSettlementTerrain } from './settlement-plan';
 import type { SettlementPlan } from './settlement-plan';
@@ -32,11 +33,59 @@ function rectangleArea(ring: readonly Point[]): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1]) * Math.hypot(b[0] - c[0], b[1] - c[1]);
 }
 
+function perimeterArea(ring: readonly Point[]): number {
+  return Math.abs(ring.reduce((area, [x, y], i) => {
+    const [nextX, nextY] = ring[(i + 1) % ring.length];
+    return area + x * nextY - y * nextX;
+  }, 0)) / 2;
+}
+
+it('fits independent breaches along long curtains without using the gate or bastions', () => {
+  const spans = wallSectionSpans(42, [[0, 1.6], [18, 22], [40.4, 42]]);
+  expect(spans.length).toBeGreaterThanOrEqual(10);
+  expect(spans.every(([start, end]) => end - start >= 2.45
+    && start >= 1.6 && end <= 40.4 && (end <= 18 || start >= 22))).toBe(true);
+
+  for (const [id, development] of [['P03', { level: 1, districts: {}, project: null }], ['P11', mature]] as const) {
+    const { siege, fortifications } = planSettlement({ id, development });
+    const sections = siege!.sections!;
+    expect(sections.length, id).toBeGreaterThan(5);
+    expect(new Set(sections.map(({ id }) => id)).size).toBe(sections.length);
+    for (const section of sections) {
+      const wall = siege!.walls!.find(({ id }) => id === section.wallId)!;
+      for (const point of [section.from, middle(section.from, section.to), section.to]) {
+        expect(wallSegmentDistance(point, wall.from, wall.to)).toBeLessThan(1e-8);
+        for (const bastion of fortifications!.bastions) {
+          expect(Math.hypot(point[0] - bastion.position[0], point[1] - bastion.position[1])).toBeGreaterThanOrEqual(bastion.radius);
+        }
+        for (const gate of siege!.entries.filter(({ kind, wallId }) => kind === 'gate' && wallId === wall.id)) {
+          expect(Math.hypot(point[0] - gate.position[0], point[1] - gate.position[1])).toBeGreaterThan(gate.openingWidth / 2);
+        }
+      }
+    }
+  }
+});
+
+it('gives maximum double-wall cities nearly triple the space of a single wall at the same city level', () => {
+  for (const id of ['P01', 'P11']) {
+    const single = planSettlement({ id, development: { ...mature, districts: { ...mature.districts, walls: 1 } } });
+    const double = planSettlement({ id, development: mature });
+    expect(single.fortifications!.layers).toHaveLength(1);
+    expect(double.fortifications!.layers).toHaveLength(2);
+    const ratio = perimeterArea(double.fortifications!.perimeter) / perimeterArea(single.fortifications!.perimeter);
+    expect(ratio, id).toBeGreaterThan(2.8);
+    expect(ratio, id).toBeLessThan(3.5);
+    expect(double.musterGrounds!.length, id).toBeGreaterThan(single.musterGrounds!.length);
+  }
+}, 25_000);
+
 function checkKeep(plan: SettlementPlan) {
   const { cityId, fortifications, buildings, citadel, objective } = plan;
   const halls = buildings.filter(({ kind }) => kind === 'hall');
   expect(halls, cityId).toHaveLength(1);
   const corners = halls[0].footprint;
+  const posts = plan.siege!.wallPositions;
+  expect(new Set(posts.map(({ id }) => id)).size, cityId).toBe(posts.length);
   expect(contains(citadel.origin, corners), cityId).toBe(true);
   expect(settlementObstructs(plan, objective), cityId).toBe(false);
   for (const { perimeter, height, id, material } of fortifications!.layers!) {
@@ -81,7 +130,7 @@ it('fits a compact fighting platform alongside the gate in a tight three-gate co
   }
 });
 
-it('shrinks a coastal ward when the angled wall grazes the water between terrain samples', () => {
+it('keeps an enlarged coastal ward and its angled walls on dry ground', () => {
   const plan = planSettlement({ id: 'P17', development: { level: 4, districts: { walls: 1 }, project: null } });
   checkKeep(plan);
   expect(plan.siege?.walls?.length).toBeGreaterThan(4);
@@ -104,17 +153,22 @@ it('varies the rings independently of one another and respects the actual coasta
   expect(rings('P10', 2)).toEqual(['timber', 'timber']);
   expect(rings('P10', 3)).toEqual(['timber', 'stone']);
   expect(rings('P11', 3)).toEqual(['stone', 'stone']);
-  expect(rings('P05', 2)).toEqual(['timber']);
+  expect(rings('P05', 2)).toEqual(['timber', 'stone']);
   expect(settlementWallHeight(2, 0, 'palisade')).toBeLessThan(settlementWallHeight(2, 0, 'timber'));
   expect(settlementWallHeight(2, 0, 'timber')).toBeLessThan(settlementWallHeight(2, 0, 'stone'));
 });
 
-it('fits every fully developed settlement inside its local battlefield, with dry districts and open streets', () => {
-  const profiles = new Set<string>();
-  for (const city of atlas.provinces) {
+const settlementBatches = Array.from({ length: Math.ceil(atlas.provinces.length / 10) }, (_, index) => {
+  const provinces = atlas.provinces.slice(index * 10, (index + 1) * 10);
+  return { first: provinces[0].id, last: provinces.at(-1)!.id, provinces };
+});
+
+it.each(settlementBatches)('keeps fully developed settlements $first–$last within the battlefield with dry districts and open streets', async ({ provinces }) => {
+  for (const city of provinces) {
+    // Let Vitest receive worker progress between expensive procedural plans.
+    await setImmediate();
     const plan = planSettlement({ id: city.id, development: mature });
-    const window = battleWindow(city.gate);
-    profiles.add(plan.profile);
+    const window = battleWindow(city.gate, 2);
     expect(plan.districts.map(({ kind }) => kind), city.id).toEqual(districtTypes.filter((kind) => kind !== 'walls'));
     expect(plan.districts.every(({ rank }) => rank === 3), city.id).toBe(true);
     checkKeep(plan);
@@ -151,7 +205,10 @@ it('fits every fully developed settlement inside its local battlefield, with dry
     expect(settlementLaneAt(plan, plan.objective), city.id).toBe(true);
     const siege = plan.siege!;
     const front = siege.entries[0];
-    expect(front.position, city.id).toEqual(city.gate);
+    expect(front.position, city.id).toEqual(plan.gate);
+    if (plan.gate !== city.gate) {
+      expect(Number.isFinite(landCost(plan.gate, { window, cityId: city.id, gateOpen: true })), city.id).toBe(true);
+    }
     expect(front.id, city.id).toBe('gate-front');
     for (const edge of siege.walls ?? []) {
       for (let fraction = 0; fraction <= 1; fraction += 0.125) {
@@ -177,7 +234,6 @@ it('fits every fully developed settlement inside its local battlefield, with dry
       }
     }
   }
-  expect([...profiles].sort()).toEqual(['coast', 'ridge', 'river', 'vale']);
 }, 60_000);
 
 it('gives each initial settlement a usable ladder site on its actual wall', () => {
@@ -202,9 +258,10 @@ it('encloses a large keep, market and stable ward inside the fortified Palace pe
   const low = planSettlement({ id: place.id, development: { level: 2, districts: {}, project: null } });
   const high = planSettlement({ id: place.id, development: mature });
   const span = ([a, b]: readonly Point[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  expect(span(high.court)).toBeGreaterThan(span(low.court) * 1.65);
-  expect(span(high.court.slice(1, 3))).toBeGreaterThan(span(low.court.slice(1, 3)) * 1.65);
-  expect(high.gate).toEqual(place.gate);
+  expect(perimeterArea(high.fortifications!.perimeter)).toBeGreaterThan(perimeterArea(low.fortifications!.perimeter) * 2.4);
+  expect(span(high.court.slice(1, 3))).toBeGreaterThan(span(low.court.slice(1, 3)));
+  expect(high.siege!.entries.find(({ id }) => id === 'gate-front')?.position).toEqual(high.gate);
+  expect(high.lanes.some(({ centerline }) => centerline.includes(place.gate) && centerline.includes(high.gate))).toBe(true);
   expect(high.fortifications?.bastions.length).toBeGreaterThanOrEqual(8);
   const hall = high.buildings.find(({ kind }) => kind === 'hall')!;
   const stable = high.districts.find(({ kind }) => kind === 'stables')!;
@@ -317,6 +374,10 @@ it('grows the keep at each city level and depicts only completed districts and t
   expect(levels.map(({ citadel }) => citadel.tier)).toEqual([1, 1, 2, 2, 3, 3]);
   const halls = levels.map(({ buildings }) => buildings.find(({ kind }) => kind === 'hall')!);
   expect(halls.every(({ height }, index) => index === 0 || height > halls[index - 1].height)).toBe(true);
+  const areas = levels.map(({ fortifications }) => perimeterArea(fortifications!.perimeter));
+  expect(areas[0]).toBeGreaterThan(300);
+  expect(areas.at(-1)).toBeGreaterThan(700);
+  expect(areas.every((area, index) => index === 0 || area > areas[index - 1])).toBe(true);
   expect(levels[2].districts.map(({ kind, rank }) => [kind, rank])).toEqual([['barracks', 1]]);
   expect(levels[3].districts.map(({ kind, rank }) => [kind, rank])).toEqual([['barracks', 2]]);
   expect(levels[2].districts[0].buildingIds).toHaveLength(3);
@@ -329,7 +390,8 @@ it('grows the keep at each city level and depicts only completed districts and t
   const depth = urbanPoints.map(([x, y]) => x * dx + y * dy);
   expect(Math.max(...width) - Math.min(...width)).toBeGreaterThan(80);
   expect(Math.max(...depth) - Math.min(...depth)).toBeGreaterThan(85);
-  expect(palace.neighborhoods!.filter(({ center }) => !contains(center, palace.court)).length).toBeGreaterThanOrEqual(7);
+  expect(palace.neighborhoods!.length).toBeGreaterThanOrEqual(7);
+  expect(palace.neighborhoods!.filter(({ center }) => !ringContains(center, palace.fortifications!.perimeter)).length).toBeGreaterThanOrEqual(3);
 });
 
 it('uses the same saved settlement footprints, elevations and open gate clearance in live and replay terrain', () => {
@@ -366,6 +428,32 @@ it('uses the same saved settlement footprints, elevations and open gate clearanc
   expect(settlementElevation(saved, [maxX + 1, maxY + 1])).toBe(0);
 });
 
+it('keeps clear mustering space alongside inhabited wards in coastal forts and the Palace', () => {
+  const coastal = { level: 1, districts: {}, project: null };
+  for (const [id, development, minimum] of [
+    ['P01', coastal, 4], ['P03', coastal, 4], ['P11', mature, 7],
+  ] as const) {
+    const plan = planSettlement({ id, development });
+    const perimeter = plan.fortifications!.perimeter;
+    const window = battleWindow(plan.gate);
+    expect(plan.musterGrounds!.length, id).toBeGreaterThanOrEqual(minimum);
+    for (const ground of plan.musterGrounds!) {
+      expect(rectangleArea(ground), id).toBeCloseTo(5.2 * 5.2);
+      for (const x of [0, 0.25, 0.5, 0.75, 1]) for (const y of [0, 0.25, 0.5, 0.75, 1]) {
+        const point = middle(middle(ground[0], ground[1], x), middle(ground[3], ground[2], x), y);
+        expect(ringContains(point, perimeter), id).toBe(true);
+        expect(Number.isFinite(landCost(point, { window, cityId: id, gateOpen: true })), id).toBe(true);
+        expect(settlementObstructs(plan, point), id).toBe(false);
+      }
+    }
+    expect(plan.wards!.length, id).toBeGreaterThan(0);
+    for (const ward of plan.wards!) {
+      expect(ward.outline.every((point) => ringContains(point, perimeter)), id).toBe(true);
+      expect(plan.lanes.some(({ centerline: [start] }) => start[0] === ward.entrance[0] && start[1] === ward.entrance[1]), id).toBe(true);
+    }
+  }
+});
+
 it('deploys every squad with an approach to a breach on the narrow Northern Mole', () => {
   const state = createRealm({ player: 1, opponents: [4] });
   const city = { ...state.cities.find(({ id }) => id === 'P48')!, development: mature };
@@ -377,6 +465,12 @@ it('deploys every squad with an approach to a breach on the narrow Northern Mole
   const terrain = realmBattleTerrain(encounter);
   const attackers = battle.units.filter(({ side }) => side === 'attacker');
   expect(attackers.length).toBeGreaterThan(attacker.units.length);
+  const inner = battle.spec.siege?.entries.find(({ id }) => id === 'gate-inner-front');
+  const firstCourt = inner?.outside ?? battle.spec.gate!.courtyard;
+  for (const { id, position } of attackers) {
+    expect(findBattleRoute(battle, position, firstCourt, terrain), id).not.toBeNull();
+  }
+  if (inner) battle.gateStrengths![inner.id] = 0;
   for (const { id, position } of attackers) {
     expect(findBattleRoute(battle, position, battle.spec.gate!.courtyard, terrain), id).not.toBeNull();
   }

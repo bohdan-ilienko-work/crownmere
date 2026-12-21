@@ -27,6 +27,8 @@ export interface BoardSelection {
   markerId?: string;
   tradeRouteId?: string;
   wallPoint?: Point;
+  wallId?: string;
+  towerId?: string;
 }
 
 export interface BattleApproach {
@@ -42,6 +44,8 @@ export interface BoardProps {
   bounds?: BoardBounds;
   markers: readonly BoardMarker[];
   settlement?: SettlementPlan;
+  wallSectionStrengths?: Readonly<Record<string, number>>;
+  towerStrengths?: Readonly<Record<string, number>>;
   naturalRelief?: boolean;
   fieldCamp?: BattleSpec['fieldCamp'];
   cityProfiles?: readonly CampaignCityProfile[];
@@ -63,7 +67,7 @@ export interface BoardProps {
   battleApproach?: BattleApproach;
   showZoomControls?: boolean;
   zoomSide?: 'left' | 'right';
-  pickMode?: 'markers' | 'point' | 'target' | 'direct' | 'none';
+  pickMode?: 'markers' | 'point' | 'target' | 'direct' | 'siege' | 'none';
   onSelect: (selection: BoardSelection) => void;
   onDeploy?: (selection: BoardSelection) => void;
   dragDeployment?: boolean;
@@ -73,6 +77,8 @@ export interface BoardProps {
 const tilt = 48 * Math.PI / 180;
 const cos = Math.cos(tilt);
 const sin = Math.sin(tilt);
+const cameraDistance = 780;
+const verticalModelClearance = 48;
 const seaBackground = new Color4(35 / 255, 85 / 255, 98 / 255, 1);
 const dragThreshold = 8;
 const doubleTapDelay = 330;
@@ -186,6 +192,10 @@ class BoardView {
   private camera: FreeCamera;
   private actors: Actors;
   private readonly gates: ReturnType<typeof drawTerrain>['gates'];
+  private readonly wallSections: ReturnType<typeof drawTerrain>['wallSections'];
+  private readonly towers: ReturnType<typeof drawTerrain>['towers'];
+  private towerStrengths?: Readonly<Record<string, number>>;
+  private wallSectionStrengths?: Readonly<Record<string, number>>;
   private readonly vegetation: ReturnType<typeof drawTerrain>['vegetation'];
   private readonly groundHeight: (point: Point) => number;
   private readonly terrainMaterial: ReturnType<typeof boardMaterial>;
@@ -258,8 +268,6 @@ class BoardView {
     this.scene.detachControl();
     this.camera = new FreeCamera('Orthographic board camera', new Vector3(), this.scene);
     this.camera.mode = Camera.ORTHOGRAPHIC_CAMERA;
-    this.camera.minZ = 1;
-    this.camera.maxZ = 1500;
     this.scene.activeCamera = this.camera;
     const tactical = mode === 'battle';
     const relief = tactical ? tacticalRelief(bounds, settlement, naturalRelief) : undefined;
@@ -276,6 +284,8 @@ class BoardView {
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
     const terrain = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief, camp);
     this.gates = terrain.gates;
+    this.wallSections = terrain.wallSections;
+    this.towers = terrain.towers;
     this.vegetation = terrain.vegetation;
 
     this.resize = new ResizeObserver(this.onResize);
@@ -332,13 +342,16 @@ class BoardView {
     this.engine.dispose();
   }
 
-  setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean) {
+  setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean,
+    wallSectionStrengths?: Readonly<Record<string, number>>, towerStrengths?: Readonly<Record<string, number>>) {
     if (paused && !this.paused) {
       this.clearGesture();
       this.takeTouchTap();
     }
     this.markers = markers;
     this.paused = paused;
+    this.towerStrengths = towerStrengths;
+    this.wallSectionStrengths = wallSectionStrengths;
     this.actors.setMarkers(markers.filter(({ annotation }) => !annotation));
     this.actors.setRoute(route, this.mode === 'campaign');
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);
@@ -349,6 +362,8 @@ class BoardView {
       gate.closed.setEnabled(!open);
       gate.opened.setEnabled(open);
     }
+    for (const section of this.wallSections) section.setStrength(wallSectionStrengths?.[section.id]);
+    for (const tower of this.towers) tower.setStrength(towerStrengths?.[tower.id]);
     this.invalidate();
   }
 
@@ -636,7 +651,12 @@ class BoardView {
     };
     this.center = [clampCenter(this.center[0], this.bounds.minX, this.bounds.maxX, halfWidth),
       clampCenter(this.center[1], this.bounds.minY, this.bounds.maxY, halfHeight / sin)];
-    this.camera.position.set(this.center[0], 780 * sin, -this.center[1] - 780 * cos);
+    // Keep depth precision for nearby terrain layers even on 16-bit depth buffers.
+    // Include the full visible ground span and the height of walls, roofs and terrain.
+    const depthRadius = (halfHeight * cos + verticalModelClearance) / sin;
+    this.camera.minZ = Math.max(1, cameraDistance - depthRadius);
+    this.camera.maxZ = cameraDistance + depthRadius;
+    this.camera.position.set(this.center[0], cameraDistance * sin, -this.center[1] - cameraDistance * cos);
     this.camera.setTarget(new Vector3(this.center[0], 0, -this.center[1]));
     this.camera.orthoLeft = -halfWidth;
     this.camera.orthoRight = halfWidth;
@@ -758,32 +778,56 @@ class BoardView {
 
   // A tap on the parapet projects to ground behind the wall. Intersect the screen
   // position with the raised face instead, even when it runs towards the camera.
-  private wallAt(pixel: Point): Point | undefined {
+  private wallAt(pixel: Point): { point: Point; id: string } | undefined {
     const walls = this.settlement?.siege?.walls;
     if (!walls?.length) return;
     const scale = this.width / this.worldWidth;
     const tolerance = Math.max(8, 0.8 * scale);
     let best = Infinity;
-    let hit: Point | undefined;
-    for (const { from, to, height } of walls) {
+    let hit: { point: Point; id: string } | undefined;
+    for (const { id, from, to, height } of walls) {
       const a = this.pixelAt(from, this.groundHeight(from));
       const b = this.pixelAt(to, this.groundHeight(to));
       const dx = b[0] - a[0], dy = b[1] - a[1];
       if (pixel[0] < Math.min(a[0], b[0]) - tolerance || pixel[0] > Math.max(a[0], b[0]) + tolerance) continue;
       const rise = (height + 0.42) * cos * scale;
       const length2 = Math.max(0.001, dx * dx + dy * dy);
+      const worldAxis: Point = [to[0] - from[0], to[1] - from[1]];
+      const worldLength2 = worldAxis[0] ** 2 + worldAxis[1] ** 2;
+      const alongWall = ([x, y]: Point) => ((x - from[0]) * worldAxis[0] + (y - from[1]) * worldAxis[1]) / worldLength2;
+      const gaps = this.settlement?.siege?.sections?.filter((section) => section.wallId === id
+        && (this.wallSectionStrengths?.[section.id] ?? section.strength) <= 0)
+        .map((section) => [alongWall(section.from), alongWall(section.to)] as const) ?? [];
       const project = (lift: number) => ((pixel[0] - a[0]) * dx + (pixel[1] + lift - a[1]) * dy) / length2;
       const face = Math.abs(dx) > 0.01 ? (pixel[0] - a[0]) / dx : project(rise / 2);
       for (const fraction of [face, project(rise), project(0)]) {
         const t = Math.max(0, Math.min(1, fraction));
         const candidate: Point = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
         const [x, y] = this.pixelAt(candidate, this.groundHeight(candidate));
-        const delta = Math.hypot(x - pixel[0], Math.max(0, pixel[1] - y, y - rise - pixel[1]));
-        if (delta <= tolerance && (delta < best || (hit && delta === best && candidate[1] > hit[1]))) {
+        const faceRise = gaps.some(([start, end]) => t >= start && t <= end) ? 0.5 * cos * scale : rise;
+        const delta = Math.hypot(x - pixel[0], Math.max(0, pixel[1] - y, y - faceRise - pixel[1]));
+        if (delta <= tolerance && (delta < best || (hit && delta === best && candidate[1] > hit.point[1]))) {
           best = delta;
-          hit = candidate;
+          hit = { point: candidate, id };
         }
       }
+    }
+    return hit;
+  }
+
+  private towerAt(pixel: Point): { point: Point; id: string } | undefined {
+    const scale = this.width / this.worldWidth;
+    let hit: { point: Point; id: string } | undefined;
+    for (const { id, position, radius, height, strength } of this.settlement?.siege?.towers ?? []) {
+      const base = this.groundHeight(position);
+      const standing = (this.towerStrengths?.[id] ?? strength) > 0;
+      const [x, bottom] = this.pixelAt(position, base);
+      const rise = (standing ? height : 0.6) * cos * scale;
+      const depth = radius * sin * scale;
+      if (Math.abs(pixel[0] - x) > radius * scale || pixel[1] > bottom + depth || pixel[1] < bottom - rise - depth) continue;
+      const cap = Math.max(0, pixel[1] - bottom, bottom - rise - pixel[1]);
+      if (Math.hypot((pixel[0] - x) / scale, cap / (sin * scale)) > radius) continue;
+      if (!hit || position[1] > hit.point[1]) hit = { point: position, id };
     }
     return hit;
   }
@@ -799,11 +843,27 @@ class BoardView {
     if (mode === 'none') return;
     const point = this.worldAt(pixel, true);
     const [closest, ...remaining] = mode === 'point' ? [] : this.markerHits(pixel);
-    const wallPoint = mode === 'direct' ? this.wallAt(pixel) : undefined;
-    if (wallPoint && (!closest || closest.score > 0.75 && closest.marker.kind === 'unit')) {
-      this.confirmSelection({ point, wallPoint });
+    const direct = mode === 'direct' || mode === 'siege';
+    const wall = direct ? this.wallAt(pixel) : undefined;
+    const hasSections = wall && this.settlement?.siege?.sections?.some(({ wallId }) => wallId === wall.id);
+    if (wall && (hasSections || mode === 'siege') && !(closest && closest.score < 0)) {
+      const gate = this.settlement?.siege?.entries.find((entry) => entry.kind === 'gate' && entry.wallId === wall.id
+        && distance(entry.position, wall.point) <= entry.openingWidth / 2);
+      const marker = gate && this.markers.find(({ gateId }) => gateId === gate.id);
+      if (marker) {
+        this.confirmSelection({ point: marker.point, markerId: marker.id });
+        return;
+      }
+    }
+    const besideGate = hasSections && closest?.marker.kind === 'gate' && closest.score >= 0;
+    const unobstructed = !closest || besideGate || closest.score > 0.75 && closest.marker.kind === 'unit';
+    const tower = mode === 'siege' && unobstructed ? this.towerAt(pixel) : undefined;
+    if (tower) {
+      this.confirmSelection({ point: tower.point, towerId: tower.id });
+    } else if (wall && unobstructed) {
+      this.confirmSelection({ point, wallPoint: wall.point, wallId: wall.id });
     } else if (closest) {
-      const overlap = mode === 'direct' || closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
+      const overlap = direct || closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
         distance(hit.point, closest.point) <= 23);
       if (overlap.length) this.showChoices({ point: pixel, options: [closest.marker, ...overlap.map(({ marker }) => marker)] });
       else this.confirmSelection({ markerId: closest.marker.id, point: closest.marker.point });
@@ -863,6 +923,7 @@ class BoardView {
     const mode = this.pickMode();
     return mode !== 'point' && mode !== 'target' && !this.deploy()
       && !this.markerHits(first).length && !this.markerHits(second).length
+      && (mode !== 'siege' || !this.wallAt(first) && !this.wallAt(second) && !this.towerAt(first) && !this.towerAt(second))
       && !this.tradeRouteAt(first) && !this.tradeRouteAt(second);
   }
 
@@ -885,7 +946,8 @@ class BoardView {
     }
     const pending = this.takeTouchTap();
     if (pending && event.pointerType === 'touch' && performance.now() - pending.time <= doubleTapDelay
-      && distance(point, pending.point) <= doubleTapRadius) {
+      && distance(point, pending.point) <= doubleTapRadius
+      && (this.pickMode() !== 'siege' || this.canDoubleTapZoom(pending.point, point))) {
       this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false,
         firstTap: pending.point, quickZoom: 'waiting' };
       return;
@@ -1050,7 +1112,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, naturalRelief, fieldCamp, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
@@ -1127,8 +1189,8 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
-    view.current?.setData(localMarkers, route, paused);
-  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, naturalRelief, fieldCamp]);
+    view.current?.setData(localMarkers, route, paused, wallSectionStrengths, towerStrengths);
+  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
     view.current?.setCampaignRoutes(tradeRoutes, selectedTradeRoute, marchLegs, pickTradeRoutes);

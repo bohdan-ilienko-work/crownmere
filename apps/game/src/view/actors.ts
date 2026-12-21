@@ -191,7 +191,7 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     const isSwift = marker.unitType === 'swift';
     const width = isBarge ? 1.6 : 1.0;
     const length = isSwift ? 2.45 : 1.85;
-    surface.ribbon(joinRing(ring(2.75, side === 'enemy' ? 4 : 16)), 0.18, 0.18, selected ? ivory : color);
+    surface.ribbon(joinRing(ring(2.75, side === 'enemy' ? 4 : 16)), 0.22, 0.23, selected ? ivory : color);
     surface.prism([[0, -length], [-width, -length * 0.48], [-width, length * 0.68],
       [0, length], [width, length * 0.68], [width, -length * 0.48]], 0.18, 0.67, '#826147');
     surface.box([0, -length * 0.68], 0.23, 0.26, 0.71, 0.83, ivory);
@@ -227,10 +227,10 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     const perimeter = ring(0.94, sides);
     if (!atWall(marker)) {
       surface.polygon(perimeter, 0.14, tint(color, 0.51));
-      surface.ribbon(joinRing(perimeter), 0.064, 0.17, marker.routed ? '#AB806E' : color);
-      if (selected) surface.ribbon(joinRing(ring(0.97, sides)), 0.057, 0.20, ivory);
+      surface.ribbon(joinRing(perimeter), selected ? 0.115 : 0.096, 0.18,
+        selected ? ivory : marker.routed ? '#AB806E' : color);
     } else if (selected && !marker.climbing) {
-      surface.ribbon(joinRing(perimeter), 0.054, 0.03, ivory);
+      surface.ribbon(joinRing(perimeter), 0.095, 0.06, ivory);
     }
     if (marker.commander && !marker.routed) standard(surface, ivory, 0.37, marker.faction);
   }
@@ -510,8 +510,8 @@ function makeActor(marker: BoardMarker, scene: Scene, material: StandardMaterial
   } else if (marker.kind === 'fleet' && marker.unitType) {
     const surface = new Surface();
     for (const sign of [-1, 1]) {
-      surface.ribbon([[sign * 0.26, 1.53], [sign * 0.77, 2.93], [sign * 1.35, 3.78]], 0.14, 0.19, '#A6C6AD');
-      surface.ribbon([[sign * 0.33, 2.05], [sign * 0.67, 2.67]], 0.075, 0.20, '#CBD7B3');
+      surface.ribbon([[sign * 0.26, 1.53], [sign * 0.77, 2.93], [sign * 1.35, 3.78]], 0.18, 0.19, '#A6C6AD');
+      surface.ribbon([[sign * 0.28, 2.10], [sign * 0.47, 2.76]], 0.11, 0.23, '#C1D0B8');
     }
     actor.wake = surface.mesh(`wake ${marker.id}`, scene, material);
     actor.wake.setEnabled(false);
@@ -709,6 +709,7 @@ export class Actors {
     if (!points?.length) return;
     const surface = new Surface();
     const radius = campaign ? 0.52 : 0.33;
+    let lastDot: Point | undefined;
     for (let index = 1; index < points.length; index += 1) {
       const from = points[index - 1];
       const to = points[index];
@@ -717,9 +718,11 @@ export class Actors {
       for (let dot = 0; dot < skips; dot += 1) {
         const fraction = dot / skips;
         const point: Point = [from[0] + (to[0] - from[0]) * fraction, from[1] + (to[1] - from[1]) * fraction];
+        if (lastDot && distance(lastDot, point) < radius * 2.56) continue;
         const elevation = this.heightAt(point);
         surface.disc(point, radius * 1.28, elevation + 0.48, '#665436', 6);
-        surface.disc(point, radius, elevation + 0.49, ivory, 6);
+        surface.disc(point, radius, elevation + 0.515, ivory, 6);
+        lastDot = point;
       }
     }
     const target = points[points.length - 1];

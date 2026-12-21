@@ -70,13 +70,16 @@ function landMatches({ state, ending }: LandReplay): boolean {
     wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied }) =>
     [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied]);
   const checkpoints = (battle: BattleState) => battle.logs.filter(({ type }) =>
-    type === 'gate-open' || type === 'ladder-ready' || type === 'ladder-repelled' || type === 'reinforcement-arrived');
+    type === 'gate-open' || type === 'wall-breach' || type === 'tower-destroyed'
+    || type === 'ladder-ready' || type === 'ladder-repelled' || type === 'reinforcement-arrived');
   const alliedOrders = (battle: BattleState) => {
     const alliedIds = new Set(battle.units.filter(({ allied }) => allied).map(({ id }) => id));
     return battle.logs.filter((event) => event.type === 'order' && alliedIds.has(event.unitId));
   };
   return matches(state.result, ending.result) && state.gateStrength === ending.gateStrength && state.courtyardTicks === ending.courtyardTicks
     && matches(state.gateStrengths ?? {}, ending.gateStrengths ?? {})
+    && matches(state.wallSectionStrengths ?? {}, ending.wallSectionStrengths ?? {})
+    && matches(state.towerStrengths ?? {}, ending.towerStrengths ?? {})
     && matches(state.structures ?? [], ending.structures ?? [])
     && matches(state.ladders ?? [], ending.ladders ?? [])
     && matches(state.arrivedReinforcements ?? [], ending.arrivedReinforcements ?? [])

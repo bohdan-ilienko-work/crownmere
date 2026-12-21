@@ -1,6 +1,7 @@
 import { atlas, imperialCapitalId, landCost, provinceSpecialty, settlementLaneAt, settlementObstructs, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Surface, distance, offset, rng, tint } from './geometry';
 import { drawBeetle, drawIndustry, isTrainingWard, trainingWardColors, type WardIndustry, type WardPlot } from './settlement-wards';
+import { settlementPaving } from './settlement-paving';
 
 type Building = SettlementPlan['buildings'][number];
 type Plot = WardPlot;
@@ -374,6 +375,62 @@ function pavedYard(terrain: Surface, ring: readonly Point[], facing: Point, heig
   }
 }
 
+function drawMusterGrounds(terrain: Surface, plan: SettlementPlan) {
+  const { floor, stone } = masonry[plan.profile];
+  for (const [index, ground] of (plan.musterGrounds ?? []).entries()) {
+    const { at } = plotFor(ground, plan.facing);
+    const side = index % 2 ? -1 : 1;
+    terrain.polygon([at(-0.49, -0.37), at(-0.27, -0.45), at(0.35, -0.47), at(0.49, -0.22), at(0.44, 0.37),
+      at(0.23, 0.45), at(-0.35, 0.43), at(-0.47, 0.17)], 0.077, tint(floor, 1.045));
+    terrain.ribbon([at(-0.42, side * 0.23), at(-0.21, side * 0.39), at(0.17, side * 0.40)], 0.11, 0.082, tint(stone, 1.13));
+    terrain.ribbon([at(-0.31, side * 0.10), at(0.13, side * 0.12), at(0.31, side * 0.08)], 0.15, 0.079, tint(floor, 0.99));
+  }
+}
+
+const courtWardPaving = {
+  stores: '#B09B79', workyard: '#A68970', homes: '#B0A086', garden: '#9E9B70', guard: '#B3A58A',
+};
+
+function drawCourtWard(terrain: Surface, plan: SettlementPlan, ward: NonNullable<SettlementPlan['wards']>[number]) {
+  const { purpose, outline, yard } = ward;
+  const paving = courtWardPaving[purpose];
+  const { at, width, depth, angle } = plotFor(yard, frontage(yard, plan.facing));
+  pavedYard(terrain, outline, plan.facing, 0.078, tint(paving, 0.96), 1.35);
+  terrain.polygon(yard, 0.083, paving);
+  terrain.ribbon([at(-0.43, -0.46), at(-0.43, 0.33), at(0.41, 0.33), at(0.41, -0.39)], 0.095, 0.088, tint(paving, 0.83));
+
+  if (purpose === 'garden' || purpose === 'homes') {
+    const bedWidth = Math.min(0.75, width * 0.22);
+    const bedDepth = Math.min(1.23, depth * 0.28);
+    for (const side of [-1, 1]) for (const row of purpose === 'garden' ? [-0.19, 0.17] : [0.10]) {
+      const bed = at(side * 0.30, row);
+      terrain.box(bed, bedWidth, bedDepth, 0.084, 0.16, '#9A8260', angle);
+      terrain.box(bed, bedWidth * 0.84, bedDepth * 0.88, 0.15, 0.176, '#6F6950', angle);
+      for (const step of [-0.27, 0.22]) {
+        terrain.tower(offset(bed, side * step * bedWidth, step * bedDepth, angle), 0.17, 0.29,
+          bedWidth * 0.22, bedWidth * 0.16, step < 0 ? '#758248' : '#89934F', 5);
+      }
+    }
+    return;
+  }
+
+  for (const side of [-1, 1]) {
+    const point = at(side * 0.31, 0.10);
+    const rackWidth = Math.min(width * 0.22, 0.84);
+    const rackDepth = Math.min(depth * 0.22, 0.51);
+    if (purpose === 'stores') {
+      terrain.box(point, rackWidth, rackDepth, 0.088, 0.31, '#98734E', angle);
+      terrain.ribbon([offset(point, -rackWidth * 0.46, 0, angle), offset(point, rackWidth * 0.46, 0, angle)], 0.045, 0.314, '#BA8B58');
+      if (width > 3) terrain.tower(at(side * 0.35, -0.13), 0.09, 0.34, 0.115, 0.105, '#A97E52', 6);
+    } else {
+      terrain.ribbon([at(side * 0.31, -0.25), at(side * 0.31, 0.25)], 0.06, 0.089, tint(paving, 0.80));
+      terrain.box(point, rackWidth, rackDepth, 0.085, 0.19, purpose === 'guard' ? '#9D805C' : '#82644D', angle);
+      terrain.box(offset(point, rackWidth * -0.15, 0, angle), rackWidth * 0.58, rackDepth * 0.69, 0.19, 0.216,
+        purpose === 'guard' ? '#AC9271' : '#908780', angle);
+    }
+  }
+}
+
 function drawNeighborhood(terrain: Surface, plan: SettlementPlan, neighborhood: NonNullable<SettlementPlan['neighborhoods']>[number]) {
   const { outline, yard, style } = neighborhood;
   const stone = masonry[plan.profile];
@@ -500,7 +557,7 @@ function drawGardens(terrain: Surface, plan: SettlementPlan) {
 }
 
 export function drawSettlement(surface: Surface, terrain: Surface, plan: SettlementPlan, heightAt: (point: Point) => number) {
-  const { citadel, buildings, districts, lanes, court, profile } = plan;
+  const { citadel, buildings, districts, court, profile } = plan;
   const { floor, stone, keep } = masonry[profile];
   if (!plan.siege?.walls?.length) {
     pavedYard(terrain, court, plan.facing, 0.073, floor);
@@ -508,6 +565,12 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
   }
   const quarter = new Map<string, WardStyle>();
   const wardPlot = (yard: readonly Point[]) => plotFor(yard, frontage(yard, plan.facing));
+  drawMusterGrounds(terrain, plan);
+  for (const ward of plan.wards ?? []) {
+    drawCourtWard(terrain, plan, ward);
+    const facingAnchor = wardPlot(ward.yard).center;
+    ward.buildingIds.forEach((id, index) => quarter.set(id, { index, rank: ward.tier, facingAnchor }));
+  }
   const resource = provinceSpecialty(plan.cityId).commodity;
   const industryPaving: Record<WardIndustry, string> = {
     food: '#B7A37B', timber: '#A78A63', stone: '#ACAA94', iron: '#A38974', forge: '#A59281', workshop: '#AA987B',
@@ -572,31 +635,7 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
     }
     market.buildingIds?.forEach((id, index) => quarter.set(id, { index, rank: marketRank, facingAnchor: yard?.center }));
   }
-  const entrances = plan.siege?.entries.filter(({ kind }) => kind === 'gate').map((entry) => ({
-    centerline: [...entry.approach, entry.outside, entry.position, entry.inside], width: entry.openingWidth * 0.79,
-  })) ?? [];
-  for (const lane of [...lanes, ...entrances]) {
-    for (let index = 1; index < lane.centerline.length; index += 1) {
-      const start = lane.centerline[index - 1];
-      const end = lane.centerline[index];
-      const length = distance(start, end);
-      if (!length) continue;
-      const angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
-      const portions = Math.max(1, Math.ceil(length / 0.7));
-      const tiles = Array.from({ length: portions + 1 }, (_, step) => offset(start, length * (step / portions), 0, angle));
-      const stoneStreet = lane.width > 1.28;
-      const paving = stoneStreet ? '#C7B38F' : '#B19A75';
-      terrain.ribbon(tiles, lane.width, 0.081, '#A78F6A');
-      terrain.ribbon(tiles, lane.width * 0.89, 0.089, paving);
-      for (const point of [start, end]) terrain.disc(point, lane.width * 0.445, 0.089, paving, 8);
-      for (let d = 0.44; d < length - 0.24; d += 0.76) {
-        const stoneCenter = offset(start, d, (Math.floor(d / 0.76) % 2 ? 1 : -1) * lane.width * 0.22, angle);
-        const shade = stoneStreet ? '#BDAB8C' : '#AC936E';
-        const corner = (x: number, y: number) => [...offset(stoneCenter, x, lane.width * y, angle), 0.096] as const;
-        terrain.quad(corner(-0.29, -0.22), corner(0.29, -0.22), corner(0.29, 0.22), corner(-0.29, 0.22), shade);
-      }
-    }
-  }
+  settlementPaving(plan).draw(terrain);
   for (const terrace of citadel.terraces) {
     terrain.ribbon([...terrace, terrace[0]], 0.28, 0.12, stone, true);
     terrain.ribbon([...terrace, terrace[0]], 0.14, 0.126, keep, true);

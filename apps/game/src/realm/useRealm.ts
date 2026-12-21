@@ -422,7 +422,8 @@ export function useRealm(reducedMotion = false) {
     if (!state?.combat || state.combat.auto || kind !== state.combat.kind || arena?.kind !== kind) return 0;
     let accepted = 0;
     if (state.combat.kind === "land" && arena.kind === "land") {
-      if (state.combat.stage !== "active" && (order.type === "build" || order.type === "wall" || order.type === "climb" || order.type === "deploy-ladder")) return 0;
+      if (state.combat.stage !== "active" && (order.type === "build" || order.type === "wall" || order.type === "climb"
+        || order.type === "deploy-ladder" || order.type === "wall-section" || order.type === "siege-tower")) return 0;
       const terrain = realmBattleTerrain(arena);
       if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, ids, order.to, terrain);
       else for (const id of ids) accepted += Number(issueBattleOrder(state.combat.state, id, order as BattleOrder, terrain));
