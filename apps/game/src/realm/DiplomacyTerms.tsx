@@ -34,8 +34,8 @@ function termDetails(terms: readonly NegotiationTerm[], realm: RealmState) {
         detail: term.treaty === "peace" ? "" : `Раундов ${term.duration}`, kind: term.kind };
     }
     const direction = `${factionName(term.from)} → ${factionName(term.to)}`;
-    if (term.kind === "tribute") return { title: `${term.gold} золота × ${term.turns}`, icon: termIcons.tribute, direction,
-      detail: "Выплаты", kind: term.kind };
+    if (term.kind === "tribute") return { title: `${term.gold} ${term.resource === "food" ? "ед. продовольствия" : "золота"} × ${term.turns}`,
+      icon: termIcons.tribute, direction, detail: term.resource === "food" ? "Поставки" : "Выплаты", kind: term.kind };
     const name = custody.find(({ id }) => id === term.characterId)?.name
       ?? realmHostageCandidates(realm, term.from).find(({ id }) => id === term.characterId)?.name ?? "Член династии";
     return { title: name, icon: termIcons.hostage, direction, detail: `Заложник · раундов ${term.turns}`, kind: term.kind };
@@ -70,6 +70,9 @@ export function TermsEditor({ realm, other, intent, terms, change }: {
   const opposite = (faction: number) => faction === player ? other : player;
   const withRoom = terms.length < MAX_NEGOTIATION_TERMS;
   const availableTreaty = treaties.find((treaty) => !terms.some((term) => term.kind === "treaty" && term.treaty === treaty));
+  const tributeUsed = (resource: "gold" | "food", except = -1) => terms.some((term, at) => at !== except && term.kind === "tribute"
+    && (term.resource ?? "gold") === resource);
+  const firstFreeTribute = !tributeUsed("gold") ? "gold" : !tributeUsed("food") ? "food" : undefined;
   const candidates = (faction: number) => realmHostageCandidates(realm, faction);
   const hostageFrom = [tributeFrom, opposite(tributeFrom)].find((id) =>
     candidates(id).length > 0 && !terms.some((term) => term.kind === "hostage" && term.from === id));
@@ -80,8 +83,10 @@ export function TermsEditor({ realm, other, intent, terms, change }: {
       <Button disabled={!withRoom || !availableTreaty} onClick={() => {
         if (availableTreaty) change([...terms, { kind: "treaty", treaty: availableTreaty, duration: availableTreaty === "peace" ? 1 : 3 }]);
       }}><Icon name="book" /> + Договор</Button>
-      <Button disabled={!withRoom || terms.some(({ kind }) => kind === "tribute")}
-        onClick={() => change([...terms, { kind: "tribute", from: tributeFrom, to: opposite(tributeFrom), gold: 30, turns: 3 }])}>
+      <Button disabled={!withRoom || !firstFreeTribute} onClick={() => {
+        if (firstFreeTribute) change([...terms, { kind: "tribute", from: tributeFrom, to: opposite(tributeFrom),
+          gold: firstFreeTribute === "food" ? 10 : 30, turns: 3, ...(firstFreeTribute === "food" ? { resource: "food" } : {}) }]);
+      }}>
         <Icon name="coin" /> + Выплаты
       </Button>
       <Button disabled={!withRoom || hostageFrom === undefined} onClick={() => {
@@ -112,8 +117,15 @@ export function TermsEditor({ realm, other, intent, terms, change }: {
           <option value={player} disabled={term.kind === "hostage" && !candidates(player).length}>{factionName(player)}</option>
           <option value={other} disabled={term.kind === "hostage" && !candidates(other).length}>{factionName(other)}</option>
         </select></label>
-        {term.kind === "tribute" ? <label><span>Золота за платёж</span><input type="number" inputMode="numeric" min={1} max={MAX_NEGOTIATION_GOLD}
-          value={term.gold || ""} onChange={(event) => replace(index, { ...term, gold: Number(event.target.value) })} /></label>
+        {term.kind === "tribute" ? <>
+          <label><span>Ресурс</span><select value={term.resource ?? "gold"} onChange={(event) =>
+            replace(index, { ...term, resource: event.target.value === "food" ? "food" : undefined })}>
+            <option value="gold" disabled={tributeUsed("gold", index)}>Золото</option>
+            <option value="food" disabled={tributeUsed("food", index)}>Продовольствие</option>
+          </select></label>
+          <label><span>За платёж</span><input type="number" inputMode="numeric" min={1} max={MAX_NEGOTIATION_GOLD}
+            value={term.gold || ""} onChange={(event) => replace(index, { ...term, gold: Number(event.target.value) })} /></label>
+        </>
           : <label><span>Член династии</span><select value={term.characterId} onChange={(event) => replace(index, { ...term, characterId: event.target.value })}>
             {!candidates(term.from).some(({ id }) => id === term.characterId) && <option value={term.characterId}>Недоступен</option>}
             {candidates(term.from).map(({ id, name, age }) => <option key={id} value={id}>{name}, {age}</option>)}

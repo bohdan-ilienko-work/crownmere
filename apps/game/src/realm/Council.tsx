@@ -4,7 +4,7 @@ import {
   AGREEMENTS, agreementAvailability, availableSkills, diplomaticStatus, realmCitiesIntel,
   getDiplomaticPair, HERO_TRAITS, heroAvailability, heroBattleEffects, heroRank, heroSight, LAND_UNITS,
   MAX_NEGOTIATION_COUNTERS, NAVAL_SHIPS, realmNegotiationQuote, realmRulerProfile, relationship, rulerTemperamentNames,
-  independenceAvailability, realmStartDisputes, realmVassalTradeLevy, realmVassalTradeRates, treatyTerminationAvailability,
+  realmIndependenceForecast, realmStartDisputes, realmVassalTradeLevy, realmVassalTradeRates, treatyTerminationAvailability,
   vassalageAvailability, vassalageBetween, warAvailability,
 } from "@crownmere/simulation";
 import type { Agreement, DiplomaticStatus, Hero, HeroBranch, NegotiationIntent, NegotiationOffer, NegotiationTerm,
@@ -24,13 +24,13 @@ const decisionText = {
   "already-offered": "В этом раунде вы уже обсуждали договор.",
   "wrong-status": "Договор недоступен при текущих отношениях.",
   "already-active": "Договор уже действует.",
-  "partner-taken": "У одной из держав уже есть партнёр.",
+  "partner-taken": "У одной из держав уже есть союзник.",
   "too-few-factions": "Для союза нужны хотя бы три державы.",
   "stale-request": "Предложение уже рассмотрено.",
   "war-protected": "Перемирие защищает от объявления войны.",
   vassalage: "Действующая вассальная связь препятствует этому действию.",
   "vassal-cycle": "Договор привёл бы к взаимному подчинению.",
-  "suzerain-at-peace": "Сюзерен должен воевать с третьей державой.",
+  "suzerain-at-peace": "Нужны сведения о войне сюзерена с третьей державой.",
   "confirm-breach": "Война нарушит действующие обязательства.",
   "no-treaty": "У этой пары нет такого договора.",
   "already-ending": "Срок уже истекает или уведомление отправлено.",
@@ -138,7 +138,7 @@ export function Council({ realm, send, close, target, notice, renderRelations, o
   const ourSuzerain = vassalage?.suzerain === picked;
   const ourVassal = vassalage?.vassal === picked;
   const independence = ourSuzerain && vassalage.independenceSince === undefined;
-  const warOption = independence ? independenceAvailability(realm.diplomacy, player, picked) : warAvailability(realm.diplomacy, player, picked);
+  const warOption = independence ? realmIndependenceForecast(realm, player, picked) : warAvailability(realm.diplomacy, player, picked);
   const targetStatus = diplomaticStatus(realm.diplomacy, player, picked);
   const knownCities = Object.values(realmCitiesIntel(realm, player)).filter((intel) => intel.status === "live" && intel.owner === picked).length;
   const compacts = (realm.diplomacy.compacts ?? []).filter(({ parties, status }) => status === "active" && parties.includes(player) && parties.includes(picked));

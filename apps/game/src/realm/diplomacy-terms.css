@@ -17,6 +17,12 @@
 .diplomacy-room .negotiation-term[data-term=treaty]:has(label:nth-of-type(3)) {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, .64fr) minmax(0, 1fr) 38px;
 }
+.diplomacy-room .negotiation-term[data-term=tribute] {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 38px;
+}
+.diplomacy-room .negotiation-term[data-term=tribute] .remove-negotiation-term {
+  grid-area: 1 / 3 / span 2 / 4;
+}
 .diplomacy-room .negotiation-term > legend { padding-inline: 5px; color: #eac57f; font-weight: 800; font-size: 12px; }
 .diplomacy-room .negotiation-term > legend svg { vertical-align: middle; width: 13px; height: 13px; }
 .diplomacy-room .negotiation-term label { display: grid; gap: 3px; min-width: 0; font-size: 11px; color: #dacba9; }

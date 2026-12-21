@@ -105,7 +105,9 @@ const buildArticles: CodexArticle[] = [
   { id: "building-market", section: "buildings", title: "Рыночный район", summary: "Торговый квартал даёт доход. Высокие уровни расширяют его застройку на тактической карте и требуют развития самого города.",
     facts: [fact("Уровни", "1–3"), fact("Базовый срок", "2–4 хода")], related: ["city-projects", "trade-contracts", "taxes"] },
   { id: "building-irrigation", section: "buildings", title: "Орошение", summary: "Каналы поднимают урожай и смягчают последствия засухи. Второй уровень орошения доступен в городе второго уровня.",
-    facts: [fact("Уровни", "1–2"), fact("Базовая стоимость", "60 / 100 золота"), fact("Базовый срок", "1 / 2 хода")], related: ["population", "supplies", "event-drought", "city-projects"] },
+    facts: [fact("Уровни", "1–2"), fact("Базовая стоимость", "60 / 100 золота"), fact("Базовый срок", "1 / 2 хода")],
+    paragraphs: ["Осаждающая армия может разорить каналы. Разграбление города тоже повреждает орошение. Восстановление занимает один или два хода в зависимости от уровня каналов."],
+    related: ["population", "supplies", "event-drought", "city-projects", "siege"] },
   ...(Object.entries(uniqueDistricts) as [UniqueDistrictKind, typeof uniqueDistricts[UniqueDistrictKind]][]).map(([kind, detail]): CodexArticle => ({
     id: `building-${kind}`, section: "buildings", title: detail.name, summary: detail.detail,
     keywords: ["уникальный район", "промысел"], facts: [fact("Уровни", "1–3"), fact("Материалы первого уровня", materials(detail.supplies)), fact("Базовый срок", "2–4 хода")],

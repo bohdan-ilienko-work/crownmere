@@ -1,6 +1,7 @@
 import { atlas, findTerrainRouteToAny, limitRoute, waterCost } from './atlas';
 import type { BattleWindow, LandRoute, Point } from './atlas';
 import type { RealmMarchOrder } from './realm-model';
+import type { PortBlockadePolicy, PortTradeBlockade } from './realm-port-blockades';
 import { add, direction, distance, dot, scale, subtract } from './battle-navigation';
 
 export const FLEET_MOVEMENT = 120;
@@ -45,6 +46,7 @@ export function fleetTransportCapacity(fleet: Pick<Fleet, 'ships'>): number {
 export interface Blockade {
   portId: string;
   fleetId: string;
+  policy?: PortBlockadePolicy;
 }
 
 export interface NavalPort {
@@ -52,6 +54,7 @@ export interface NavalPort {
   dock: Point;
   owner: number | null;
   capacity?: number;
+  tradeBlockade?: PortTradeBlockade;
 }
 
 export type NavalRelationship = (a: number, b: number) => boolean;
@@ -243,6 +246,7 @@ export interface TradeVoyage {
   entranceId: number | null;
   route: LandRoute | null;
   reason: 'open' | 'blockade' | 'intercepted' | 'damaged';
+  blockadeCollectors?: number[];
 }
 
 interface TradeRoute {
@@ -276,6 +280,7 @@ export interface TradeIncome {
   income: number;
   portIncome: number;
   treatyIncome: number;
+  treatyPartners: number[];
   voyages: TradeVoyage[];
 }
 
@@ -285,26 +290,35 @@ export function calculateTrade(
 ): TradeIncome {
   const activeBlockades = clearInvalidBlockades(blockades, ports, fleets, atWar);
   function voyagesFor(owner: number): TradeVoyage[] {
-    const blocked = fleets.filter((fleet) => !fleet.held && fleet.ships.some(({ condition }) => condition > 0) && atWar(owner, fleet.faction))
-      .map(({ position }) => position).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const hostileFleets = fleets.filter((fleet) => !fleet.held && fleet.ships.some(({ condition }) => condition > 0) && atWar(owner, fleet.faction))
+      .sort((a, b) => a.position[0] - b.position[0] || a.position[1] - b.position[1]);
     return ports.filter((port) => port.owner === owner).map((port) => {
-      if (activeBlockades.some(({ portId }) => portId === port.id)) {
+      const blockade = activeBlockades.find(({ portId }) => portId === port.id);
+      const tollFleet = blockade?.policy && blockade.policy !== 'closed' ? fleets.find(({ id }) => id === blockade.fleetId) : undefined;
+      const tradeBlockade = port.tradeBlockade ?? (blockade && {
+        closed: !tollFleet,
+        collectors: tollFleet && blockade.policy === 'tribute' ? [tollFleet.faction] : [],
+        fleetId: tollFleet?.id,
+      });
+      if (tradeBlockade?.closed) {
         return { portId: port.id, income: 0, entranceId: null, route: null, reason: 'blockade' };
       }
       const capacity = port.capacity ?? 1;
       if (!Number.isFinite(capacity) || capacity <= 0) return { portId: port.id, income: 0, entranceId: null, route: null, reason: 'damaged' };
-      const route = marketRoute(port.dock, blocked);
+      const route = marketRoute(port.dock, hostileFleets.filter(({ id }) => id !== tradeBlockade?.fleetId).map(({ position }) => position));
       return route
-        ? { portId: port.id, income: Math.floor(25 * capacity + EPSILON), entranceId: route.id, route: route.route, reason: 'open' }
+        ? { portId: port.id, income: Math.floor(25 * capacity + EPSILON), entranceId: route.id, route: route.route, reason: 'open',
+            ...(tradeBlockade?.collectors.length ? { blockadeCollectors: tradeBlockade.collectors } : {}) }
         : { portId: port.id, income: 0, entranceId: null, route: null, reason: 'intercepted' };
     });
   }
   const voyages = voyagesFor(faction);
   const portIncome = voyages.reduce((total, { income }) => total + income, 0);
-  let treatyIncome = 0;
+  let treatyPartners: number[] = [];
   if (tradingWith && portIncome) {
     const partners = new Set(ports.flatMap(({ owner }) => owner !== null && owner !== faction && tradingWith(faction, owner) ? [owner] : []));
-    treatyIncome = 8 * [...partners].filter((partner) => voyagesFor(partner).some(({ income }) => income > 0)).length;
+    treatyPartners = [...partners].filter((partner) => voyagesFor(partner).some(({ income }) => income > 0)).sort((a, b) => a - b);
   }
-  return { income: portIncome + treatyIncome, portIncome, treatyIncome, voyages };
+  const treatyIncome = 8 * treatyPartners.length;
+  return { income: portIncome + treatyIncome, portIncome, treatyIncome, treatyPartners, voyages };
 }

@@ -1,0 +1,63 @@
+.agent-main-tabs { margin-block-end: 10px; }
+.agent-main-tabs .agent-intel-badge {
+  min-width: 1.4em;
+  padding-inline: 3px;
+  color: #231b13;
+  background: #d7b373;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.agent-intelligence, .agent-intel-reports { display: grid; gap: 9px; }
+.agent-intelligence h3, .agent-intel-forecast h3 { margin: 0; font-size: 15px; color: var(--ink); }
+.agent-intelligence p, .agent-intel-report p { margin: 0; }
+.agent-intelligence header p { margin-block-start: 4px; }
+.agent-intelligence :is(p, small), .agent-intel-report :is(p, small) { color: var(--hint); font-size: var(--realm-label); }
+.agent-intel-list { display: grid; gap: 7px; padding: 0; margin: 0; list-style: none; }
+.agent-intel-lead, .agent-intel-report, .agent-intel-forecast {
+  padding: 9px 10px;
+  border: 1px solid #8e745169;
+  border-left: 2px solid #b0915b;
+  border-radius: 2px;
+  background: #2e281f;
+}
+.agent-intel-lead { display: grid; gap: 5px; }
+.agent-intel-site, .agent-intel-choose, .agent-intel-forecast > div, .agent-intel-report > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 9px;
+}
+.agent-intel-site strong, .agent-intel-report strong { overflow-wrap: anywhere; }
+.agent-intel-choose { align-items: center; }
+.agent-intel-parties { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--ink); }
+.agent-intel-parties > span { display: inline-flex; align-items: center; gap: 5px; }
+.agent-intel-parties .crest { inline-size: 21px; block-size: 21px; min-inline-size: 21px; }
+.agent-intel-empty { padding: 8px 10px; border-block: 1px solid #8e745140; }
+.agent-intel-networks .agent-intel-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; }
+.agent-intel-networks .agent-intel-list li span { color: var(--hint); }
+.agent-intel-networks summary, .agent-intel-factors summary { color: #dfc298; }
+.agent-intel-agents { margin: 0; }
+.agent-intel-agents small { white-space: normal; }
+.agent-intel-forecast > div > strong { color: #efcb82; font-variant-numeric: tabular-nums; }
+.agent-intel-forecast dl { margin: 4px 0 0; }
+.agent-intel-forecast dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 3px 8px;
+  padding-block: 3px;
+  color: var(--hint);
+  border-top: 1px solid #8e74513b;
+  font-size: var(--realm-label);
+}
+.agent-intel-forecast dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.agent-intel-forecast dd[data-effect="1"] { color: #c6d99d; }
+.agent-intel-forecast dd[data-effect="-1"] { color: #f0ad9d; }
+.agent-intel-report { display: grid; gap: 3px; }
+.agent-intel-report:is([data-outcome="full"], [data-outcome="partial"]) { border-left-color: #b6c383; }
+.agent-intel-report:is([data-outcome="escape"], [data-outcome="death"], [data-outcome="failed"]) { border-left-color: #d89980; }
+.agent-intel-report strong { color: var(--ink); }
+
+@media (max-width: 440px) {
+  .agent-intel-choose .realm-button { flex: 1 1 100%; }
+}

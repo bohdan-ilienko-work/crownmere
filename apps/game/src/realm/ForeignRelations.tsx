@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent, TouchEvent } from "react";
-import { getDiplomaticPair, realmWarHeadline, vassalageBetween } from "@crownmere/simulation";
-import type { Agreement, DiplomaticPair, DiplomacyState, RealmState } from "@crownmere/simulation";
+import { realmDiplomaticIntel, realmWarHeadline } from "@crownmere/simulation";
+import type { Agreement, DiplomaticPair, DiplomacyState, RealmDiplomaticIntel, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { diplomacyGraphHits } from "./diplomacy-graph-hit";
 import { diplomacyGraphPath } from "./diplomacy-graph-routing";
@@ -20,11 +20,14 @@ const bonds = {
   passage: { label: "Проход", icon: "boot", color: "#a7cff7" },
   compact: { label: "Договор", icon: "book", color: "#a7cff7" },
   peace: { label: "Мир", icon: "flag", color: "#c5b89f" },
+  unknown: { label: "Нет сведений", icon: "inspect", color: "#aa9b81" },
 } as const;
 type Bond = keyof typeof bonds;
 type RelationEdge = { from: number; to: number; bond: Bond };
 type Inspection = { edge: RelationEdge } | { choices: RelationEdge[] };
 const rank = Object.keys(bonds) as Bond[];
+const pairKey = (a: number, b: number) => a < b ? `${a}/${b}` : `${b}/${a}`;
+const isEdge = (bond: Bond) => bond !== "peace" && bond !== "unknown";
 
 function mainBond(pair: DiplomaticPair): Bond {
   return rank.find((kind) => pair.status === kind || pair.treaties.some((treaty) => treaty.kind === kind)) ?? "peace";
@@ -37,16 +40,18 @@ function describeBond(pair: DiplomaticPair) {
     : `Проход через земли державы «${factionName(grantor)}»`).join(" · ");
 }
 
-function relationBetween(realm: RealmState, from: number, to: number) {
-  const { diplomacy } = realm;
-  const pair = getDiplomaticPair(diplomacy, from, to);
-  const vassalage = vassalageBetween(diplomacy, from, to);
-  let bond: Bond = vassalage && pair?.status !== "war" ? "vassalage" : pair ? mainBond(pair) : "peace";
-  if (bond === "peace" && hasBilateralObligation(realm, from, to)) bond = "compact";
+function relationBetween(realm: RealmState, from: number, to: number, intel?: RealmDiplomaticIntel) {
+  if (!intel) return { id: to, bond: "unknown" as const, detail: bonds.unknown.label, canInspect: false };
+  const { pair, vassalage } = intel;
+  let bond: Bond = vassalage && pair.status !== "war" ? "vassalage" : mainBond(pair);
+  if (bond === "peace" && hasBilateralObligation(realm, from, to, intel)) bond = "compact";
+  if (intel.source === "report") {
+    return { id: to, bond, detail: `${bonds[bond].label} · доклад раунда ${intel.learnedRound}`, canInspect: true };
+  }
   const vassalStatus = vassalage?.independenceSince !== undefined ? "Война за независимость"
     : bond === "vassalage" ? vassalage?.suzerain === to ? "Сюзерен" : "Вассал" : undefined;
-  const detail = bond === "compact" ? "Действующие обязательства" : pair ? describeBond(pair) : "Мир";
-  return { id: to, bond, detail: vassalStatus ?? detail };
+  const detail = bond === "compact" ? "Действующие обязательства" : describeBond(pair);
+  return { id: to, bond, detail: vassalStatus ?? detail, canInspect: isEdge(bond) };
 }
 
 const chartLegend = [
@@ -73,8 +78,7 @@ const announcements: Record<string, [string, Bond]> = {
   restoration: ["Восстановлена держава", "vassalage"],
 };
 
-function dispatches({ history, compacts }: DiplomacyState) {
-  // Public foreign affairs only. Keep private exchanges, tribute and hostages out of this feed.
+function dispatches({ history, compacts }: Pick<DiplomacyState, "history" | "compacts">) {
   const packages = new Map(compacts?.map((item) => [item.id, item]));
   const betrayals = new Set(history.filter(({ kind }) => kind === "betrayal").map(({ subject }) => subject));
   const independenceWars = new Set(history.filter(({ kind }) => kind === "independence-war")
@@ -99,17 +103,32 @@ function dispatches({ history, compacts }: DiplomacyState) {
   }).reverse();
 }
 
-function RelationDetails({ realm, edge }: { realm: RealmState; edge: RelationEdge }) {
+function RelationDetails({ realm, edge, intel, openNegotiations }: {
+  realm: RealmState; edge: RelationEdge; intel: RealmDiplomaticIntel; openNegotiations: (id: number) => void;
+}) {
   const { from, to, bond } = edge;
-  const { status, summary, terms } = foreignRelationDetails(realm, from, to);
+  const { status, summary, terms } = foreignRelationDetails(realm, from, to, intel);
+  function party(id: number) {
+    const portrait = <><EnvoyPortrait id={id} /><strong>{factionName(id)}</strong></>;
+    if (id === realm.player) return <div className="fr-pair-party">{portrait}</div>;
+    return <button type="button" className="fr-pair-party" aria-label={`Переговоры · ${factionName(id)}`}
+      onClick={() => openNegotiations(id)}>
+      {portrait}
+    </button>;
+  }
   return <div className="fr-relation-detail" aria-label="Условия связи" role="region">
     <div className="fr-pair-banner">
-      <div><EnvoyPortrait id={from} /><strong>{factionName(from)}</strong></div>
+      {party(from)}
       <Icon name={bonds[bond].icon} style={{ color: bonds[bond].color }} />
-      <div><EnvoyPortrait id={to} /><strong>{factionName(to)}</strong></div>
+      {party(to)}
     </div>
+    {intel.source === "report" && <div className="fr-report-source">
+      {intel.quality === "partial" ? "Частичный доклад" : "Доклад агентов"} · раунд {intel.learnedRound}
+      {intel.quality === "full" && <small>Условия и сроки на момент доклада.</small>}
+    </div>}
     <div className="fr-pair-status" data-status={status}>
-      <strong>{bond === "vassalage" ? bonds.vassalage.label : bonds[status].label}</strong>
+      <strong>{intel.quality === "partial" || bond === "vassalage" ? bonds[bond].label : bonds[status].label}</strong>
+      {intel.quality === "partial" && <p>Условия и срок пока неизвестны.</p>}
       {summary && <p>{summary}</p>}
     </div>
     {terms.length > 0 && <ul className="fr-terms">
@@ -151,15 +170,26 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
   const columns = Math.min(Math.max(3, Math.floor(chartWidth / 69)), 6, Math.max(1, ids.length));
   const rows = Math.max(1, Math.ceil(ids.length / columns));
   const chartSize = { width: columns * 100, height: rows * 96 };
+  const intelByPair = useMemo(() => {
+    const known = new Map<string, RealmDiplomaticIntel>();
+    for (const [index, from] of ids.entries()) {
+      for (const to of ids.slice(index + 1)) {
+        const intel = realmDiplomaticIntel(realm, realm.player, from, to);
+        if (intel) known.set(pairKey(from, to), intel);
+      }
+    }
+    return known;
+  }, [realm, ids]);
   const edges = useMemo(() => ids.flatMap((from, fromIndex) => {
     return ids.slice(fromIndex + 1).flatMap((to, offset) => {
-      const { bond } = relationBetween(realm, from, to);
-      if (bond === "peace") return [];
+      const { bond } = relationBetween(realm, from, to, intelByPair.get(pairKey(from, to)));
+      if (!isEdge(bond)) return [];
       const path = diplomacyGraphPath(fromIndex, fromIndex + 1 + offset, columns, rows);
       return [{ from, to, bond, path }];
     });
-  }), [realm, ids, columns, rows]);
+  }), [realm, ids, columns, rows, intelByPair]);
   const link = inspection && "edge" in inspection ? inspection.edge : null;
+  const inspectedIntel = link ? intelByPair.get(pairKey(link.from, link.to)) : undefined;
   const choices = inspection && "choices" in inspection ? inspection.choices : null;
   useEffect(() => {
     const heading = detailsHeading.current;
@@ -169,7 +199,7 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
       heading.scrollIntoView({ block: "nearest" });
     }
   }, [inspection]);
-  const neighbors = ids.filter((id) => id !== picked).map((id) => relationBetween(realm, picked, id))
+  const neighbors = ids.filter((id) => id !== picked).map((id) => relationBetween(realm, picked, id, intelByPair.get(pairKey(picked, id))))
     .sort((a, b) => rank.indexOf(a.bond) - rank.indexOf(b.bond) || factionName(a.id).localeCompare(factionName(b.id), "ru"));
   const neighborsById = new Map(neighbors.map((relation) => [relation.id, relation]));
   const highlights = ({ from, to }: RelationEdge) => link
@@ -181,7 +211,29 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
     <path key={`${edge.from}/${edge.to}`} d={edge.path} stroke={bonds[edge.bond].color}
       data-bond={edge.bond} data-from={edge.from} data-to={edge.to} data-highlighted={highlighted}
       vectorEffect="non-scaling-stroke" />);
-  const reports = history ? dispatches(realm.diplomacy) : [];
+  const visibleEvents = new Map<string, DiplomacyState["history"][number]>();
+  const visibleCompacts = new Map<string, NonNullable<DiplomacyState["compacts"]>[number]>();
+  if (history) {
+    for (const event of realm.diplomacy.history) {
+      if (event.from === realm.player || event.to === realm.player) visibleEvents.set(event.id, event);
+    }
+    for (const compact of realm.diplomacy.compacts ?? []) {
+      if (compact.parties.includes(realm.player)) visibleCompacts.set(compact.id, compact);
+    }
+    for (const intel of intelByPair.values()) {
+      if (intel.source === "direct") continue;
+      for (const event of intel.history) {
+        if ((intel.historyQuality?.[event.id] ?? intel.quality) === "full") visibleEvents.set(event.id, event);
+      }
+      if (intel.quality === "full") {
+        for (const compact of intel.compacts) visibleCompacts.set(compact.id, compact);
+      }
+    }
+  }
+  const reports = history ? dispatches({
+    history: [...visibleEvents.values()].sort((a, b) => a.round - b.round || a.id.localeCompare(b.id, "en", { numeric: true })),
+    compacts: [...visibleCompacts.values()],
+  }) : [];
 
   function focus(id: number) {
     setPicked(id);
@@ -267,7 +319,7 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
               const isLinkParty = !!link && (link.from === id || link.to === id);
               return <div key={id} className="fr-node-cell">
                 <button type="button" className="fr-node" aria-pressed={id === picked} data-faction={id}
-                  data-related={link ? isLinkParty : bond !== "peace"} data-link-party={isLinkParty}
+                  data-related={link ? isLinkParty : isEdge(bond)} data-link-party={isLinkParty}
                   onClick={() => focus(id)} aria-label={detail ? `${factionName(id)} · ${detail}` : factionName(id)}
                   title={detail ? `${factionName(id)} · ${detail}` : factionName(id)}
                   style={{ "--fr-faction": factionColor(id), "--fr-bond": bonds[isLinkParty ? link.bond : bond].color } as CSSProperties}>
@@ -295,14 +347,15 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
           <Icon name={history ? "back" : "book"} />{history ? "К связям" : "Летопись"}
         </button>}
       </header>
-      {link ? <RelationDetails key={`${link.from}/${link.to}`} realm={realm} edge={link} />
+      {link && inspectedIntel ? <RelationDetails key={`${link.from}/${link.to}`} realm={realm} edge={link} intel={inspectedIntel}
+        openNegotiations={openNegotiations} />
         : choices ? <div className="fr-line-choices" role="group" aria-label="Линии под касанием">
           {choices.map((edge) => <button key={`${edge.from}/${edge.to}`} type="button" onClick={() => setInspection({ edge })}>
             <Icon name={bonds[edge.bond].icon} style={{ color: bonds[edge.bond].color }} />
             <span><strong>{factionName(edge.from)} · {factionName(edge.to)}</strong><small>{bonds[edge.bond].label}</small></span>
           </button>)}
         </div> : history ? <ol className="fr-log">
-        {reports.length === 0 && <li>Пока нет известий. Здесь появятся объявления войны, договоры и разрывы союзов.</li>}
+        {reports.length === 0 && <li>Здесь появятся вести от ваших послов и агентурных сетей.</li>}
         {reports.map(({ id, label, round, bond, text }) => <li key={id}>
           <div className="fr-date">Раунд <b>{round}</b></div>
           <div><b style={{ color: bonds[bond].color }}>{label}</b>
@@ -310,13 +363,13 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
         </li>)}
       </ol> : <>
         <div className="fr-list" key={picked}>
-          {neighbors.map(({ id, bond, detail }) =>
+          {neighbors.map(({ id, bond, detail, canInspect }) =>
             <div className="fr-neighbor" key={id}>
               <button type="button" className="fr-neighbor-main" onClick={() => focus(id)}>
                 <EnvoyPortrait id={id} /><strong>{factionName(id)}</strong>
                 <span style={{ color: bonds[bond].color }}>{detail}</span>
               </button>
-              {bond !== "peace" && <button type="button" className="fr-inspect-link" id={`fr-inspect-${id}`}
+              {canInspect && <button type="button" className="fr-inspect-link" id={`fr-inspect-${id}`}
                 aria-label={`Условия связи · ${factionName(picked)} и ${factionName(id)}`} onClick={() => {
                   returnFocus.current = id;
                   setInspection({ edge: { from: picked, to: id, bond } });

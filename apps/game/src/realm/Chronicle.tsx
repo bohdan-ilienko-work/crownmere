@@ -1,13 +1,12 @@
 import { useMemo, useState } from "react";
-import { HERO_TRAITS, immediateProvinceEffects, LAND_UNITS, realmChronicleWarEntry, realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceWeatherList,
-  realmVisibleLog } from "@crownmere/simulation";
+import { HERO_TRAITS, immediateProvinceEffects, LAND_UNITS, realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceWeatherList } from "@crownmere/simulation";
 import type { HeroTrait, RealmLogEntry, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { UnitPortrait } from "./UnitPortrait";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
 import type { RealmSession } from "./useRealm";
 import { CampaignArtwork, chronicleArtwork, provinceArtwork } from "./CampaignArtwork";
-import { chronicleStory } from "./chronicle-entry";
+import { chronicleEntries, chronicleStory } from "./chronicle-entry";
 import type { ChronicleStory } from "./chronicle-entry";
 import "./chronicle.css";
 
@@ -146,20 +145,20 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [visible, setVisible] = useState(pageSize);
-  const [entryId, setEntryId] = useState<number>();
+  const [entryId, setEntryId] = useState<string>();
   const [decisionKey, setDecisionKey] = useState<string>();
   const choices = campaignDecisions(realm);
   const effects = realmProvinceEventEffects(realm, realm.player);
   const weather = realmProvinceWeatherList(realm);
   const ownTurn = realm.factions.find(({ id }) => id === realm.player)?.turns ?? 0;
   const decision = choices.find(({ key }) => key === decisionKey);
-  const news = useMemo(() => realmVisibleLog(realm, realm.player).reverse().map((archived) => {
-    const entry = realmChronicleWarEntry(realm, archived);
+  const news = useMemo(() => chronicleEntries(realm).map(({ id, entry }) => {
     const story = chronicleStory(entry, realm.player);
     const art = story?.artKind ? provinceArtwork(story.artKind) : chronicleArtwork(entry);
-    return { entry, story, art, text: story?.headline ?? entry.text, style: describe(entry, story) };
+    const style: EntryStyle = id.startsWith("report/") ? { filter: "diplomacy", label: "Донесение" } : describe(entry, story);
+    return { id, entry, story, art, text: story?.headline ?? entry.text, style };
   }), [realm]);
-  const selected = news.find(({ entry }) => entry.sequence === entryId);
+  const selected = news.find(({ id }) => id === entryId);
   const text = searchable(query.trim());
   const matching = news.filter(({ entry, style, story, text: headline }) => (filter === "all" || filter === style.filter) && (!text || searchable(
     [headline, entry.text, entry.details, story?.title, story?.lead, ...(story?.details ?? []), style.label,
@@ -203,9 +202,9 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
           <input type="search" value={query} placeholder="Поиск по событиям" aria-label="Поиск по событиям"
             onChange={(event) => { setQuery(event.target.value); setVisible(pageSize); }} />
         </div>
-        {entries.length ? <ol className="chronicle-list" aria-label="События кампании">{entries.map(({ entry, style, art, text }, index) => <li key={entry.sequence}>
+        {entries.length ? <ol className="chronicle-list" aria-label="События кампании">{entries.map(({ id, entry, style, art, text }, index) => <li key={id}>
           {(index === 0 || entries[index - 1].entry.round !== entry.round) && <h3 className="chronicle-round">Раунд {entry.round}</h3>}
-          <button type="button" className="chronicle-entry" data-category={style.filter} onClick={() => setEntryId(entry.sequence)}>
+          <button type="button" className="chronicle-entry" data-category={style.filter} onClick={() => setEntryId(id)}>
             <CampaignArtwork scene={art} faction={entry.faction} variant="thumb" />
             <span><small>{style.label}{entry.faction === null ? "" : ` · ${factionName(entry.faction)}`}</small><strong>{text}</strong></span>
             <Icon name="arrow" />

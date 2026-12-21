@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  atlas, availableSkills, BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, cityDevelopment, cityGateCapacity, cityProduction, commodityNames,
+  atlas, availableSkills, BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, cityDevelopment, cityGateCapacity, cityIrrigationCondition, cityProduction, cityProvision, commodityNames,
   diplomaticStatus, forecastRealmIncome, forecastRealmTrade, heroForGroup, imperialCapitalId, LAND_UNITS,
   NAVAL_SHIPS, nextRealmOpener, realmAssaultProblem, realmSortieProblem, realmCityKind, realmCityYield, realmDiplomacyActor,
   planRealmAgentMarch, REALM_AGENT_RULES, realmAgentList, realmArmyLoyalty, realmCityTaxes, realmTaxRateNames,
+  realmIrrigationRaidProblem, realmPortBlockaders,
   realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, realmPassageDecision, realmPassageLocked, realmOccupationDecision, realmRestorationCandidates, realmTradeRoutes, tradeInterceptRange,
   forecastRealmMarch, forecastRealmFleetMarch,
   provinceCommodities, provinceSpecialty, provinceStock, realmCitiesIntel, realmSightAreas, realmProvinceEventChoices,
@@ -39,6 +40,7 @@ import { BattleReplay } from "./Replay";
 import { CargoTransfers, FleetPorts, TransportOrders } from "./Transport";
 import { IntelCrest, intelOwnerName, intelSourceName } from "./Intel";
 import { AgentsPanel, agentSigns, agentStatus, agentSupport } from "./Agents";
+import { PortSecurity, portBlockadeLabel } from "./PortSecurity";
 import { cue } from "./audio";
 import "./campaign-hud.css";
 import "./campaign-context.css";
@@ -53,6 +55,7 @@ type Overlay =
   | { kind: "embark"; portId: string; armyId: string }
   | { kind: "disembark"; portId: string; fleetId: string }
   | { kind: "agents"; agentId?: string; targetId?: string; armyId?: string }
+  | { kind: "port-security"; portId: string; groupId?: string }
   | { kind: "trade-routes"; routeId?: string; groupId?: string }
   | { kind: "council"; id?: number }
   | { kind: "service" | "hero" | "roster" | "recruit-army" | "restoration"; id: string };
@@ -85,10 +88,12 @@ function locationFor(encounter: NonNullable<RealmState["pending"]>, player: numb
   };
   if (encounter.kind === "naval") return {
     ...view, field: encounter.spec.field,
-    label: encounter.portId ? `Причал · ${provinceName(encounter.portId)}` : "Акватория плёса",
+    label: encounter.reliefPortId ? `Деблокада · ${provinceName(encounter.reliefPortId)}`
+      : encounter.portId ? `Причал · ${provinceName(encounter.portId)}` : "Акватория плёса",
   };
   return {
-    ...view, field: encounter.field, label: encounter.cityId ? provinceName(encounter.cityId)
+    ...view, field: encounter.field, label: encounter.reliefPortId ? `Деблокада · ${provinceName(encounter.reliefPortId)}`
+      : encounter.cityId ? provinceName(encounter.cityId)
       : pointDistance(encounter.point, willowBridge) < 14 ? "Ивовый мост" : "Поле сражения",
     gate: encounter.battle.gate ? { point: tacticalToWorld(encounter.battle.gate.position, encounter.field) } : undefined,
   };
@@ -221,10 +226,18 @@ export function RealmView({ realm, session, settings, toggle }: {
   const cityTax = useMemo(() => city?.owner === realm.player && !realm.tutorial ? realmCityTaxes(realm, city) : null,
     [city, realm]);
   const province = city && atlas.provinces.find(({ id }) => id === city.id);
+  const portBlockaders = province?.dock ? realmPortBlockaders(realm, province.id, realm.player) : [];
+  const managedPort = focusedGroup?.faction === realm.player ? focusedGroup.type === "fleet"
+    ? realm.blockades.find(({ fleetId }) => fleetId === focusedGroup.id)?.portId
+    : focusedGroup.portBlockadeId ?? atlas.provinces.find(({ id, dock }) => id === focusedGroup.siegeCityId && dock)?.id : undefined;
   const cityKind = city && province ? realmCityKind(city, province.type) : undefined;
   const cityYield = cityKind ? realmCityYield[cityKind] : undefined;
   const intel = city ? cityIntel[city.id] : undefined;
   const cityDetails = intel?.status === "live" ? intel.details : undefined;
+  const irrigationKnown = Boolean(city && cityDetails && cityProvision(city).irrigation > 0);
+  const irrigationCondition = irrigationKnown && city ? cityIrrigationCondition(city) : 0;
+  const irrigationRaidProblem = city && irrigationCondition > 0 && selected?.type === "army" && selected.siegeCityId === city.id
+    ? realmIrrigationRaidProblem(realm, selected.id, city.id) : undefined;
   const diplomaticOwner = intel?.status === "live" ? intel.owner : undefined;
   const development = city && cityDetails ? cityDevelopment(city) : undefined;
   const production = city && cityDetails ? cityProduction(city) : undefined;
@@ -709,7 +722,7 @@ export function RealmView({ realm, session, settings, toggle }: {
             {selected?.type === "army" && canAct && pointDistance(selected.position, province.gate) > (hostile ? 8.00001 : 0.1)
               && <Button primary disabled={!selected.movement} onClick={() => plan(selected, province.gate, city.id)}>
                 {city.owner === realm.player ? city.armyId ? "Пополнить гарнизон" : "Встать в гарнизон" : "Подойти к городу"} <Icon name="arrow" /></Button>}
-            {city.owner === realm.player && city.siegeArmyId && <>
+            {city.owner === realm.player && city.siegeArmyId && (realm.tutorial || !portBlockaders.some(({ siege }) => siege)) && <>
               <Button primary disabled={!canAct || !!sortieProblem} onClick={() => send({ type: "sortie", cityId: city.id })}>Вылазка · 10 ОП <Icon name="sword" /></Button>
               {sortieProblem && <small>{sortieProblem}</small>}
             </>}
@@ -722,6 +735,12 @@ export function RealmView({ realm, session, settings, toggle }: {
                   : <Button disabled={!canAct || !!assaultProblem} onClick={() => send({ type: "siege", cityId: city.id, armyId: selected.id })}>Осада</Button>}
               </div>
               {assaultProblem && <small>{assaultProblem}</small>}
+              {!realm.tutorial && selected.siegeCityId === city.id && irrigationCondition > 0 && <>
+                <Button disabled={!canAct || Boolean(irrigationRaidProblem)} onClick={() => send({
+                  type: "raid-irrigation", armyId: selected.id, cityId: city.id,
+                })}>Разорить орошение · 10 ОП</Button>
+                {irrigationRaidProblem && <small>{irrigationRaidProblem}</small>}
+              </>}
             </>}
             {selected?.type === "fleet" && province.dock && canAct && pointDistance(selected.position, province.dock) >= 0.1 && <Button primary
               onClick={() => plan(selected, province.dock!, city.id)}>К причалу <Icon name="arrow" /></Button>}
@@ -739,7 +758,11 @@ export function RealmView({ realm, session, settings, toggle }: {
             </Button>}
             {city.owner === realm.player && canAct && realmRestorationCandidates(realm, realm.player, city.id).length > 0
               && <Button onClick={() => setOverlay({ kind: "restoration", id: city.id })}><Icon name="flag" /> Восстановить державу</Button>}
-            {hostile && selected?.type === "fleet" && province.dock && <Button
+            {!realm.tutorial && province.dock && (portBlockaders.length > 0 || city.owner === realm.player || hostile && selected) &&
+              <Button onClick={() => setOverlay({ kind: "port-security", portId: city.id, groupId: selected?.id })}>
+                <Icon name="flag" /> {portBlockaders.length ? portBlockadeLabel(portBlockaders) : hostile ? "Блокировать порт" : "Состояние порта"}
+              </Button>}
+            {realm.tutorial && hostile && selected?.type === "fleet" && province.dock && <Button
               disabled={!canAct || (selected.movement < 10 && !(realm.freeBlockade?.fleetId === selected.id && realm.freeBlockade.portId === city.id)) || pointDistance(selected.position, province.dock) > 8.00001}
               onClick={() => send({ type: "blockade", fleetId: selected.id, portId: city.id })}>Блокировать порт</Button>}
             {diplomaticOwner != null && diplomaticOwner !== realm.player &&
@@ -761,6 +784,7 @@ export function RealmView({ realm, session, settings, toggle }: {
             <dl className="context-facts">
               <div><dt>Гарнизон</dt><dd>{cityDetails?.garrison ?? "Вне обзора"}</dd></div>
               {!realm.tutorial && <div className="context-specialty"><dt>{specialty.landmark}</dt><dd>{commodityNames[specialty.commodity]}{production && ` +${production.amount}`}</dd></div>}
+              {!realm.tutorial && irrigationKnown && <div><dt>Орошение</dt><dd>{irrigationCondition}% состояния</dd></div>}
               {city.owner === realm.player && cityYield && <><div><dt>Доход</dt><dd>{cityYield[0]} золота · {cityYield[1]} рез.</dd></div>
                 {cityTax && <><div><dt>Лояльность</dt><dd>{cityTax.loyalty}/100</dd></div>
                   <div><dt>Налоги</dt><dd>{realmTaxRateNames[cityTax.rate]}</dd></div>
@@ -828,6 +852,9 @@ export function RealmView({ realm, session, settings, toggle }: {
                   plan(focusedGroup, destination.gate, destination.id);
                 }}>К Ивовому броду <Icon name="arrow" /></Button>}
               {focusedGroup.type === "army" && focusedGroup.siegeCityId && <Button onClick={() => send({ type: "lift-siege", armyId: focusedGroup.id })}>Снять свою осаду</Button>}
+              {!realm.tutorial && managedPort && <Button onClick={() => setOverlay({ kind: "port-security", portId: managedPort, groupId: focusedGroup.id })}>
+                <Icon name="flag" /> Режим блокады
+              </Button>}
               {focusedGroup.type === "fleet" && realm.blockades.some(({ fleetId }) => fleetId === focusedGroup.id)
                 && <Button onClick={() => send({ type: "lift-blockade", fleetId: focusedGroup.id })}>Снять блокаду</Button>}
             </div>
@@ -928,6 +955,8 @@ export function RealmView({ realm, session, settings, toggle }: {
           </Button>
           <Button onClick={() => session.send({ type: "reconsider-assault", choice: "withdraw" })}>Отступить</Button>
         </div>}
+        {match.reliefPortId && match.attackerFaction === realm.player && <Button
+          onClick={() => session.send({ type: "answer-battle", choice: "retreat" })}>Отступить от порта</Button>}
         {match.defenderFaction === realm.player && match.canRetreat.length > 1 && <label className="retreat-picker">
           Направление отхода
           <select value={retreatIndex} onChange={(event) => setRetreatChoice({ battle: match.id, index: Number(event.target.value) })}>
@@ -1010,6 +1039,8 @@ export function RealmView({ realm, session, settings, toggle }: {
       }} />}
     {activeOverlay?.kind === "agents" && <AgentsPanel realm={realm} session={session} close={() => setOverlay(null)}
       startAgent={activeOverlay.agentId} startTarget={activeOverlay.targetId} startArmy={activeOverlay.armyId} onRoute={planAgent} />}
+    {activeOverlay?.kind === "port-security" && <PortSecurity realm={realm} session={session} portId={activeOverlay.portId}
+      preferred={activeOverlay.groupId} close={() => setOverlay(null)} />}
     {(activeOverlay?.kind === "embark" || activeOverlay?.kind === "disembark") && <TransportOrders realm={realm}
       selection={activeOverlay} notice={session.notice} close={() => setOverlay(null)} issue={transport} />}
     {portFleet && activeOverlay?.kind === "fleet-cargo" &&
@@ -1050,6 +1081,7 @@ export function RealmView({ realm, session, settings, toggle }: {
           <dd>{provinceStock(player)[commodity]}{treasury.production ? ` · +${treasury.production[commodity]} за ход` : ""}</dd>
         </div>)}
         {!!treasury.foodUse && <div><dt>Расход еды городами</dt><dd>−{treasury.foodUse}</dd></div>}
+        {!!treasury.foodTributePaid && <div><dt>Поставки по договорам</dt><dd>−{treasury.foodTributePaid} ед.</dd></div>}
         {!!treasury.foodShortage && <div><dt>Нехватка еды</dt><dd>{treasury.foodShortage}</dd></div>}
       </dl>}
       {incomeView === "previous" && treasury.voyages?.map((voyage) => <p key={voyage.portId}>

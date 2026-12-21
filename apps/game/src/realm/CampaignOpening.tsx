@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { atlas, getDiplomaticPair, imperialCapitalId, independenceAvailability, provinceAt, realmStartDisputes, realmStartRole, relationship,
+import { atlas, getDiplomaticPair, imperialCapitalId, provinceAt, realmStartDisputes, realmStartRole, relationship,
   vassalageBetween, worldLandmasses } from "@crownmere/simulation";
 import type { DiplomacyState, Point, RealmStartPlan, RealmStartRecord, RealmStartRole } from "@crownmere/simulation";
 import { Icon } from "../icons";
@@ -131,32 +131,31 @@ function relationsFor(diplomacy: DiplomacyState, faction: number) {
     if (!pair) return [];
     const vassalage = vassalageBetween(diplomacy, faction, id);
     const role = vassalage ? (vassalage.vassal === faction ? "Ваш сюзерен" : "Ваш вассал") : undefined;
-    const uprising = role === "Ваш сюзерен" && independenceAvailability(diplomacy, faction, id, true).ok;
-    return [{ id, pair, role, uprising }];
+    return [{ id, pair, role }];
   });
 }
 
-function RelationsSummary({ diplomacy, faction, preview = false, onFaction }: {
-  diplomacy: DiplomacyState; faction: number; preview?: boolean; onFaction?: (id: number) => void;
+function RelationsSummary({ diplomacy, faction, other, preview = false, onFaction }: {
+  diplomacy: DiplomacyState; faction: number; other?: number; preview?: boolean; onFaction?: (id: number) => void;
 }) {
-  const priority = ({ pair, role, uprising }: ReturnType<typeof relationsFor>[number]) =>
-    pair.status === "war" ? 0 : uprising ? 1 : role ? 2 : pair.status === "truce" ? 3 : pair.treaties.length ? 4 : 5;
-  const relations = relationsFor(diplomacy, faction).filter(({ pair, role }) => preview || pair.status !== "peace" || pair.treaties.length || role)
+  const priority = ({ pair, role }: ReturnType<typeof relationsFor>[number]) =>
+    pair.status === "war" ? 0 : role ? 1 : pair.status === "truce" ? 2 : pair.treaties.length ? 3 : 4;
+  const relations = relationsFor(diplomacy, faction)
+    .filter(({ id, pair, role }) => (other === undefined || id === other) && (preview || pair.status !== "peace" || pair.treaties.length || role))
     .sort((a, b) => priority(a) - priority(b));
-  return relations.length ? <ul className="opening-relation-list">{relations.map(({ id, pair, role, uprising }) => <li key={id}>
+  return relations.length ? <ul className="opening-relation-list">{relations.map(({ id, pair, role }) => <li key={id}>
     <div><Crest id={id} /><strong>{factionName(id)}</strong><span data-status={pair.status}>{statusNames[pair.status]}
       {pair.status === "truce" && pair.truceThrough !== undefined && ` до раунда ${pair.truceThrough}`}</span></div>
     {(role || pair.treaties.length > 0) && <small>{[role, ...pair.treaties.map(({ kind }) => agreementNames[kind])].filter(Boolean).join(" · ")}</small>}
-    {uprising && <small className="opening-independence">Доступна борьба за независимость</small>}
     {preview && <small>Их отношение {relationship(diplomacy, id, faction)} · Наше отношение {relationship(diplomacy, faction, id)}</small>}
     {onFaction && <Button onClick={() => onFaction(id)}>В Совет</Button>}
   </li>)}</ul> : <p>Открытых войн и действующих обязательств нет.</p>;
 }
 
-function OpeningDisputes({ start, faction, onProvince }: {
-  start: RealmStartRecord; faction: number; onProvince?: (province: string) => void;
+function OpeningDisputes({ start, faction, other, onProvince }: {
+  start: RealmStartRecord; faction: number; other?: number; onProvince?: (province: string) => void;
 }) {
-  const disputes = realmStartDisputes(start, faction);
+  const disputes = realmStartDisputes(start, faction, other);
   return disputes.length ? <ul className="opening-dispute-list">{disputes.map(({ id, from, against, kind, provinceId, text }) => <li key={id}>
     <div><strong>{disputeNames[kind]}</strong><small>{factionName(from)} → {factionName(against)}</small></div>
     <p>{text}</p>
@@ -165,7 +164,10 @@ function OpeningDisputes({ start, faction, onProvince }: {
   </li>)}</ul> : <p>Нерешённых споров нет.</p>;
 }
 
-export function WorldStartPreview({ plan, selected, onFaction }: { plan: RealmStartPlan; selected: number; onFaction: (id: number) => void }) {
+export function WorldStartPreview({ plan, player, selected, onFaction }: {
+  plan: RealmStartPlan; player: number; selected: number; onFaction: (id: number) => void;
+}) {
+  const other = selected === player ? undefined : selected;
   const counts = Object.values(plan.owners).reduce<Record<number, number>>((totals, owner) => {
     if (owner !== null) totals[owner] = (totals[owner] ?? 0) + 1;
     return totals;
@@ -182,9 +184,10 @@ export function WorldStartPreview({ plan, selected, onFaction }: { plan: RealmSt
       })}</nav></div>
     <div className="opening-preview-notes" key={selected}>
       <h2>{factionName(selected)} <small>{realmStartRoleNames[plan.start.roles[selected] ?? realmStartRole(selected)]} на старте</small></h2>
-      <RelationsSummary diplomacy={plan.diplomacy} faction={selected} preview />
+      {other !== undefined && <h3>Отношения с державой «{factionName(player)}»</h3>}
+      <RelationsSummary diplomacy={plan.diplomacy} faction={player} other={other} preview />
       <h3>Причины напряжённости</h3>
-      <OpeningDisputes start={plan.start} faction={selected} />
+      <OpeningDisputes start={plan.start} faction={player} other={other} />
     </div>
   </section>;
 }

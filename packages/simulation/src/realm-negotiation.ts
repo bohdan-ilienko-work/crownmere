@@ -5,6 +5,7 @@ import {
   AGREEMENTS, diplomaticStatus, evaluateAgreement, getDiplomaticPair, recordDiplomaticEvent, recordDiplomaticMemory, relationship, treatyPartner,
 } from './diplomacy';
 import type { DiplomaticCompact, NegotiationIntent, NegotiationOffer, NegotiationTerm } from './diplomacy';
+import { cityFoodUpkeep, cityProvision, emptyProvinceStock } from './realm-development';
 import { changeRealmHonor, quoteRealmHostage, realmRulerProfile, releaseRealmHostage, takeRealmHostage } from './realm-dynasty';
 import { realmCitiesIntel } from './realm-intel';
 import { realmFaction } from './realm-land';
@@ -16,6 +17,7 @@ export type { DiplomaticCompact, NegotiationIntent, NegotiationOffer, Negotiatio
 export type RealmNegotiationTerms = readonly NegotiationTerm[];
 export type NegotiationResponse = { kind: 'accept' | 'reject' } | { kind: 'counter'; terms: RealmNegotiationTerms; intent?: NegotiationIntent };
 export type NegotiationPressure = 'unknown' | 'balanced' | 'ours' | 'theirs';
+type Tribute = Extract<NegotiationTerm, { kind: 'tribute' }>;
 
 export const MAX_NEGOTIATION_TERMS = 6;
 export const MAX_NEGOTIATION_TURNS = 8;
@@ -90,8 +92,10 @@ function tractableTerms(from: number, to: number, terms: RealmNegotiationTerms, 
         break;
       case 'tribute':
         if (!participants(term.from, term.to) || !validDuration(term.turns) || !Number.isInteger(term.gold)
-          || term.gold < 1 || term.gold > MAX_NEGOTIATION_GOLD) return 'Укажите обе стороны, срок от одного до восьми ходов и сумму от 1 до 500 золота.';
-        key = 'tribute';
+          || term.gold < 1 || term.gold > MAX_NEGOTIATION_GOLD || term.resource !== undefined && term.resource !== 'food') {
+          return 'Укажите обе стороны, от одного до восьми выплат и от 1 до 500 единиц золота или продовольствия за выплату.';
+        }
+        key = `tribute/${term.resource ?? 'gold'}`;
         break;
       case 'hostage':
         if (!participants(term.from, term.to) || !validDuration(term.turns) || typeof term.characterId !== 'string' || !term.characterId.trim())
@@ -107,7 +111,7 @@ function tractableTerms(from: number, to: number, terms: RealmNegotiationTerms, 
 
 function termSignature(terms: RealmNegotiationTerms): string {
   return terms.map((term) => JSON.stringify(term.kind === 'treaty' ? [term.kind, term.treaty, term.duration, term.grantor]
-    : term.kind === 'tribute' ? [term.kind, term.from, term.to, term.gold, term.turns]
+    : term.kind === 'tribute' ? [term.kind, term.from, term.to, term.gold, term.turns, term.resource ?? 'gold']
       : [term.kind, term.from, term.to, term.characterId, term.turns])).sort().join('|');
 }
 
@@ -124,16 +128,34 @@ function treatyConflict(state: RealmState, from: number, to: number, terms: Real
     if (pair.treaties.some(({ kind, terminatesAfter }) => kind === term.treaty && (terminatesAfter ?? Infinity) >= state.round))
       return 'Один из договоров уже действует между этими сторонами.';
     if (term.treaty === 'alliance' && state.diplomacy.factionIds.length < 3) return 'Для союза нужны хотя бы три державы в кампании.';
-    if ((term.treaty === 'alliance' || term.treaty === 'trade') && [from, to].some((id) => treatyPartner(state.diplomacy, id, term.treaty as 'alliance' | 'trade')))
+    if (term.treaty === 'alliance' && [from, to].some((id) => treatyPartner(state.diplomacy, id, 'alliance')))
       return 'Один из участников уже связан договором с другой державой.';
   }
+}
+
+function tributeBalance(state: RealmState, term: Tribute): number {
+  const payer = realmFaction(state, term.from);
+  return term.resource === 'food' ? payer?.stock?.food ?? 0 : payer?.gold ?? 0;
+}
+
+export function realmNegotiationFood(state: RealmState, faction: number) {
+  const house = realmFaction(state, faction);
+  const cities = state.cities.filter(({ owner }) => owner === faction);
+  const need = cities.reduce((total, city) => total + cityFoodUpkeep(city), 0);
+  const food = house?.stock?.food ?? 0;
+  const production = house?.ledger?.production?.food ?? 0;
+  const shortage = cities.some((city) => cityProvision(city).hunger > 0) || food + production < need + 4;
+  const surplus = shortage ? 0 : Math.max(0, Math.floor(Math.min(food - need, (food + production - need * 2) / 2)));
+  return { food, need, shortage, surplus };
 }
 
 function resourceConflict(state: RealmState, terms: RealmNegotiationTerms, party?: number): string | undefined {
   for (const term of terms) {
     if (term.kind === 'treaty' || (party !== undefined && term.from !== party)) continue;
-    if (term.kind === 'tribute' && (realmFaction(state, term.from)?.gold ?? 0) < term.gold)
-      return party === undefined ? 'Одна из сторон не может внести первый платёж.' : 'В казне не хватает золота для первого взноса.';
+    if (term.kind === 'tribute' && tributeBalance(state, term) < term.gold) {
+      if (party === undefined) return 'Одна из сторон не может внести первый платёж.';
+      return term.resource === 'food' ? 'На складе не хватает продовольствия для первой поставки.' : 'В казне не хватает золота для первого взноса.';
+    }
     if (term.kind === 'hostage') {
       const error = quoteRealmHostage(state, term.from, term.to, term.characterId);
       if (error) return party === undefined ? 'Одно из условий передачи члена династии недоступно.' : error;
@@ -190,9 +212,16 @@ function signTreaty(state: RealmState, compact: DiplomaticCompact, term: Extract
   }
 }
 
-function transferTribute(state: RealmState, term: Extract<NegotiationTerm, { kind: 'tribute' }>) {
-  realmFaction(state, term.from)!.gold -= term.gold;
-  realmFaction(state, term.to)!.gold += term.gold;
+function transferTribute(state: RealmState, term: Tribute) {
+  const payer = realmFaction(state, term.from)!;
+  const recipient = realmFaction(state, term.to)!;
+  if (term.resource === 'food') {
+    (payer.stock ??= emptyProvinceStock()).food -= term.gold;
+    (recipient.stock ??= emptyProvinceStock()).food += term.gold;
+  } else {
+    payer.gold -= term.gold;
+    recipient.gold += term.gold;
+  }
 }
 
 function ratify(state: RealmState, proposal: NegotiationOffer): RealmNegotiationDecision {
@@ -323,6 +352,7 @@ export interface TributeSettlement {
   from: number;
   to: number;
   gold: number;
+  resource?: 'food';
   paid: boolean;
 }
 
@@ -333,19 +363,24 @@ export function payRealmTributes(state: RealmState, payer: number): TributeSettl
   const settled: TributeSettlement[] = [];
   for (const compact of state.diplomacy.compacts ?? []) {
     if (compact.status !== 'active') continue;
-    for (const schedule of compact.tribute) {
+    const due = compact.tribute.flatMap((schedule) => {
       const term = compact.terms[schedule.index];
-      if (term?.kind !== 'tribute' || term.from !== payer || schedule.remaining < 1 || treasury.turns < schedule.nextTurn) continue;
-      const paid = treasury.gold >= term.gold;
-      settled.push({ compactId: compact.id, from: term.from, to: term.to, gold: term.gold, paid });
-      if (!paid) {
-        const event = recordDiplomaticEvent(state.diplomacy, 'tribute-default', term.from, term.to, undefined, compact.id);
-        recordDiplomaticMemory(state.diplomacy, event, term.to, term.from, 'default', -26, 8);
-        changeRealmHonor(state, term.from, -8, 'Нарушена выплата по договору');
-        endCompact(state, compact, 'breached');
-        break;
-      }
+      return term?.kind === 'tribute' && term.from === payer && schedule.remaining > 0 && treasury.turns >= schedule.nextTurn ? [{ term, schedule }] : [];
+    });
+    const payment = ({ from, to, gold, resource }: Tribute, paid: boolean): TributeSettlement =>
+      ({ compactId: compact.id, from, to, gold, ...(resource ? { resource } : {}), paid });
+    const unpaid = due.find(({ term }) => tributeBalance(state, term) < term.gold)?.term;
+    if (unpaid) {
+      settled.push(payment(unpaid, false));
+      const event = recordDiplomaticEvent(state.diplomacy, 'tribute-default', unpaid.from, unpaid.to, undefined, compact.id);
+      recordDiplomaticMemory(state.diplomacy, event, unpaid.to, unpaid.from, 'default', -26, 8);
+      changeRealmHonor(state, unpaid.from, -8, 'Нарушена выплата по договору');
+      endCompact(state, compact, 'breached');
+      continue;
+    }
+    for (const { schedule, term } of due) {
       transferTribute(state, term);
+      settled.push(payment(term, true));
       schedule.remaining--;
       schedule.nextTurn = treasury.turns + 1;
       recordDiplomaticEvent(state.diplomacy, 'tribute-paid', term.from, term.to, undefined, compact.id);
@@ -361,10 +396,15 @@ export function scoreRealmNegotiation(state: RealmState, actor: number, other: n
   const profile = realmRulerProfile(state, actor);
   const honor = clamp(profile?.honor ?? 50, 0, 100);
   const trust = relationship(state.diplomacy, actor, other);
+  const food = terms.some((term) => term.kind === 'tribute' && term.resource === 'food') ? realmNegotiationFood(state, actor) : undefined;
   let score = 5 + clamp(trust / 4, -25, 25);
   for (const term of terms) {
     if (term.kind === 'tribute') {
-      const value = Math.min(42, term.gold * (1 + (term.turns - 1) * 0.39) / 4);
+      let rate = 1;
+      if (term.resource === 'food' && food) {
+        rate = term.to === actor ? (food.shortage ? 3.2 : 1.4) : (term.gold <= food.surplus ? 1.2 : 3.6);
+      }
+      const value = Math.min(42, term.gold * rate * (1 + (term.turns - 1) * 0.39) / 4);
       score += term.to === actor ? value : -value;
     } else if (term.kind === 'hostage') {
       score += term.from === actor ? -(22 + honor * 0.13 + term.turns * 2) : 14 + term.turns;
@@ -391,14 +431,16 @@ function counterPackages(state: RealmState, proposal: NegotiationOffer): RealmNe
   const other = proposal.from;
   const status = diplomaticStatus(state.diplomacy, actor, other);
   const treasury = realmFaction(state, actor)?.gold ?? 0;
+  const food = realmNegotiationFood(state, actor);
   const pressure = realmNegotiationPressure(state, actor, other);
   const paying = Math.max(0, Math.min(pressure === 'theirs' ? 24 : 12, Math.floor(treasury * 0.25)));
   const peace: NegotiationTerm = { kind: 'treaty', treaty: 'peace', duration: 2 };
   const clean: NegotiationTerm[] = [];
   for (const term of proposal.terms) {
     if (term.kind === 'tribute') {
-      if (term.from === actor && paying === 0) continue;
-      clean.push({ ...term, gold: term.from === actor ? Math.min(paying, Math.max(1, Math.floor(term.gold / 2))) : term.gold,
+      const available = term.resource === 'food' ? Math.min(pressure === 'theirs' ? 10 : 6, food.surplus) : paying;
+      if (term.from === actor && available === 0) continue;
+      clean.push({ ...term, gold: term.from === actor ? Math.min(available, Math.max(1, Math.floor(term.gold / 2))) : term.gold,
         turns: Math.min(term.turns, 2) });
     } else if (term.kind === 'hostage') {
       // Withdraw a family claim from a counter if its member cannot be offered or the bot would have to part with them.
@@ -415,7 +457,9 @@ function counterPackages(state: RealmState, proposal: NegotiationOffer): RealmNe
   const truce = clean.some((term) => term.kind === 'treaty' && term.treaty === 'truce');
   const concession = withoutCost.filter((term) => term.kind === 'hostage' || term.kind === 'treaty'
     && (!truce || term.treaty === 'truce' || term.treaty === 'passage' || term.treaty === 'nonaggression'));
-  return [clean, withoutCost, [...concession, { kind: 'tribute', from: other, to: actor, gold: 24, turns: 2 }],
+  const requested: Tribute = food.shortage ? { kind: 'tribute', from: other, to: actor, gold: 8, turns: 2, resource: 'food' }
+    : { kind: 'tribute', from: other, to: actor, gold: 24, turns: 2 };
+  return [clean, withoutCost, [...concession, requested],
     [{ kind: 'treaty', treaty: status === 'war' ? 'truce' : 'nonaggression', duration: 2 }]];
 }
 

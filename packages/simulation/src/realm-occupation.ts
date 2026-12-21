@@ -1,7 +1,7 @@
 import { getDiplomaticPair, recordDiplomaticEvent } from './diplomacy';
 import { clearInvalidBlockades } from './naval';
 import { transferRealmCity } from './realm-combat';
-import { cityDevelopment, cityMarketLevel, cityPortCondition, damageCityDevelopment, ensureCityProvision, emptyProvinceStock,
+import { cityDevelopment, cityMarketLevel, cityPortCondition, damageCityDevelopment, damageCityIrrigation, ensureCityProvision, emptyProvinceStock,
   provinceCommodities } from './realm-development';
 import type { ProvinceStock } from './realm-development';
 import { initializeRealmDynasties, realmRulerProfile } from './realm-dynasty';
@@ -149,6 +149,7 @@ function annexRealmCity(state: RealmState, city: RealmCity, occupation: RealmOcc
   applyRealmPlunderPopulation(city);
   recordRealmStructuralDamage(city);
   damageCityDevelopment(city);
+  damageCityIrrigation(city);
   const provision = ensureCityProvision(city);
   provision.growth = 0;
   if (loot.dockDamage) provision.dockCondition = cityPortCondition(city) - loot.dockDamage;

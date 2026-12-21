@@ -190,7 +190,7 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
         Сгенерировать заново
       </Button>}
       {needsOpponent ? <p className="opening-empty" role="status">Выберите хотя бы одного соперника.</p>
-        : <WorldStartPreview plan={plan} selected={previewFaction} onFaction={setPreviewTarget} />}
+        : <WorldStartPreview plan={plan} player={player} selected={previewFaction} onFaction={setPreviewTarget} />}
     </div>}
     {screen === "options" && <Dialog title="Настройки" onClose={() => setScreen("menu")}>
       <Preferences settings={settings} toggle={toggle} />

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cityCommodityQuotes, commodityNames, realmPortContractUsage, realmTradeContractQuotes, realmTradeContractTerms } from "@crownmere/simulation";
+import { cityCommodityQuotes, commodityNames, realmPortContractUsage, realmPortSpotUsage, realmTradeContractQuotes, realmTradeContractTerms } from "@crownmere/simulation";
 import type { RealmCity, RealmState, RealmTradeContract, RealmTradeContractTerm, TradeDirection } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { Button, factionName, provinceName } from "./ui";
@@ -39,7 +39,8 @@ export function MarketServices({ city, realm, session }: { city: RealmCity; real
     : realmTradeContractQuotes(realm, city.id, selected, direction);
   const quote = quotes[0];
   const slots = realmPortContractUsage(realm, city.id);
-  const destinationSlots = quote && realmPortContractUsage(realm, quote.voyage.partnerPortId);
+  const spotSlots = term === 0 ? realmPortSpotUsage(realm, city.id) : undefined;
+  const destinationSlots = term > 0 && quote && realmPortContractUsage(realm, quote.voyage.partnerPortId);
   const contracts = (realm.tradeContracts ?? []).filter((item) => item.cityId === city.id || item.partnerPortId === city.id);
   const current = contracts.filter(ongoing);
   const past = (realm.tradeContracts ?? []).filter((item) => !ongoing(item) && (contracts.includes(item)
@@ -65,18 +66,22 @@ export function MarketServices({ city, realm, session }: { city: RealmCity; real
       </select></label>
     </div>}
     {quote ? <p>{quote.voyage.market === "local" ? "Прибрежная торговля" : "Заморская торговля"} · {provinceName(quote.voyage.portId)} — {provinceName(quote.voyage.partnerPortId)}.
-      {term > 0 && destinationSlots && <> Контракты партнёра {destinationSlots.active} / {destinationSlots.capacity}.</>}</p>
+      {spotSlots && <> Разовые места {spotSlots.active} / {spotSlots.capacity}.</>}
+      {destinationSlots && <> Контракты партнёра {destinationSlots.active} / {destinationSlots.capacity}.</>}</p>
       : <p>Для обмена нужны открытые рейсы из обоих портов и мир с партнёром.</p>}
     {term > 0 && <p className="market-shipping-note">Первая поставка сразу. Остальные в свой ход по той же цене.</p>}
     <div className="realm-buy-list">
-      {quotes.map(({ order, amount, payment, shipping, reason, voyage }) => {
-        const price = direction === "buy" ? payment + shipping : payment;
+      {quotes.map(({ order, amount, payment, shipping, blockadeToll, reason, voyage }) => {
+        const price = direction === "buy" ? payment + shipping : payment - blockadeToll;
         return <Button key={order.commodity} disabled={!!reason}
           onClick={() => session.send(term === 0 ? { type: "trade-commodity", ...order }
             : { type: "sign-trade-contract", ...order, partnerPortId: voyage.partnerPortId, deliveries: term })}>
           <Icon name="coin" /><span><b>{commodityNames[order.commodity]} · {amount} ед.</b>
             <small>{reason ?? (term === 0 ? direction === "buy" ? `${price} золота, включая перевозку` : `Доход ${price} золота`
-              : `${price} золота за поставку · ${price * term} за ${term}`)}</small></span>
+              : `${price} золота за поставку · ${price * term} за ${term}`)}</small>
+            {!reason && blockadeToll > 0 && <small>{direction === "buy" ? `Из выручки продавца удержат ${blockadeToll} зол. портовой дани`
+              : `Цена ${payment} зол. · портовая дань −${blockadeToll} зол.`}</small>}
+          </span>
         </Button>;
       })}
     </div>

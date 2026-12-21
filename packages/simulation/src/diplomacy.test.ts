@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   advanceDiplomacy, answerAllianceCall, canEnterLand, createDiplomacy, declareWar, diplomaticStatus,
-  evaluateAgreement, getDiplomaticPair, notifyTreatyTermination, offerAgreement, recordBlockade, recordCapture,
-  relationship, respondToAgreement, tradePayout, treatyPartner, type Agreement, type DiplomacyState,
+  evaluateAgreement, getDiplomaticPair, hasTreaty, notifyTreatyTermination, offerAgreement, recordBlockade, recordCapture,
+  relationship, respondToAgreement, tradePayout, treatyPartner, treatyPartners, type Agreement, type DiplomacyState,
 } from './diplomacy'
 
 function agree(state: DiplomacyState, from: number, to: number, treaty: Agreement) {
@@ -32,7 +32,7 @@ describe('Crownmere diplomacy', () => {
     expect(relationship(diplomacy, 2, 1)).toBe(-47)
   })
 
-  it('reserves the trade slot through the full period of notice and enforces the offer per pair', () => {
+  it('supports independent trade treaties through notice and keeps one alliance and one offer per pair', () => {
     const diplomacy = createDiplomacy([1, 2, 3])
     agree(diplomacy, 1, 2, 'trade')
     expect(offerAgreement(diplomacy, 2, 1, 'passage').reason).toBe('already-offered')
@@ -42,12 +42,22 @@ describe('Crownmere diplomacy', () => {
     expect(notifyTreatyTermination(diplomacy, 2, 1, 'passage').ok).toBe(true)
     advanceDiplomacy(diplomacy, 3)
     expect(treatyPartner(diplomacy, 2, 'trade')).toBe(1)
-    expect(offerAgreement(diplomacy, 1, 3, 'trade').reason).toBe('partner-taken')
+    agree(diplomacy, 1, 3, 'trade')
+    expect(treatyPartners(diplomacy, 1, 'trade')).toEqual([2, 3])
+    const attitude = relationship(diplomacy, 1, 2)
+    expect(tradePayout(diplomacy, 1, { 1: 1, 2: 1, 3: 1 }).bonus).toBe(16)
+    expect(tradePayout(diplomacy, 1, { 1: 1, 2: 0, 3: 1 }).bonus).toBe(8)
+    expect(relationship(diplomacy, 1, 2)).toBe(attitude + 4)
+    expect(relationship(diplomacy, 1, 3)).toBe(4)
     expect(canEnterLand(diplomacy, 1, 2)).toBe(true)
     advanceDiplomacy(diplomacy, 4)
     expect(canEnterLand(diplomacy, 1, 2)).toBe(false)
     expect(canEnterLand(diplomacy, 1, null)).toBe(true)
-    expect(offerAgreement(diplomacy, 1, 3, 'trade').ok).toBe(true)
+    expect(hasTreaty(diplomacy, 1, 2, 'trade')).toBe(false)
+    expect(treatyPartners(diplomacy, 1, 'trade')).toEqual([3])
+    expect(offerAgreement(diplomacy, 1, 3, 'trade').reason).toBe('already-active')
+    agree(diplomacy, 1, 2, 'alliance')
+    expect(offerAgreement(diplomacy, 1, 3, 'alliance').reason).toBe('partner-taken')
   })
 
   it('upholds truces and opens peace without creating a second goodwill award', () => {

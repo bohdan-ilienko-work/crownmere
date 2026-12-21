@@ -52,7 +52,7 @@ export type NegotiationIntent = 'offer' | 'demand'
 
 export type NegotiationTerm =
   | { kind: 'treaty'; treaty: Agreement; duration: number; grantor?: number }
-  | { kind: 'tribute'; from: number; to: number; gold: number; turns: number }
+  | { kind: 'tribute'; from: number; to: number; gold: number; turns: number; resource?: 'food' }
   | { kind: 'hostage'; from: number; to: number; characterId: string; turns: number }
 
 export interface NegotiationOffer {
@@ -199,9 +199,18 @@ export function canEnterLand(state: DiplomacyState, visitor: number, owner: numb
     && (grantor === undefined || grantor === owner) && (terminatesAfter ?? Infinity) >= state.round))
 }
 
+export function hasTreaty(state: DiplomacyState, a: number, b: number, kind: PeaceTreaty, round = state.round): boolean {
+  const pair = a !== b ? livePair(state, a, b) : undefined
+  return Boolean(pair && pair.status !== 'war' && pair.treaties.some((term) =>
+    term.kind === kind && (term.terminatesAfter ?? Infinity) >= round))
+}
+
+export function treatyPartners(state: DiplomacyState, faction: number, kind: 'trade' | 'alliance', round = state.round): number[] {
+  return state.factionIds.filter((other) => hasTreaty(state, faction, other, kind, round))
+}
+
 export function treatyPartner(state: DiplomacyState, faction: number, kind: 'trade' | 'alliance'): number | undefined {
-  return state.factionIds.find((other) => other !== faction &&
-    getDiplomaticPair(state, faction, other)?.treaties.some((treaty) => treaty.kind === kind))
+  return state.factionIds.find((other) => hasTreaty(state, faction, other, kind))
 }
 
 export function relationship(state: DiplomacyState, from: number, to: number): number {
@@ -266,7 +275,7 @@ export function agreementAvailability(state: DiplomacyState, from: number, to: n
   if (pair.status !== 'peace') return denied('wrong-status')
   if (pair.treaties.some(({ kind }) => kind === treaty)) return denied('already-active')
   if (treaty === 'alliance' && state.factionIds.length < 3) return denied('too-few-factions')
-  if ((treaty === 'alliance' || treaty === 'trade') &&
+  if (treaty === 'alliance' &&
       (treatyPartner(state, from, treaty) || treatyPartner(state, to, treaty))) return denied('partner-taken')
   return { ok: true }
 }
@@ -346,12 +355,13 @@ export function warAvailability(state: DiplomacyState, from: number, to: number,
   return checkWarAvailability(state, from, to, confirmBreach, false)
 }
 
-export function independenceAvailability(state: DiplomacyState, vassal: number, suzerain: number, confirmBreach = false): DiplomacyDecision {
+export function independenceAvailability(state: DiplomacyState, vassal: number, suzerain: number, confirmBreach = false,
+  knowsWar = (a: number, b: number) => diplomaticStatus(state, a, b) === 'war'): DiplomacyDecision {
   const relation = vassalageBetween(state, vassal, suzerain)
   if (relation?.vassal !== vassal || relation.independenceSince !== undefined) return denied('vassalage')
   if (state.pending || state.negotiation) return denied('pending')
   const distracted = state.factionIds.some((other) => other !== vassal && other !== suzerain
-    && diplomaticStatus(state, suzerain, other) === 'war')
+    && knowsWar(suzerain, other))
   if (!distracted) return denied('suzerain-at-peace')
   return checkWarAvailability(state, vassal, suzerain, confirmBreach, true)
 }
@@ -433,11 +443,11 @@ export function recordBlockade(state: DiplomacyState, owner: number, blockader: 
 }
 
 export function tradePayout(state: DiplomacyState, faction: number, openPortCount: Readonly<Record<number, number>>, round = state.round) {
-  const partnerId = treatyPartner(state, faction, 'trade')
+  const partners = treatyPartners(state, faction, 'trade', round)
   const ports = openPortCount[faction] ?? 0
-  const bonus = partnerId !== undefined && ports > 0 && (openPortCount[partnerId] ?? 0) > 0 ? 8 : 0
-  if (bonus && partnerId !== undefined) memory(state, `trade/${round}/${faction}/${partnerId}`, faction, partnerId, 'trade', 4, 4, round)
-  return { base: 25 * ports, bonus, partnerId }
+  const paidPartners = ports > 0 ? partners.filter((id) => (openPortCount[id] ?? 0) > 0) : []
+  for (const id of paidPartners) memory(state, `trade/${round}/${faction}/${id}`, faction, id, 'trade', 4, 4, round)
+  return { base: 25 * ports, bonus: 8 * paidPartners.length, partnerId: partners[0] }
 }
 
 export interface AgreementForecast {
@@ -446,11 +456,11 @@ export interface AgreementForecast {
   recentLoss?: boolean
   underSiege?: boolean
   otherCities?: number
+  sharedEnemy?: boolean
 }
 
 export function evaluateAgreement(state: DiplomacyState, bot: number, other: number, treaty: Agreement, forecast: AgreementForecast = {}) {
-  const sharedEnemy = state.factionIds.some((enemy) => enemy !== bot && enemy !== other &&
-    diplomaticStatus(state, bot, enemy) === 'war' && diplomaticStatus(state, other, enemy) === 'war')
+  const { sharedEnemy = false } = forecast
   const predictedTrade = (forecast.openPorts?.[bot] ?? 0) > 0 && (forecast.openPorts?.[other] ?? 0) > 0
   const interests = {
     trade: predictedTrade ? 18 : -8,

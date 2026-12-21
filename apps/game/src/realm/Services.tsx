@@ -1,9 +1,9 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  atlas, cityDevelopment, cityFoodUpkeep, cityFortification, cityHarvest,
+  atlas, cityDevelopment, cityFoodUpkeep, cityFortification, cityHarvest, cityIrrigationActiveLevel, cityIrrigationCondition,
   cityPortCapacity, cityPortCondition, cityPortLevel, cityUniqueDistrict, cityProduction, cityProjectName, cityProjectRank, cityProjectResultLabel, cityProvision,
   commodityNames, districtTypes, fleetDockedAt, realmProvinceWeatherStatus,
-  heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, provinceAt, provinceCommodities, provinceStock, realmRecruitOptions, realmTransferQuote,
+  heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, portTradeBlockade, provinceAt, provinceCommodities, provinceStock, realmRecruitOptions, realmTransferQuote,
   realmCityConstruction, realmConstructionQuote, settlementWallMaterial, settlementWallNames,
 } from "@crownmere/simulation";
 import type { CityProjectRequest, Fleet, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState } from "@crownmere/simulation";
@@ -20,9 +20,11 @@ import "./construction.css";
 const dist = (a: readonly [number, number], b: readonly [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 const cityProjects: readonly CityProjectRequest[] = [
-  { kind: "level" }, { kind: "unique" }, { kind: "market" }, { kind: "irrigation" }, ...districtTypes.map((district) => ({ kind: "district" as const, district })),
+  { kind: "level" }, { kind: "unique" }, { kind: "market" }, ...districtTypes.map((district) => ({ kind: "district" as const, district })),
 ];
 const repairPort = { kind: "repair-port" } as const;
+const irrigation = { kind: "irrigation" } as const;
+const repairIrrigation = { kind: "repair-irrigation" } as const;
 
 function supplyLine(stock: Partial<ProvinceStock>) {
   return provinceCommodities.flatMap((item) => stock[item] === undefined ? [] : [`${commodityNames[item]} ${stock[item]}`]).join(" · ");
@@ -40,13 +42,14 @@ function ProjectChoice({ city, realm, session, request }: {
   const unlocks = [...benefit?.landUnlocks.map((kind) => LAND_UNITS[kind].name) ?? [], ...benefit?.shipUnlocks.map((kind) => NAVAL_SHIPS[kind].name) ?? []];
   const nextWall = key === "walls" && request.kind !== "demolish" && quote.target !== undefined
     && settlementWallMaterial(city.id, development.level, quote.target, "outer");
-  const tier = request.kind === "repair-port" ? `${level}% → 100%` : request.kind === "demolish" ? `ур. ${level}`
+  const tier = request.kind === "repair-port" || request.kind === "repair-irrigation" ? `${level}% → ${quote.target ?? 100}%` : request.kind === "demolish" ? `ур. ${level}`
     : quote.target !== undefined && level ? `${level} → ${quote.target}` : `ур. ${quote.target ?? level}`;
   const supplies = supplyLine(quote.supplies);
   const cost = [quote.gold ? `${quote.gold} золота` : "", supplies].filter(Boolean).join(" · ");
   return <Button disabled={quote.status === "unavailable"}
     onClick={() => session.send({ type: "build-city", cityId: city.id, project: request, ...(quote.status === "waiting" ? { queue: true } : {}) })}>
-    <Icon name={key === "walls" ? "guard" : key === "repair-port" || key === "port" ? "flag" : key === "market" ? "coin" : key === "unique" ? "brand" : key === "irrigation" ? "reserves" : "city"} />
+    <Icon name={key === "walls" ? "guard" : key === "repair-port" || key === "port" ? "flag" : key === "market" ? "coin" : key === "unique" ? "brand"
+      : key === "irrigation" || key === "repair-irrigation" ? "reserves" : "city"} />
     <span><b>{name} · {tier}</b>
       {quote.status !== "unavailable" && <small>{quote.turns} ход. · {cost || "Без затрат"}
         {quote.discount > 0 && !!quote.gold && ` · скидка ${quote.discount}%`}</small>}
@@ -67,6 +70,24 @@ function ProjectChoice({ city, realm, session, request }: {
       {request.kind === "demolish" && quote.status !== "unavailable" && <small>До завершения сноса район работает.</small>}
     </span>
   </Button>;
+}
+
+function IrrigationDistrict({ city, realm, session }: { city: RealmCity; realm: RealmState; session: RealmSession }) {
+  const level = cityProvision(city).irrigation;
+  const condition = cityIrrigationCondition(city);
+  return <section className="irrigation-district" aria-label="Район орошения">
+    <h3><Icon name="reserves" /> Орошение <small>Уровень {level} / 2</small></h3>
+    {level ? <>
+      <div className="irrigation-status">
+        <span>Состояние каналов</span><meter aria-label="Состояние каналов" min={0} max={100} value={condition} /> <strong>{condition}%</strong>
+      </div>
+      {cityIrrigationActiveLevel(city) === 0 && <p>Орошение не действует при состоянии каналов ниже 50%.</p>}
+    </> : <p>Строительство каналов повысит урожай и устойчивость к засухе.</p>}
+    {(level < 2 || condition < 100) && <div className="realm-buy-list">
+      {level > 0 && condition < 100 && <ProjectChoice request={repairIrrigation} city={city} realm={realm} session={session} />}
+      {level < 2 && <ProjectChoice request={irrigation} city={city} realm={realm} session={session} />}
+    </div>}
+  </section>;
 }
 
 function ConstructionServices({ city, realm, owner, session }: {
@@ -98,7 +119,7 @@ function ConstructionServices({ city, realm, owner, session }: {
       <div><dt>Город и цитадель</dt><dd>{development.level} / 6</dd></div>
       <div><dt>{production.landmark}</dt><dd>+{production.amount} · {commodityNames[production.commodity]}</dd></div>
       <div><dt>Еда за ход</dt><dd>+{cityHarvest(city)} урожай · −{cityFoodUpkeep(city, weather?.kind ?? null)} расход</dd></div>
-      <div><dt>Орошение</dt><dd>{provision.irrigation} / 2</dd></div>
+      <div><dt>Орошение</dt><dd>{provision.irrigation ? `Ур. ${provision.irrigation} / 2 · каналы ${cityIrrigationCondition(city)}%${cityIrrigationActiveLevel(city) === 0 ? " · не действует" : ""}` : "Каналы не построены"}</dd></div>
       <div><dt>Рост до нового уровня</dt><dd>{development.level === 6 ? "Максимальный уровень"
         : <><progress aria-label="Рост города" value={provision.growth} max={100} /> {provision.growth}%</>}</dd></div>
       {dock && <div><dt>Порт · ур. {cityPortLevel(city)}</dt><dd>Причал {cityPortCondition(city)}%</dd></div>}
@@ -132,10 +153,13 @@ function ConstructionServices({ city, realm, owner, session }: {
         </article>;
       })}
     </section>}
-    {section === "build" && <div className="realm-buy-list">
+    {section === "build" && <>
+      <IrrigationDistrict city={city} realm={realm} session={session} />
+      <div className="realm-buy-list">
       {projects.map((request) => <ProjectChoice key={request.kind === "district" ? request.district : request.kind}
         city={city} realm={realm} session={session} request={request} />)}
-    </div>}
+      </div>
+    </>}
     {section === "demolish" && <section className="construction-demolition">
       {!removal.length && <p>Нет районов для сноса. Порт и цитадель защищены.</p>}
       <div className="realm-buy-list">
@@ -158,23 +182,26 @@ export function CityServices({ realm, city, session, close, retrainId }: {
   const available = city.owner === realm.player && realm.turn === realm.player && realm.phase === "orders" && !city.siegeArmyId;
   const blocked = city.servicesBlocked || !available;
   const portClosed = cityPortCapacity(city) === 0;
+  const tradeBlockade = dock ? portTradeBlockade(realm, city.id, realm.player) : undefined;
   const damagedDock = dock && !realm.tutorial && cityPortCondition(city) < 100;
   const repairingDock = cityDevelopment(city).project?.request.kind === "repair-port";
   return <Dialog title={province.name} onClose={close} wide>
-    <div className="realm-segments" aria-label="Городские услуги">
+    <nav className="city-services-nav" aria-label="Городские услуги">
       <Button aria-pressed={tab === "army"} onClick={() => setTab("army")}>Набор</Button>
       {dock && <Button aria-pressed={tab === "fleet"} onClick={() => setTab("fleet")}>Верфь</Button>}
       <Button aria-pressed={tab === "repair"} onClick={() => setTab("repair")}>Пополнение</Button>
       {!realm.tutorial && <Button aria-pressed={tab === "construction"} onClick={() => setTab("construction")}>Строительство</Button>}
       {!realm.tutorial && dock && <Button aria-pressed={tab === "market"} onClick={() => setTab("market")}>Рынок</Button>}
-    </div>
+    </nav>
     {(tab === "army" || tab === "fleet") && <Training key={tab} city={city} realm={realm} session={session}
       ships={tab === "fleet"} retrainId={tab === "army" ? retrainId : undefined}
       project={(request) => <div className="realm-buy-list">
         <ProjectChoice city={city} realm={realm} session={session} request={request} />
       </div>} />}
     {tab !== "army" && tab !== "fleet" && <>
-    {city.siegeArmyId && <p>Осада закрыла городские услуги.</p>}
+    {city.siegeArmyId && <p>{tab === "market" && tradeBlockade?.closed === false
+      ? "Осада приостановила городские услуги. Порт продолжает торговлю на условиях блокады."
+      : "Осада закрыла городские услуги."}</p>}
     {damagedDock && (tab === "repair" || tab === "market") && <p role="status">
       Причал · {cityPortCondition(city)}%. {portClosed ? "Порт закрыт до ремонта." : cityPortCapacity(city) < 1 ? "Торговый доход порта снижен." : "Причал открыт."}
       {repairingDock && " Идёт ремонт."}

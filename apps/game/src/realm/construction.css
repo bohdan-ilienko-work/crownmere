@@ -39,3 +39,24 @@
 }
 .realm-dialog-card:has(.city-works) { height: min(660px, calc(100dvh - 16px)); }
 .realm-dialog-card:has(.city-works) .realm-buy-list button small { font-size: 12px; }
+.city-services-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(106px, 100%), 1fr)); gap: 5px; }
+.city-services-nav .realm-button { min-width: 0; padding-inline: 5px; overflow-wrap: anywhere; }
+.irrigation-district {
+  padding: 8px;
+  border: 1px solid #8e745169;
+  border-left: 2px solid #ad925e;
+  background: #2e281f;
+}
+.irrigation-district h3 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.irrigation-district h3 svg { width: 17px; height: 17px; flex: none; }
+.irrigation-district .realm-buy-list { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+.irrigation-district :is(h3 small, p, .irrigation-status) { color: var(--hint); font-size: var(--realm-label); }
+.irrigation-district p { margin: 3px 0; }
+.irrigation-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.irrigation-status meter { width: 84px; }

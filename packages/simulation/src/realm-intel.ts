@@ -1,6 +1,6 @@
 import { atlas, provinceAt, worldForestAt } from './atlas';
 import type { Point } from './atlas';
-import { treatyPartner } from './diplomacy';
+import { treatyPartner, treatyPartners } from './diplomacy';
 import { heroForGroup, heroSight } from './heroes';
 import { realmAgentVisionPoints, realmNinjaSpiesOn } from './realm-agents';
 import { realmArmyOnLand } from './realm-model';
@@ -30,7 +30,7 @@ const harborPoints = new Map(atlas.provinces.flatMap(({ id, dock }) => dock ? [[
 const unknown: RealmCityIntel = { status: 'unknown', owner: undefined };
 
 function viewerSources(state: RealmState, viewer: number) {
-  return { ally: treatyPartner(state.diplomacy, viewer, 'alliance'), trader: treatyPartner(state.diplomacy, viewer, 'trade') };
+  return { ally: treatyPartner(state.diplomacy, viewer, 'alliance'), traders: new Set(treatyPartners(state.diplomacy, viewer, 'trade', state.round)) };
 }
 
 function sightAreas(state: RealmState, viewer: number, ally?: number): RealmSightArea[] {
@@ -62,7 +62,7 @@ function sightAreas(state: RealmState, viewer: number, ally?: number): RealmSigh
 }
 
 export function realmSightAreas(state: RealmState, viewer: number): RealmSightArea[] {
-  return sightAreas(state, viewer, viewerSources(state, viewer).ally);
+  return sightAreas(state, viewer, treatyPartner(state.diplomacy, viewer, 'alliance'));
 }
 
 function sees(area: RealmSightArea, point: Point, concealment = 0): boolean {
@@ -79,14 +79,14 @@ export function realmEventWitnesses(state: RealmState, point: Point, ...particip
 
 const strength = (units: readonly RealmUnit[]) => units.reduce((sum, unit) => sum + unit.strength, 0);
 
-function cityReport(state: RealmState, viewer: number, city: RealmCity, areas: readonly RealmSightArea[], trader?: number): RealmCityIntel {
+function cityReport(state: RealmState, viewer: number, city: RealmCity, areas: readonly RealmSightArea[], traders: ReadonlySet<number>): RealmCityIntel {
   const position = cityPoints.get(city.id);
   let source: RealmIntelSource | undefined;
   if (city.owner === viewer) source = 'own';
   else if (position && areas.some((area) => area.faction === viewer && sees(area, position))) source = 'vision';
   else if (position && areas.some((area) => sees(area, position))) source = 'alliance';
   else if (realmNinjaSpiesOn(state, viewer, city.id)) source = 'spy';
-  else if (city.owner !== null && city.owner === trader) source = 'trade';
+  else if (city.owner !== null && traders.has(city.owner)) source = 'trade';
   if (source) {
     const details = source === 'trade' ? undefined : { gate: city.gate, garrison: strength(city.garrison), sieged: Boolean(city.siegeArmyId) };
     return { status: 'live', owner: city.owner, source, round: state.round, age: 0, details };
@@ -100,14 +100,14 @@ function cityReport(state: RealmState, viewer: number, city: RealmCity, areas: r
 export function realmCityIntel(state: RealmState, viewer: number, cityId: string): RealmCityIntel {
   const city = state.cities.find(({ id }) => id === cityId);
   if (!city) return unknown;
-  const { ally, trader } = viewerSources(state, viewer);
-  return cityReport(state, viewer, city, sightAreas(state, viewer, ally), trader);
+  const { ally, traders } = viewerSources(state, viewer);
+  return cityReport(state, viewer, city, sightAreas(state, viewer, ally), traders);
 }
 
 export function realmCitiesIntel(state: RealmState, viewer: number): Record<string, RealmCityIntel> {
-  const { ally, trader } = viewerSources(state, viewer);
+  const { ally, traders } = viewerSources(state, viewer);
   const areas = sightAreas(state, viewer, ally);
-  return Object.fromEntries(state.cities.map((city) => [city.id, cityReport(state, viewer, city, areas, trader)]));
+  return Object.fromEntries(state.cities.map((city) => [city.id, cityReport(state, viewer, city, areas, traders)]));
 }
 
 function armyConcealment(faction: number | null, position: Point) {
@@ -116,7 +116,7 @@ function armyConcealment(faction: number | null, position: Point) {
 
 export function refreshRealmSight(state: RealmState): void {
   for (const { id } of state.factions.filter(({ eliminated }) => !eliminated)) {
-    const { ally, trader } = viewerSources(state, id);
+    const { ally, traders } = viewerSources(state, id);
     const areas = sightAreas(state, id, ally);
     const observe = (point: Point, concealment = 0) => areas.some((area) => sees(area, point, concealment));
     const memory = (state.cityIntel ??= {})[id] ??= {};
@@ -129,7 +129,7 @@ export function refreshRealmSight(state: RealmState): void {
           strength: fleet.ships.reduce((sum, ship) => sum + ship.condition, 0), round: state.round, visible: true })),
     ];
     for (const city of state.cities) {
-      const report = cityReport(state, id, city, areas, trader);
+      const report = cityReport(state, id, city, areas, traders);
       if (report.status !== 'unknown') memory[city.id] = { owner: report.owner, round: report.round, source: report.source };
       if (report.status === 'live' && report.details && city.owner !== id) {
         present.push({ id: city.id, kind: 'garrison', owner: city.owner, position: cityPoints.get(city.id)!,

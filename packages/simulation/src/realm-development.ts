@@ -25,7 +25,7 @@ export const districtNames: Record<DistrictType, string> = {
 
 export type CityDemolitionDistrict = DistrictType | 'market' | 'unique';
 export type CityProjectRequest = { kind: 'level' } | { kind: 'district'; district: DistrictType }
-  | { kind: 'irrigation' } | { kind: 'repair-port' } | { kind: 'port' } | { kind: 'market' } | { kind: 'unique' }
+  | { kind: 'irrigation' } | { kind: 'repair-irrigation' } | { kind: 'repair-port' } | { kind: 'port' } | { kind: 'market' } | { kind: 'unique' }
   | { kind: 'demolish'; district: CityDemolitionDistrict };
 export interface QueuedCityProject {
   id: string;
@@ -55,12 +55,14 @@ export interface CityDevelopment {
   marketLevel?: number;
   uniqueLevel?: number;
   tradedTurn?: number;
+  spotTradePartners?: number[];
   provision?: CityProvision;
 }
 
 export interface CityProvision {
   growth: number;
   irrigation: number;
+  irrigationCondition?: number;
   hunger: number;
   population?: number;
   dockCondition?: number;
@@ -197,6 +199,21 @@ export function ensureCityProvision(city: RealmCity): CityProvision {
   return development.provision ??= { growth: 0, irrigation: 0, hunger: 0 };
 }
 
+export function cityIrrigationCondition(city: Pick<RealmCity, 'development'>): number {
+  const { irrigation, irrigationCondition } = cityProvision(city);
+  return irrigation ? irrigationCondition ?? 100 : 0;
+}
+
+export function cityIrrigationActiveLevel(city: Pick<RealmCity, 'development'>): number {
+  return cityIrrigationCondition(city) >= 50 ? cityProvision(city).irrigation : 0;
+}
+
+export function damageCityIrrigation(city: RealmCity): boolean {
+  if (!cityIrrigationCondition(city)) return false;
+  ensureCityProvision(city).irrigationCondition = 0;
+  return true;
+}
+
 export function cityPortCondition(city: Pick<RealmCity, 'development'>): number {
   return cityProvision(city).dockCondition ?? 100;
 }
@@ -230,7 +247,8 @@ function provinceOutput(city: ProducingCity, base: number): number {
 
 export function cityHarvest(city: ProducingCity): number {
   const specialty = provinceSpecialty(city.id);
-  const { irrigation, weather } = cityProvision(city);
+  const { weather } = cityProvision(city);
+  const irrigation = cityIrrigationActiveLevel(city);
   const dedicated = specialty.commodity === 'food' ? provinceOutput(city, specialty.base) : 0;
   let harvest = dedicated + irrigation * (dedicated ? 2 : 3);
   if (weather === 'drought') harvest = Math.floor(harvest * (0.50 + irrigation * 0.22));
@@ -365,6 +383,7 @@ const marketCosts: Record<number, ProjectCost & { cityLevel: number }> = {
 export function cityProjectName(cityId: string, request: CityProjectRequest): string {
   if (request.kind === 'level') return 'Развитие города';
   if (request.kind === 'irrigation') return 'Орошение';
+  if (request.kind === 'repair-irrigation') return 'Ремонт орошения';
   if (request.kind === 'repair-port') return 'Ремонт причала';
   if (request.kind === 'port') return 'Морской порт';
   if (request.kind === 'market') return 'Рыночный район';
@@ -375,7 +394,7 @@ export function cityProjectName(cityId: string, request: CityProjectRequest): st
 }
 
 export function cityProjectResultLabel(request: CityProjectRequest, target: number): string {
-  return request.kind === 'repair-port' ? `${target}%` : request.kind === 'demolish' ? 'снос завершён' : `ур. ${target}`;
+  return request.kind === 'repair-port' || request.kind === 'repair-irrigation' ? `${target}%` : request.kind === 'demolish' ? 'снос завершён' : `ур. ${target}`;
 }
 
 export function cityProjectRank(city: CityDevelopmentRef, request: CityProjectRequest): number {
@@ -383,6 +402,7 @@ export function cityProjectRank(city: CityDevelopmentRef, request: CityProjectRe
   if (request.kind === 'market') return cityMarketLevel(city);
   if (request.kind === 'unique') return cityUniqueDistrict(city).level;
   if (request.kind === 'irrigation') return cityProvision(city).irrigation;
+  if (request.kind === 'repair-irrigation') return cityIrrigationCondition(city);
   if (request.kind === 'repair-port') return cityPortCondition(city);
   if (request.kind === 'level') return cityDevelopment(city).level;
   if (request.district === 'market') return cityMarketLevel(city);
@@ -410,8 +430,15 @@ function quoteCityProject(city: CityDevelopmentRef, request: CityProjectRequest)
     if (target > 2) return undefined;
     return {
       target, gold: target === 1 ? 60 : 100, supplies: { timber: 5 + target * 4, stone: 3 + target * 4 },
-      turns: target, reason: target === 2 && level < 2 ? 'Нужен уровень города 2.' : undefined,
+      turns: target, reason: target > 1 && cityIrrigationCondition(city) < 100 ? 'Сначала восстановите каналы.'
+        : target === 2 && level < 2 ? 'Нужен уровень города 2.' : undefined,
     };
+  }
+  if (request.kind === 'repair-irrigation') {
+    const built = cityProvision(city).irrigation;
+    if (!built || cityIrrigationCondition(city) >= 100) return undefined;
+    return { target: 100, gold: 30 + built * 10, supplies: { timber: 3 + built * 2, stone: 3 + built * 2 },
+      turns: built, reason: undefined };
   }
   if (request.kind === 'repair-port') {
     const damage = 100 - cityPortCondition(city);
@@ -509,7 +536,11 @@ export function applyCityProjectResult(city: RealmCity, { request, target }: Pic
     development.level = target;
     if (development.provision) development.provision.growth = 0;
   } else if (request.kind === 'district') development.districts[request.district] = target;
-  else if (request.kind === 'irrigation') ensureCityProvision(city).irrigation = target;
+  else if (request.kind === 'irrigation') {
+    const provision = ensureCityProvision(city);
+    provision.irrigation = target;
+    provision.irrigationCondition = 100;
+  } else if (request.kind === 'repair-irrigation') ensureCityProvision(city).irrigationCondition = target;
   else if (request.kind === 'repair-port') ensureCityProvision(city).dockCondition = target;
   else if (request.kind === 'port' && provinces.get(city.id)?.dock) development.portLevel = target;
   else if (request.kind === 'market') development.marketLevel = target;

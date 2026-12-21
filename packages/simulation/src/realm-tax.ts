@@ -3,7 +3,7 @@ import type { Point } from './atlas';
 import { landUnitCanFight } from './battle';
 import { diplomaticStatus, treatyPartner } from './diplomacy';
 import { realmAgentVisible } from './realm-agents';
-import { cityDevelopment, cityGateCapacity, cityMarketLevel, cityPortCondition, cityPortLevel, cityProvision,
+import { cityDevelopment, cityGateCapacity, cityIrrigationCondition, cityMarketLevel, cityPortCondition, cityPortLevel, cityProvision,
   cityTaxableDevelopmentIncome, cityUniqueDistrict, districtTypes, ensureCityProvision } from './realm-development';
 import type { DistrictType } from './realm-development';
 import { forecastRealmRations } from './realm-events';
@@ -178,6 +178,7 @@ function cityPressure(state: RealmState, city: RealmCity, rate: RealmTaxRate, mi
   if ((city.agentProtectedThrough ?? 0) >= state.round) add('agent-protection', 'Город под защитой монаха', 1, -4);
   else if (presence?.allyAgent) add('agent-presence', 'Свой или союзный агент поблизости', 1, -2);
   if (missingStructures(city)) add('damaged-districts', 'Разрушенные кварталы', -2, 4);
+  if (cityProvision(city).irrigation && cityIrrigationCondition(city) < 50) add('damaged-irrigation', 'Разрушенное орошение', -2, 3);
   else if (cityDevelopment(city).level >= 2 || Object.values(cityDevelopment(city).districts).some((rank) => rank > 0)) {
     add('intact-districts', 'Исправные кварталы', 0, -1);
   }

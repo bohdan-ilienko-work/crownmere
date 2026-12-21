@@ -3,7 +3,7 @@ import { realmFactionIdentity } from './realm-faction-identity';
 import { atlas, worldTerrainVersion, findLandRoute, landCost, nearestWorldPosition, provinceAt, startingRealmProvinces, waterCost } from './atlas';
 import type { Point } from './atlas';
 import { planSettlement } from './settlement-plan';
-import { advanceDiplomacy, canEnterLand, createDiplomacy, recordBlockade, tradePayout, treatyPartner } from './diplomacy';
+import { advanceDiplomacy, canEnterLand, createDiplomacy, diplomaticStatus, hasTreaty, independenceAvailability, recordBlockade, tradePayout } from './diplomacy';
 import type { Agreement, AgreementForecast } from './diplomacy';
 import { assignHero, createHeroRoster, releaseHero } from './heroes';
 import { calculateTrade, clearInvalidBlockades, fleetDockedAt, NAVAL_SHIPS, nearestFreeWater } from './naval';
@@ -17,6 +17,7 @@ import { allowsRealmDock, realmArmyOnLand } from './realm-model';
 import type { RealmArmy, RealmCity, RealmConfig, RealmFaction, RealmLedger, RealmLogEntry, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective, realmVictoryRounds } from './realm-objective';
 import { consumeRealmArmyMovementAdjustment, prepareRealmAgents, releaseRealmArmyAgents } from './realm-agents';
+import { realmDiplomaticIntel } from './realm-diplomatic-intel';
 import { realmCitiesIntel, realmEventWitnesses } from './realm-intel';
 import type { RealmCityIntel } from './realm-intel';
 import { initializeRealmDynasties, prepareRealmDynastyTurn } from './realm-dynasty';
@@ -28,6 +29,7 @@ import { advanceRealmNegotiations, payRealmTributes } from './realm-negotiation'
 import { advanceRealmTradeContracts, realmTradeContractText } from './realm-commerce';
 import { collectRealmTradeRoutes } from './realm-trade-routes';
 import { realmProvinceWeatherKind } from './realm-weather';
+import { portTradeBlockade } from './realm-port-blockades';
 import { advanceRealmDepartures, interruptRealmFleetPassage, interruptRealmPassage } from './realm-passage';
 import { reconcileRealmMarchPermissions } from './realm-movement';
 import { advanceRealmDispatches } from './realm-dispatch';
@@ -100,6 +102,7 @@ export function clearRealmSiege(state: RealmState, army: RealmArmy) {
   const city = state.cities.find(({ id }) => id === army.siegeCityId);
   if (city?.siegeArmyId === army.id) city.siegeArmyId = null;
   army.siegeCityId = null;
+  delete army.portBlockadePolicy;
 }
 
 export function leaveRealmCity(state: RealmState, army: RealmArmy) {
@@ -239,7 +242,9 @@ export function realmPorts(state: RealmState, observer?: number, includeRemember
     if (known && report?.status !== 'live' && !(includeRemembered && report?.status === 'remembered')) return [];
     const capacity = !known || report?.status === 'live' && report.details
       ? cityPortTradeCapacity(city, realmProvinceWeatherKind(state, city) ?? null) : 1;
-    return [{ id, owner: report ? report.owner ?? null : owner, dock, ...(capacity === 1 ? {} : { capacity }) }];
+    const tradeBlockade = portTradeBlockade(state, id, observer);
+    return [{ id, owner: report ? report.owner ?? null : owner, dock, ...(capacity === 1 ? {} : { capacity }),
+      ...(tradeBlockade ? { tradeBlockade } : {}) }];
   });
 }
 
@@ -281,11 +286,31 @@ function receiveRiverPost(state: RealmState, routes: Point[][]): void {
   noteRealm(state, 'naval', `Речная почта · отмечено флотилий ${found.length}.`, 2, [2]);
 }
 
+function knowsWar(state: RealmState, observer: number, a: number, b: number): boolean {
+  return a === observer || b === observer ? diplomaticStatus(state.diplomacy, a, b) === 'war'
+    : realmDiplomaticIntel(state, observer, a, b)?.pair.status === 'war';
+}
+
+export function realmKnownCommonEnemy(state: RealmState, observer: number, a: number, b: number): boolean {
+  return state.diplomacy.factionIds.some((enemy) => enemy !== a && enemy !== b
+    && knowsWar(state, observer, a, enemy) && knowsWar(state, observer, b, enemy));
+}
+
+export function realmIndependenceForecast(state: RealmState, vassal: number, suzerain: number, confirmBreach = false) {
+  return independenceAvailability(state.diplomacy, vassal, suzerain, confirmBreach, (a, b) => knowsWar(state, vassal, a, b));
+}
+
 export function forecastRealmTrade(state: RealmState, faction: number, observer = faction): TradeIncome {
   const visible = new Set((state.seen[observer] ?? []).filter(({ kind, visible }) => kind === 'fleet' && visible).map(({ id }) => id));
   const fleets = state.fleets.filter(({ id, faction, held }) => !held && (faction === observer || visible.has(id)));
-  return calculateTrade(faction, realmPorts(state, observer), fleets, (a, b) => atWar(state, a, b), state.blockades,
-    (a, b) => treatyPartner(state.diplomacy, a, 'trade') === b);
+  return calculateTrade(faction, realmPorts(state, observer), fleets, (a, b) => a !== null && b !== null && knowsWar(state, observer, a, b), state.blockades,
+    (a, b) => {
+      if (a === observer || b === observer) return hasTreaty(state.diplomacy, a, b, 'trade', state.round);
+      const report = realmDiplomaticIntel(state, observer, a, b);
+      return report?.quality === 'full' && report.pair.treaties.some(({ kind, terminatesAfter, compactId }) => kind === 'trade'
+        && (terminatesAfter ?? Infinity) >= state.round
+        && (report.compacts.find(({ id }) => id === compactId)?.termination?.effectiveRound ?? Infinity) > state.round);
+    });
 }
 
 function incomeLedger(state: RealmState, faction: number, trade: TradeIncome): RealmLedger {
@@ -346,6 +371,7 @@ function passageShortensRoute(state: RealmState, evaluator: number, other: numbe
 export function realmAgreementForecast(state: RealmState, evaluator: number, other: number, treaty?: Agreement, observer = evaluator): AgreementForecast {
   const known = realmCitiesIntel(state, observer);
   const forecast: AgreementForecast = { otherCities: Object.values(known).filter(({ owner }) => owner === other).length };
+  if (!treaty || treaty === 'alliance' || treaty === 'nonaggression') forecast.sharedEnemy = realmKnownCommonEnemy(state, observer, evaluator, other);
   if (!treaty || treaty === 'trade') {
     forecast.openPorts = { [evaluator]: forecastRealmTrade(state, evaluator, observer).voyages.filter(({ income }) => income > 0).length,
       [other]: forecastRealmTrade(state, other, observer).voyages.filter(({ income }) => income > 0).length };
@@ -365,11 +391,12 @@ export function realmAgreementForecast(state: RealmState, evaluator: number, oth
 export function realmIncome(state: RealmState, faction: number, recordPayout = false): RealmLedger {
   const ports = realmPorts(state);
   const war = (a: number, b: number) => atWar(state, a, b);
-  const partner = treatyPartner(state.diplomacy, faction, 'trade');
-  const trade = calculateTrade(faction, ports, state.fleets.filter(({ held }) => !held), war, state.blockades, (a, b) => b === partner);
+  const trade = calculateTrade(faction, ports, state.fleets.filter(({ held }) => !held), war, state.blockades,
+    (a, b) => hasTreaty(state.diplomacy, a, b, 'trade', state.round));
   if (recordPayout) {
     const portCount = trade.voyages.filter(({ income }) => income > 0).length;
-    tradePayout(state.diplomacy, faction, { [faction]: portCount, [partner ?? 0]: trade.treatyIncome > 0 ? 1 : 0 }, state.round);
+    const openPorts = Object.fromEntries(trade.treatyPartners.map((id) => [id, 1]));
+    tradePayout(state.diplomacy, faction, { ...openPorts, [faction]: portCount }, state.round);
     if (faction === 2) receiveRiverPost(state, trade.voyages.flatMap(({ route }) => route ? [route.points] : []));
   }
   return incomeLedger(state, faction, trade);
@@ -498,20 +525,22 @@ function beginRealmTurn(state: RealmState) {
     for (const item of provinceCommodities) stock[item] += ledger.production[item];
   }
   collectRealmTradeRoutes(state, faction.id, ledger);
-  for (const event of applyRealmFoodAndGrowth(state, faction.id)) noteRealmProvinceEvent(state, event, faction.id);
-  advanceRealmUprisings(state, faction.id);
   const tributes = payRealmTributes(state, faction.id);
   if (tributes.length) {
-    ledger.tributePaid = tributes.reduce((sum, payment) => sum + (payment.paid ? payment.gold : 0), 0);
+    ledger.tributePaid = tributes.reduce((sum, payment) => sum + (payment.paid && payment.resource !== 'food' ? payment.gold : 0), 0);
+    ledger.foodTributePaid = tributes.reduce((sum, payment) => sum + (payment.paid && payment.resource === 'food' ? payment.gold : 0), 0);
     ledger.net -= ledger.tributePaid;
-    for (const { from, to, gold, paid } of tributes) {
+    for (const { from, to, gold, resource, paid } of tributes) {
       const fromName = realmFactionIdentity(from)?.name ?? '';
       const toName = realmFactionIdentity(to)?.name ?? '';
-      noteRealm(state, 'diplomacy', paid ? `${fromName} → ${toName} · выплата ${gold} золота.`
-        : `${fromName} пропускает выплату ${gold} золота. Договор расторгнут.`, from, [from, to]);
+      const amount = resource === 'food' ? `${gold} ед. продовольствия` : `${gold} золота`;
+      noteRealm(state, 'diplomacy', paid ? `${fromName} → ${toName} · выплата ${amount}.`
+        : `${fromName} пропускает выплату ${amount}. Договор расторгнут.`, from, [from, to]);
     }
     if (tributes.some(({ paid }) => !paid)) evictRealmGuests(state);
   }
+  for (const event of applyRealmFoodAndGrowth(state, faction.id)) noteRealmProvinceEvent(state, event, faction.id);
+  advanceRealmUprisings(state, faction.id);
   noteRealm(state, 'turn', `Начался ход · ${realmFactionIdentity(faction.id)?.name}.`);
   if (faction.gold < ledger.landUpkeep + ledger.fleetUpkeep) {
     state.phase = 'deficit';

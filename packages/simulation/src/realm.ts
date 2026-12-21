@@ -11,7 +11,7 @@ import {
 } from './diplomacy';
 import type { DiplomacyDecision } from './diplomacy';
 import { learnSkill, releaseHero, replaceHero } from './heroes';
-import { canBlockade, clearInvalidBlockades, NAVAL_SHIPS, navalContact, waterLineCost } from './naval';
+import { clearInvalidBlockades, NAVAL_SHIPS, navalContact, waterLineCost } from './naval';
 import type { Fleet } from './naval';
 import { answerRealmBattle, applyRealmLandResult, beginRealmSortie, enterRealmLandBattle, enterRealmNavalBattle, finishRealmNavalResult } from './realm-combat';
 import { atWar, clipRealmLandMarch, CONTACT_COST, CONTACT_RANGE, directLegal, distance, landRetreatOptions, planRealmMarchJourney, province, realmArmyInContact, realmCanEnter, realmFaction, refreshRealmSight } from './realm-land';
@@ -24,6 +24,9 @@ import { cancelRealmTradeContract, closeInvalidRealmTradeContracts, commodityOrd
   tradeProvinceCommodity } from './realm-commerce';
 import { interceptRealmTradeRoute, reconcileRealmTradeInterceptions, releaseRealmTradeInterception, setRealmVassalTradeLevy } from './realm-trade-routes';
 import { applyRealmAgentAction, regroupRealmAgents, synchronizeRealmAgentAttachments } from './realm-agents';
+import { observeRealmDiplomaticLeads } from './realm-diplomatic-intel';
+import { blockadeRealmPortByLand, liftRealmLandPortBlockade, raidRealmIrrigation, realmPortBlockadeProblem, relieveRealmPort } from './realm-port-actions';
+import { clearRealmLandPortBlockade, portBlockadePolicies, reconcileRealmLandPortBlockades, setRealmPortBlockadePolicy } from './realm-port-blockades';
 import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmMarchPlan, RealmState, RealmUnit, RealmUnitMarchPlan } from './realm-model';
 import { beginRealmEmbark, finishRealmDisembark, planRealmSeaPassage, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, synchronizeRealmCargo, transferRealmCargo } from './realm-transport';
 import { answerRealmPassage, realmPassageDecision, realmPassageLocked, reconcileRealmPassages, settleBotPassages } from './realm-passage';
@@ -203,6 +206,7 @@ export function realmAssaultProblem(state: RealmState, armyId: string, cityId: s
 }
 
 function encircleCity(state: RealmState, army: RealmArmy, city: RealmCity) {
+  clearRealmLandPortBlockade(army);
   city.siegeArmyId = army.id;
   city.servicesBlocked = true;
   army.siegeCityId = city.id;
@@ -729,6 +733,9 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
       return enterRealmLandBattle(state, army, 'field', foe);
     }
     case 'sortie': return beginRealmSortie(state, action.cityId);
+    case 'raid-irrigation': return raidRealmIrrigation(state, action.armyId, action.cityId);
+    case 'blockade-land': return blockadeRealmPortByLand(state, action);
+    case 'lift-land-blockade': return liftRealmLandPortBlockade(state, action.armyId);
     case 'fleet-march': {
       const fleet = ownedFleet(state, action.fleetId);
       return fleet ? startRealmFleetMarch(state, fleet, action.target) : 'Флоту недоступен этот маршрут.';
@@ -745,19 +752,22 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
       return enterRealmNavalBattle(state, fleet, target, port?.id ?? blockade?.portId);
     }
     case 'blockade': {
+      if (action.policy !== undefined && !portBlockadePolicies.includes(action.policy)) return 'Выберите режим блокады.';
+      const problem = realmPortBlockadeProblem(state, action.portId, action.fleetId);
+      if (problem) return problem;
       const fleet = ownedFleet(state, action.fleetId);
       const port = realmPorts(state).find(({ id }) => id === action.portId);
       if (!fleet || !port) return 'Выберите свой флот и порт.';
       const free = state.freeBlockade?.fleetId === fleet.id && state.freeBlockade.portId === port.id;
-      const error = canBlockade(fleet, port, port.owner, (a, b) => atWar(state, a, b), state.fleets, state.blockades, free);
-      if (error) return error;
       if (free) delete state.freeBlockade;
       fleet.movement = 0;
-      const blockade = { fleetId: fleet.id, portId: port.id };
+      const blockade = { fleetId: fleet.id, portId: port.id, ...(action.policy && action.policy !== 'closed' ? { policy: action.policy } : {}) };
       state.blockades.push(blockade);
       noteRealmBlockade(state, blockade, nextRealmId(state, 'blockade'));
       return;
     }
+    case 'port-blockade-policy': return setRealmPortBlockadePolicy(state, action.portId, action.groupId, action.policy);
+    case 'relieve-port': return relieveRealmPort(state, action.portId, action.groupId, action.blockaderId);
     case 'lift-blockade': {
       if (!ownedFleet(state, action.fleetId)) return 'Это чужой флот.';
       state.blockades = state.blockades.filter(({ fleetId }) => fleetId !== action.fleetId);
@@ -818,7 +828,10 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
       || action.type === 'siege' || action.type === 'assault' || action.type === 'engage') {
     const army = next.armies.find(({ id }) => id === action.armyId);
     const split = action.type === 'march-unit' && (state.armies.find(({ id }) => id === action.armyId)?.units.length ?? 0) > 1;
-    if (army && !split) delete army.dispatch;
+    if (army && !split) {
+      delete army.dispatch;
+      if (action.type !== 'engage') clearRealmLandPortBlockade(army);
+    }
     if (army && action.type !== 'march' && action.type !== 'march-unit') delete army.marchOrder;
   }
   if (action.type === 'transfer') {
@@ -844,6 +857,7 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
   reconcileRealmUprisings(next);
   synchronizeRealmCargo(next);
   synchronizeRealmAgentAttachments(next);
+  reconcileRealmLandPortBlockades(next);
   reconcileRealmTradeInterceptions(next);
   reconcileRealmProvinceEvents(next);
   refreshRealmTraining(next);
@@ -854,6 +868,8 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
     if (group.marchOrder && distance(group.marchOrder.route.points[0], group.position) > 0.000001) delete group.marchOrder;
   }
   if (action.type !== 'dismiss-report') refreshRealmSight(next);
+  if (next.diplomacy.sequence !== state.diplomacy.sequence || next.round !== state.round
+    || action.type === 'agent-mission' && action.mission === 'network') observeRealmDiplomaticLeads(next, state.diplomacy.sequence);
   return { state: next };
 }
 

@@ -190,9 +190,9 @@ function randomOwners(roster: readonly number[], neighbors: Adjacency, seed: num
 
 function setupTreaty(diplomacy: DiplomacyState, a: number, b: number, kind: PeaceTreaty) {
   const pair = getDiplomaticPair(diplomacy, a, b);
-  if (!pair || pair.status !== 'peace') return;
+  if (!pair || pair.status !== 'peace' || pair.treaties.some((treaty) => treaty.kind === kind)) return;
   if (kind === 'alliance' && diplomacy.factionIds.length < 3) return;
-  if ((kind === 'trade' || kind === 'alliance') && (treatyPartner(diplomacy, a, kind) || treatyPartner(diplomacy, b, kind))) return;
+  if (kind === 'alliance' && (treatyPartner(diplomacy, a, kind) || treatyPartner(diplomacy, b, kind))) return;
   pair.treaties.push({ kind, signedRound: 1 });
   recordDiplomaticEvent(diplomacy, 'founding-treaty', a, b, kind);
 }

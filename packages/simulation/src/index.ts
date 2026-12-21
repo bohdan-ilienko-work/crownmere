@@ -46,3 +46,10 @@ export { realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes
 export type { RealmCityContentmentFactor, RealmTaxRate } from './realm-tax';
 export { realmVictoryProvinces, realmVictoryRounds } from './realm-objective';
 export { realmCaptureHeadline, realmChronicleWarEntry, realmWarHeadline } from './realm-chronicle';
+export { realmDiplomaticIntel, realmDiplomaticLeads, realmDiplomaticOperationResults } from './realm-diplomatic-intel';
+export type { RealmDiplomaticIntel, RealmDiplomaticLead, RealmDiplomaticOperationResult } from './realm-diplomatic-intel';
+export { realmAgentDiplomaticMission } from './realm-agents';
+export { realmIndependenceForecast } from './realm-turn';
+export { realmIrrigationRaidProblem, realmLandPortBlockadeAvailability, realmPortBlockadeProblem, realmPortReliefProblem } from './realm-port-actions';
+export { portBlockadeFoodPayment, portBlockadeGoldShare, portBlockadeRationCost, portTradeBlockade, realmPortBlockaders } from './realm-port-blockades';
+export type { PortBlockadePolicy, RealmPortBlockader } from './realm-port-blockades';

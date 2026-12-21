@@ -1,5 +1,5 @@
-import { getDiplomaticPair, realmFactionIdentity, realmHostages, realmWarHeadline, vassalageBetween } from "@crownmere/simulation";
-import type { Agreement, DiplomaticCompact, DiplomaticStatus, PeaceTreaty, RealmState, Treaty } from "@crownmere/simulation";
+import { realmFactionIdentity, realmHostages, realmWarHeadline } from "@crownmere/simulation";
+import type { Agreement, DiplomaticCompact, DiplomaticStatus, PeaceTreaty, RealmDiplomaticIntel, RealmState, Treaty } from "@crownmere/simulation";
 
 export interface ForeignRelationTerm {
   id: string;
@@ -42,15 +42,14 @@ function samePair(from: number, to: number, a: number, b: number) {
   return (from === a && to === b) || (from === b && to === a);
 }
 
-function warSummary(realm: RealmState, a: number, b: number) {
-  const relation = vassalageBetween(realm.diplomacy, a, b);
+function warSummary({ vassalage: relation, history, historyQuality }: RealmDiplomaticIntel, a: number, b: number) {
   if (relation?.independenceSince !== undefined) {
     const { suzerain, vassal, independenceSince } = relation;
     return `Вассал «${factionName(vassal)}» начал войну за независимость от державы «${factionName(suzerain)}» в раунде ${independenceSince}.`;
   }
-  const { history } = realm.diplomacy;
   for (let index = history.length - 1; index >= 0; index--) {
-    const { kind, from, to, round } = history[index];
+    const { id, kind, from, to, round } = history[index];
+    if (historyQuality?.[id] === "partial") continue;
     if (!samePair(from, to, a, b)) continue;
     if (kind === "founding-war") return "Державы воюют с начала кампании.";
     if (kind === "uprising") return `Война началась с восстания в раунде ${round}.`;
@@ -69,17 +68,17 @@ function termNote(expires: number, compact?: DiplomaticCompact) {
   return Number.isFinite(expires) ? `Действует по раунд ${expires - 1} включительно.` : undefined;
 }
 
-function peaceTreatyTerm(realm: RealmState, treaty: Treaty, a: number, b: number, compact?: DiplomaticCompact): ForeignRelationTerm | undefined {
+function peaceTreatyTerm(round: number, treaty: Treaty, a: number, b: number, compact?: DiplomaticCompact): ForeignRelationTerm | undefined {
   const expires = treaty.terminatesAfter === undefined ? Infinity : treaty.terminatesAfter + 1;
   const ends = Math.min(expires, compact?.termination?.effectiveRound ?? Infinity);
-  if (ends <= realm.round || (treaty.kind === "alliance" && realm.diplomacy.factionIds.length < 3)) return undefined;
+  if (ends <= round) return undefined;
   const { kind, grantor } = treaty;
   const other = grantor === a ? b : a;
   const description = kind !== "passage" ? treatyDescriptions[kind] : grantor === undefined
     ? "Обе державы пропускают войска друг друга через свои земли."
     : `Держава «${factionName(grantor)}» пропускает войска державы «${factionName(other)}» через свои земли.`;
   return { id: `${compact?.id ?? treaty.signedRound}/${kind}`, kind, title: treatyNames[kind], description,
-    remaining: remainingRounds(realm.round, ends),
+    remaining: remainingRounds(round, ends),
     note: treaty.noticeBy !== undefined && Number.isFinite(expires) ? terminationNote(ends, treaty.noticeBy) : termNote(expires, compact) };
 }
 
@@ -88,54 +87,59 @@ function cessationCompact(compacts: DiplomaticCompact[], kind: "peace" | "truce"
     && signedRound + term.duration === expires));
 }
 
-function tributeTerms(realm: RealmState, compact: DiplomaticCompact): ForeignRelationTerm[] {
+function tributeTerms(realm: RealmState, intel: RealmDiplomaticIntel, compact: DiplomaticCompact): ForeignRelationTerm[] {
+  const isReport = intel.source === "report";
+  const round = isReport ? intel.learnedRound : realm.round;
   return compact.tribute.flatMap(({ index, remaining, nextTurn }) => {
     const term = compact.terms[index];
     if (term?.kind !== "tribute" || remaining < 1) return [];
-    const payer = realm.factions.find(({ id }) => id === term.from);
-    if (!payer || payer.eliminated) return [];
-    const getsTurnThisRound = realm.queue.indexOf(term.from) > 0;
-    const nextRound = realm.round + Math.max(1, nextTurn - payer.turns) - Number(getsTurnThisRound);
-    const untilTermination = (compact.termination?.effectiveRound ?? Infinity) - nextRound;
+    const turns = isReport ? intel.payerTurns?.[term.from]
+      : realm.factions.find(({ id, eliminated }) => id === term.from && !eliminated)?.turns;
+    const queue = isReport ? intel.queue : realm.queue;
+    const nextRound = turns === undefined || !queue ? undefined
+      : round + Math.max(1, nextTurn - turns) - Number(queue.indexOf(term.from) > 0);
+    const untilTermination = nextRound === undefined ? Infinity : (compact.termination?.effectiveRound ?? Infinity) - nextRound;
     const payments = Math.min(remaining, untilTermination);
     if (payments < 1) return [];
-    const next = `Следующая выплата в начале хода плательщика в раунде ${nextRound}.`;
-    const note = compact.termination ? `${next} ${terminationNote(compact.termination.effectiveRound, compact.termination.by)}` : next;
-    return [{ id: `${compact.id}/tribute/${index}`, kind: "tribute", title: "Дань",
-      description: `Держава «${factionName(term.from)}» платит державе «${factionName(term.to)}» ${term.gold} золота в начале каждого своего хода.`,
+    const next = nextRound === undefined ? undefined : `Следующая выплата в начале хода плательщика в раунде ${nextRound}.`;
+    const note = [next, compact.termination && terminationNote(compact.termination.effectiveRound, compact.termination.by)]
+      .filter(Boolean).join(" ");
+    const food = term.resource === "food";
+    const delivery = food ? `поставляет ${term.gold} ед. продовольствия` : `платит ${term.gold} золота`;
+    return [{ id: `${compact.id}/tribute/${index}`, kind: "tribute", title: food ? "Продовольственная дань" : "Денежная дань",
+      description: `Держава «${factionName(term.from)}» ${delivery} державе «${factionName(term.to)}» в начале каждого своего хода.`,
       remaining: amount(payments, ["платёж", "платежа", "платежей"]), note }];
   });
 }
 
-function hostageTerms(realm: RealmState, compact: DiplomaticCompact, maySeeNames: boolean): ForeignRelationTerm[] {
+function hostageTerms(realm: RealmState, intel: RealmDiplomaticIntel, compact: DiplomaticCompact): ForeignRelationTerm[] {
   if (!compact.hostages?.length) return [];
-  const visible = maySeeNames ? realmHostages(realm, realm.player) : [];
+  const isReport = intel.source === "report";
+  const round = isReport ? intel.learnedRound : realm.round;
+  const visible = isReport ? [] : realmHostages(realm, realm.player);
   return compact.hostages.flatMap((index) => {
     const term = compact.terms[index];
     if (term?.kind !== "hostage") return [];
-    const member = realm.dynasties?.find(({ factionId }) => factionId === term.from)?.members.find(({ id }) => id === term.characterId);
-    const custody = member?.hostage;
-    if (!custody || member.death || custody.holder !== term.to || custody.sinceRound !== compact.signedRound
-      || custody.releaseRound !== compact.signedRound + term.turns) return [];
-    const ends = Math.min(custody.releaseRound, compact.termination?.effectiveRound ?? Infinity);
-    if (ends <= realm.round) return [];
-    const name = visible.find(({ id, factionId, holder }) => id === term.characterId && factionId === term.from && holder === term.to)?.name;
+    const custody = visible.find(({ id, factionId, holder, sinceRound, releaseRound }) => id === term.characterId
+      && factionId === term.from && holder === term.to && sinceRound === compact.signedRound && releaseRound === sinceRound + term.turns);
+    if (!isReport && !custody) return [];
+    const ends = Math.min(custody?.releaseRound ?? compact.signedRound + term.turns, compact.termination?.effectiveRound ?? Infinity);
+    if (ends <= round) return [];
+    const name = custody?.name;
     return [{ id: `${compact.id}/hostage/${index}`, kind: "hostage", title: name ? `Заложник · ${name}` : "Династический заложник",
       description: `Держава «${factionName(term.from)}» передала члена своей династии державе «${factionName(term.to)}».`,
-      remaining: remainingRounds(realm.round, ends),
+      remaining: remainingRounds(round, ends),
       note: `Возвращение в начале раунда ${ends}.` }];
   });
 }
 
-export function foreignRelationDetails(realm: RealmState, from: number, to: number): ForeignRelationDetails {
-  const { diplomacy, round } = realm;
-  const isLive = (id: number) => diplomacy.factionIds.includes(id) && realm.factions.some((faction) => faction.id === id
-    && !faction.eliminated && (!faction.uprising || faction.uprising.foundedRound !== undefined));
-  const pair = from !== to && isLive(from) && isLive(to) ? getDiplomaticPair(diplomacy, from, to) : undefined;
-  if (!pair) return { status: "peace", terms: [] };
-  if (pair.status === "war") return { status: "war", summary: warSummary(realm, from, to), terms: [] };
+export function foreignRelationDetails(realm: RealmState, from: number, to: number, intel: RealmDiplomaticIntel): ForeignRelationDetails {
+  const { pair, vassalage } = intel;
+  const round = intel.source === "report" ? intel.learnedRound : realm.round;
+  if (intel.quality === "partial") return { status: pair.status, terms: [] };
+  if (pair.status === "war") return { status: "war", summary: warSummary(intel, from, to), terms: [] };
 
-  const compacts = (diplomacy.compacts ?? []).filter(({ parties, status, termination }) => status === "active"
+  const compacts = intel.compacts.filter(({ parties, status, termination }) => status === "active"
     && samePair(...parties, from, to) && (termination?.effectiveRound ?? Infinity) > round);
   const terms: ForeignRelationTerm[] = [];
   const truceExpires = pair.truceThrough === undefined ? Infinity : pair.truceThrough + 1;
@@ -153,26 +157,25 @@ export function foreignRelationDetails(realm: RealmState, from: number, to: numb
       remaining: remainingRounds(round, ends), note: termNote(pair.warAllowedRound, peace) });
   }
 
-  const vassalage = vassalageBetween(diplomacy, from, to);
-  const playerParticipates = realm.player === from || realm.player === to;
   if (vassalage && vassalage.independenceSince === undefined) {
     const { suzerain, vassal, tradeLevy, sinceRound } = vassalage;
-    const levy = playerParticipates && tradeLevy ? ` Вассал перечисляет сюзерену ${tradeLevy}% торговой выручки.` : "";
+    const levy = intel.source === "direct" && tradeLevy ? ` Вассал перечисляет сюзерену ${tradeLevy}% торговой выручки.` : "";
     terms.push({ id: "vassalage", kind: "vassalage", title: "Вассалитет",
       description: `Сюзерен — «${factionName(suzerain)}». Вассал — «${factionName(vassal)}».${levy}`,
       remaining: "Бессрочно", note: `Действует с раунда ${sinceRound}.` });
   }
 
   for (const treaty of pair.treaties) {
+    if (intel.source === "direct" && treaty.kind === "alliance" && realm.diplomacy.factionIds.length < 3) continue;
     const compact = compacts.find(({ id }) => id === treaty.compactId);
     if (treaty.compactId && !compact) continue;
-    const term = peaceTreatyTerm(realm, treaty, from, to, compact);
+    const term = peaceTreatyTerm(round, treaty, from, to, compact);
     if (term) terms.push(term);
   }
-  for (const compact of compacts) terms.push(...tributeTerms(realm, compact), ...hostageTerms(realm, compact, playerParticipates));
+  for (const compact of compacts) terms.push(...tributeTerms(realm, intel, compact), ...hostageTerms(realm, intel, compact));
   return { status, terms };
 }
 
-export function hasBilateralObligation(realm: RealmState, from: number, to: number): boolean {
-  return foreignRelationDetails(realm, from, to).terms.some(({ kind }) => kind === "tribute" || kind === "hostage" || kind === "peace-protection");
+export function hasBilateralObligation(realm: RealmState, from: number, to: number, intel: RealmDiplomaticIntel): boolean {
+  return foreignRelationDetails(realm, from, to, intel).terms.some(({ kind }) => kind === "tribute" || kind === "hostage" || kind === "peace-protection");
 }

@@ -14,6 +14,7 @@ import { CONTACT_COST, directLegal, distance, realmFaction } from './realm-land'
 import { realmArmyOnLand, realmCityYield } from './realm-model';
 import type { RealmLedger, RealmState } from './realm-model';
 import { realmPassageLocked } from './realm-passage';
+import { payRealmPortTradeToll, portTradeBlockade } from './realm-port-blockades';
 import { noteRealm, realmPorts } from './realm-turn';
 import { realmProvinceWeatherKind } from './realm-weather';
 
@@ -182,7 +183,7 @@ function contractTradeRoute(state: RealmState, contract: RealmTradeContract): Ac
   if (state.cities.find(({ id }) => id === source)?.owner !== seller || state.cities.find(({ id }) => id === target)?.owner !== buyer) return;
   const points = contractPath(source, target);
   if (points.length < 2) return;
-  const active = contract.status === 'active' && !state.blockades.some(({ portId }) => portId === source || portId === target)
+  const active = contract.status === 'active' && ![source, target].some((port) => portTradeBlockade(state, port)?.closed)
     && diplomaticStatus(state.diplomacy, seller, buyer) === 'peace';
   return { id: contractRouteId(contract.id), mode: 'sea', kind: 'contract', owner: seller, partnerId: buyer, fromCityId: source, toCityId: target,
     points, active, flow: { gold: contract.payment, commodity: contract.commodity, amount: contract.amount } };
@@ -438,13 +439,15 @@ export function settleRealmContractRoute(state: RealmState, contract: RealmTrade
 
 export function collectRealmTradeRoutes(state: RealmState, faction: number, ledger: RealmLedger) {
   const relation = state.diplomacy.vassalages?.find(({ vassal, tradeLevy }) => vassal === faction && tradeLevy);
-  if (state.tutorial || !state.tradeInterceptions?.length && !relation) return;
+  const tollVoyages = (ledger.voyages ?? []).filter(({ blockadeCollectors }) => blockadeCollectors?.length);
+  if (state.tutorial || !state.tradeInterceptions?.length && !relation && !tollVoyages.length) return;
   const house = realmFaction(state, faction)!;
   if (state.tradeSettlements?.[faction] === house.turns) return;
   (state.tradeSettlements ??= {})[faction] = house.turns;
   const land = landTradeRoutes(state, faction);
   const sea = seaTradeRoutes(state, faction, ledger.voyages ?? []);
-  let collected = 0;
+  let collected = tollVoyages.reduce((sum, { income, blockadeCollectors }) =>
+    sum + payRealmPortTradeToll(state, faction, income, blockadeCollectors!), 0);
   for (const route of [...land, ...sea]) {
     const { commodity, gold, amount } = route.flow;
     const stolen = takeFromRoute(state, route, gold, commodity ? Math.min(house.stock?.[commodity] ?? 0, amount ?? 0) : 0);

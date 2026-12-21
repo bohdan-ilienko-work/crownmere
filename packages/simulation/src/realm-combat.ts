@@ -527,6 +527,39 @@ export function answerRealmBattle(state: RealmState, choice: Extract<RealmAction
     return;
   }
   if (pending.kind === 'land' && pending.playerReliefSide && choice !== 'auto') return 'Помощью союзнику командует ИИ.';
+  if (choice === 'retreat' && pending.reliefPortId && pending.attackerFaction === state.player) {
+    if (pending.kind === 'land') {
+      const army = state.armies.find(({ id }) => id === pending.attackerId);
+      if (!army) return 'Вашей армии больше нет.';
+      if (!army.cityId && !army.retreated) {
+        const exit = landRetreatOptions(state, army, pending.defenderPosition)[0];
+        if (exit) {
+          army.position = exit;
+          clearRealmSiege(state, army);
+        }
+      }
+      army.movement = 0;
+      army.retreated = true;
+    } else {
+      const fleet = state.fleets.find(({ id }) => id === pending.attackerId);
+      if (!fleet) return 'Вашего флота больше нет.';
+      if (!fleet.retreated) {
+        const others = state.fleets.filter(({ id, held }) => !held && id !== fleet.id);
+        const exit = fleetRetreat(fleet, pending.defenderPosition, {
+          blocked: others.filter(({ faction }) => atWar(state, fleet.faction, faction)).map(({ position }) => position),
+          occupied: others.map(({ position }) => position),
+          forbiddenDocks: realmPorts(state).filter(({ owner }) => owner !== fleet.faction).map(({ dock }) => dock),
+        });
+        if (exit) fleet.position = exit;
+      }
+      fleet.movement = 0;
+      fleet.retreated = true;
+    }
+    state.pending = null;
+    state.phase = 'orders';
+    noteRealm(state, 'battle', `Войска отказались от деблокады · ${province(pending.reliefPortId).name}.`, state.player, [state.player]);
+    return;
+  }
   const defender = pending.kind === 'land' ? state.armies.find(({ id }) => id === pending.defenderId)
     : state.fleets.find(({ id }) => id === pending.defenderId);
   if (choice === 'retreat') {

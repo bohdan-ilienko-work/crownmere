@@ -156,10 +156,22 @@
   background: #47372345;
   border-bottom: 1px solid #886d495e;
 }
-.fr-pair-banner > div { display: grid; justify-items: center; gap: 3px; text-align: center; overflow-wrap: anywhere; }
+.fr-pair-party {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.foreign-relations button.fr-pair-party { border: 1px solid #93785085; padding: 3px; }
+.foreign-relations button.fr-pair-party:is(:hover, :focus-visible, :active) { background: #d7ae5d1c; border-color: #dfc79c; }
 .fr-pair-banner .envoy-portrait { width: 32px; border-radius: 50%; box-shadow: 0 0 0 1px #a1895d; }
 .fr-pair-banner > svg { width: 18px; height: 18px; }
 .fr-pair-status { padding: 6px 6px 5px; }
+.fr-report-source { padding: 6px; border-bottom: 1px solid #886d495e; color: #efc885; }
+.fr-report-source small { display: block; margin-top: 2px; color: #c9b48e; }
 .fr-pair-status > strong { color: #dfc79c; }
 .fr-pair-status[data-status=war] > strong { color: #fc856b; }
 .fr-pair-status[data-status=truce] > strong { color: #a7cff7; }

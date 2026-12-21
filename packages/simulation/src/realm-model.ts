@@ -28,7 +28,9 @@ export interface RealmUnit {
 export type RealmAgentKind = 'ninja' | 'monk' | 'lawyer';
 export type RealmAgentSkill = 'operations' | 'evasion' | 'mobility';
 export type RealmAgentCounterMission = 'eliminate-agent' | 'arrest' | 'convert-agent';
-export type RealmAgentMission = RealmAgentCounterMission | 'scout' | 'network' | 'influence' | 'protect' | 'bribe-city' | 'bribe-army' | 'sabotage-army';
+export type RealmAgentDiplomaticMission = 'interrogate-diplomat' | 'bribe-diplomat' | 'persuade-diplomat';
+export type RealmAgentMission = RealmAgentCounterMission | RealmAgentDiplomaticMission
+  | 'scout' | 'network' | 'influence' | 'protect' | 'bribe-city' | 'bribe-army' | 'sabotage-army';
 
 export interface RealmAgent {
   id: string;
@@ -78,6 +80,8 @@ export interface RealmArmy {
   commanderId: string;
   cityId: string | null;
   siegeCityId: string | null;
+  portBlockadeId?: string;
+  portBlockadePolicy?: import('./realm-port-blockades').PortBlockadePolicy;
   units: RealmUnit[];
   loyalty?: number;
   agentInfluenceRound?: number;
@@ -163,6 +167,7 @@ export interface RealmLedger {
   foodUse?: number;
   foodShortage?: number;
   tributePaid?: number;
+  foodTributePaid?: number;
   tradeTributePaid?: number;
   tradeLevyPaid?: number;
   supportGold?: number;
@@ -220,6 +225,7 @@ export interface RealmLandEncounter {
   attackerFaction: number;
   defenderFaction: number | null;
   cityId?: string;
+  reliefPortId?: string;
   point: Point;
   field: BattleWindow;
   battle: BattleSpec;
@@ -237,6 +243,7 @@ export type RealmNavalEncounter = NavalEncounter & {
   attackerFaction: number;
   defenderFaction: number;
   canRetreat: Point[];
+  reliefPortId?: string;
 };
 
 export interface RealmBattleReport {
@@ -318,6 +325,7 @@ export interface RealmState {
   dynasties?: import('./realm-dynasty').RealmDynasty[];
   agents?: RealmAgent[];
   agentNetworks?: RealmAgentNetwork[];
+  diplomaticIntel?: import('./realm-diplomatic-intel').RealmDiplomaticIntelligence;
   pending: RealmLandEncounter | RealmNavalEncounter | null;
   occupation?: import('./realm-occupation').RealmOccupation;
   report: RealmBattleReport | null;
@@ -349,6 +357,7 @@ export type RealmAction = (RealmAgentAction
   | { type: 'engage'; armyId: string; targetId: string }
   | { type: 'assault' | 'siege'; armyId: string; cityId: string }
   | { type: 'sortie'; cityId: string }
+  | { type: 'raid-irrigation'; armyId: string; cityId: string }
   | { type: 'lift-siege'; armyId: string }
   | { type: 'recruit'; cityId: string; kind: LandUnitKind; queue?: boolean; destinationArmyId?: string }
   | { type: 'retrain'; cityId: string; kind: LandUnitKind; unitId: string; queue?: boolean }
@@ -376,7 +385,11 @@ export type RealmAction = (RealmAgentAction
   | { type: 'disembark'; armyId: string; fleetId: string; portId: string }
   | { type: 'transfer-cargo'; armyId: string; fromFleetId: string; toFleetId: string }
   | { type: 'engage-fleet'; fleetId: string; targetId: string }
-  | { type: 'blockade'; fleetId: string; portId: string }
+  | { type: 'blockade'; fleetId: string; portId: string; policy?: import('./realm-port-blockades').PortBlockadePolicy }
+  | { type: 'blockade-land'; armyId: string; portId: string; policy?: import('./realm-port-blockades').PortBlockadePolicy }
+  | { type: 'lift-land-blockade'; armyId: string }
+  | { type: 'port-blockade-policy'; portId: string; groupId: string; policy: import('./realm-port-blockades').PortBlockadePolicy }
+  | { type: 'relieve-port'; portId: string; groupId: string; blockaderId: string }
   | { type: 'lift-blockade'; fleetId: string }
   | { type: 'recruit-ship'; cityId: string; kind: ShipKind; queue?: boolean }
   | { type: 'repair-ship'; cityId: string; shipId: string }
