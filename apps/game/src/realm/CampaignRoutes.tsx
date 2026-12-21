@@ -23,7 +23,7 @@ export function PassageDecision({ realm, session, incident }: Base & { incident:
   const other = owner === realm.player ? visitor : owner;
   return <Dialog title={title} blocked>
     <div className="campaign-artwork-layout">
-      <CampaignArtwork scene={fleet ? "harbor" : "council"} variant="panel" />
+      <CampaignArtwork scene={fleet ? "harbor" : "council"} faction={other} variant="panel" />
       <div>
         <p><Crest id={other} /> {factionName(other)} · {commander(realm, armyId)}{provinceId && " · " + provinceName(provinceId)}</p>
         {stage === "notice" ? <>

@@ -9,12 +9,33 @@
 .foreign-relations button { border: 0; background: none; padding: 0; }
 .fr-map {
   min-width: 0;
+  min-height: 0;
   display: grid;
-  grid-template-rows: 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   background: radial-gradient(ellipse at 50% 46%, #423a29 0, #24231b 54%, #191813 92%);
   border: 1px solid #79634589;
 }
-.fr-chart { position: relative; isolation: isolate; }
+.fr-chart-scroll { min-width: 0; min-height: 0; }
+.fr-chart { height: 100%; position: relative; isolation: isolate; }
+.foreign-relations[data-many-nations] .fr-chart-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #9c7d52 #291f16;
+}
+.foreign-relations[data-many-nations] .fr-chart {
+  min-width: 324px;
+  min-height: calc(var(--fr-rows) * 55px);
+}
+.fr-chart-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 6px; padding: 2px 4px 2px 6px; }
+.fr-chart-tabs { display: flex; gap: 3px; }
+.fr-chart-tabs button { min-height: 44px; padding: 4px 6px; color: #e2ceac; font-weight: 650; }
+.fr-chart-tabs button[aria-pressed=true] { box-shadow: inset 0 -2px #caa466; color: #ffde9e; background: #a37a3f24; }
+.fr-roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); align-content: start; gap: 3px;
+  min-height: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
+.fr-roster button { display: flex; align-items: center; min-height: 44px; gap: 5px; padding: 4px 5px;
+  text-align: start; color: #efe3c9; border: 1px solid #6f563c; border-radius: 2px; background: #372b20; }
+.fr-roster button[aria-pressed=true] { border-color: #efc885; background: #4a3622; }
 .fr-chart::before {
   content: "";
   position: absolute;
@@ -26,7 +47,15 @@
   box-shadow: 0 0 0 16px #95773c0a;
 }
 .fr-chart > svg { position: absolute; inset: 0; }
-.fr-node { position: absolute; transform: translate(-50%, -42%); display: grid; justify-items: center; }
+.foreign-relations[data-many-nations] .fr-chart::before {
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  background-image: repeating-linear-gradient(0deg, #dcb37715 0 1px, transparent 1px 18px);
+}
+.fr-node { position: absolute; transform: translate(-50%, -42%); display: grid; justify-items: center; min-width: 44px; min-height: 44px; }
 .fr-node .envoy-portrait {
   width: clamp(40px, 12dvh, 68px);
   border: 2px solid #1e1911;
@@ -42,6 +71,16 @@
   margin-top: -3px;
   border: 1px solid #80705b;
   background: #261e15;
+  white-space: nowrap;
+}
+.foreign-relations[data-many-nations] .fr-node { transform: translate(-50%, -50%); }
+.foreign-relations[data-many-nations] .fr-node .envoy-portrait { width: 38px; }
+.foreign-relations[data-many-nations] .fr-node > span:last-child {
+  max-width: 54px;
+  overflow: hidden;
+  padding-inline: 2px;
+  font-size: 9px;
+  text-overflow: ellipsis;
 }
 .fr-node[aria-pressed=true] .envoy-portrait { box-shadow: 0 0 0 2px #f7d185, 0 0 0 5px #cb994751, 0 2px 8px #000b; }
 .fr-node[aria-pressed=true] > span:last-child { color: #2a1e11; background: #f3cf86; border-color: #f3cf86; }
@@ -53,7 +92,7 @@
 .fr-dossier header, .fr-dossier header button, .fr-dossier .fr-open { display: flex; gap: 6px; justify-content: space-between; align-items: center; }
 .fr-dossier header { border-bottom: 1px solid #937850; }
 .fr-dossier header h3 { font: 650 18px Literata, Georgia, serif; margin: 0; }
-.fr-dossier header button { font-weight: 600; color: #e3bd7b; padding-inline: 4px; }
+.fr-dossier header button { min-height: 44px; font-weight: 600; color: #e3bd7b; padding-inline: 4px; }
 .fr-list, .fr-log { flex: 1; overflow: auto; overscroll-behavior: contain; }
 .fr-list button {
   display: grid;
@@ -63,11 +102,13 @@
   width: 100%;
   border-bottom: 1px solid #886d494f;
   padding: 5px 3px;
+  min-height: 44px;
 }
 .fr-list .envoy-portrait { width: 30px; border-radius: 50%; }
 .fr-list span { text-align: right; }
 .fr-list button:active, .fr-list button:hover { background: #d7ae5d14; }
 .fr-dossier .fr-open {
+  min-height: 44px;
   justify-content: center;
   border: 1px solid #9a7d50;
   background: #403221;
@@ -80,7 +121,8 @@
 .fr-date b { display: block; font-size: 14px; }
 @media (max-width: 600px) {
   .foreign-relations { grid-template-columns: auto; height: auto; }
-  .fr-map { height: 245px; }
+  .fr-map { height: 278px; }
+  .foreign-relations[data-many-nations] .fr-map { height: 318px; }
   .fr-dossier { padding-left: 0; }
   .fr-list, .fr-log { flex: auto; }
   .fr-node .envoy-portrait { width: 46px; }

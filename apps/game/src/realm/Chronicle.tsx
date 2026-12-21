@@ -100,7 +100,7 @@ function DecisionDialog({ choice, realm, session, close, answered }: {
     <Button onClick={close}>Решить позже</Button>
   </div>}>
     <article className="chronicle-decision campaign-artwork-layout">
-      <CampaignArtwork scene={promotion ? "commander" : provinceArtwork(province?.kind)} variant="panel" />
+      <CampaignArtwork scene={promotion ? "commander" : provinceArtwork(province?.kind)} faction={choice.data.faction} variant="panel" />
       <div className="chronicle-detail">
         <p className="chronicle-detail-meta"><Crest id={choice.data.faction} /> {provinceName(choice.data.cityId)}
           {promotion ? ` · Раунд ${promotion.round}` : ""}</p>
@@ -164,7 +164,7 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
           <h3>Требуют решения</h3>
           <ul>{choices.map((choice) => <li key={choice.key}>
             <button type="button" className="chronicle-entry" onClick={() => setDecisionKey(choice.key)}>
-              <CampaignArtwork scene={choice.topic === "promotion" ? "commander" : provinceArtwork(choice.data.kind)} variant="thumb" />
+              <CampaignArtwork scene={choice.topic === "promotion" ? "commander" : provinceArtwork(choice.data.kind)} faction={choice.data.faction} variant="thumb" />
               <span><strong>{decisionTitle(choice)}</strong><small>{decisionContext(choice)}</small></span><Icon name="arrow" />
             </button>
           </li>)}</ul>
@@ -172,13 +172,13 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
         {effects.length + weather.length > 0 && <details className="chronicle-active">
           <summary><Icon name="city" /> <strong>Действующие эффекты</strong><small>{effects.length + weather.length}</small></summary>
           <ul>{weather.map(item => <li key={`weather/${item.cityId}`} className="chronicle-illustrated-effect">
-            <CampaignArtwork scene={provinceArtwork(item.kind)} variant="thumb" />
+            <CampaignArtwork scene={provinceArtwork(item.kind)} faction={realm.player} variant="thumb" />
             <header><strong>{item.title}</strong><small>{provinceName(item.cityId)}</small></header>
             <p>{item.description}</p>
             <p className="chronicle-effect-turns">Осталось {roundSpan(item.remaining)} · До раунда {item.throughRound} включительно</p>
           </li>)}
           {effects.map((effect) => <li key={effect.id} className="chronicle-illustrated-effect">
-            <CampaignArtwork scene={provinceArtwork(effect.kind)} variant="thumb" />
+            <CampaignArtwork scene={provinceArtwork(effect.kind)} faction={effect.faction} variant="thumb" />
             <header><strong>{effect.title}</strong><small>{provinceName(effect.cityId)}</small></header>
             <p>{effect.effects.map(({ label }) => label).join(" · ")}</p>
             <p className="chronicle-effect-turns">{effect.startsTurn > ownTurn
@@ -196,7 +196,7 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
         {entries.length ? <ol className="chronicle-list" aria-label="События кампании">{entries.map(({ entry, style }, index) => <li key={entry.sequence}>
           {(index === 0 || entries[index - 1].entry.round !== entry.round) && <h3 className="chronicle-round">Раунд {entry.round}</h3>}
           <button type="button" className="chronicle-entry" data-category={style.filter} onClick={() => setEntryId(entry.sequence)}>
-            <CampaignArtwork scene={chronicleArtwork(entry)} variant="thumb" />
+            <CampaignArtwork scene={chronicleArtwork(entry)} faction={entry.faction} variant="thumb" />
             <span><small>{style.label}{entry.faction === null ? "" : ` · ${factionName(entry.faction)}`}</small><strong>{entry.text}</strong></span>
             <Icon name="arrow" />
           </button>
@@ -206,7 +206,7 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
     </Dialog>
     {selected && <Dialog title={selected.style.label} onClose={() => setEntryId(undefined)}>
       <article className="campaign-artwork-layout">
-        <CampaignArtwork scene={chronicleArtwork(selected.entry)} variant="panel" />
+        <CampaignArtwork scene={chronicleArtwork(selected.entry)} faction={selected.entry.faction} variant="panel" />
         <div className="chronicle-detail">
           <p className="chronicle-detail-meta"><Crest id={selected.entry.faction} /> Раунд {selected.entry.round}
             {selected.entry.faction === null ? "" : ` · ${factionName(selected.entry.faction)}`}

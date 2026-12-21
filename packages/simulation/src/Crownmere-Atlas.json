@@ -116,6 +116,168 @@
         "P21",
         "P22"
       ]
+    },
+    {
+      "id": 7,
+      "name": "Камышники",
+      "banner": "#D2CE7A",
+      "capital": "P28",
+      "startIfActive": [
+        "P28"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Косари",
+      "banner": "#9EA8CF",
+      "capital": "P48",
+      "startIfActive": [
+        "P48"
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Островники",
+      "banner": "#E596A8",
+      "capital": "P25",
+      "startIfActive": [
+        "P25"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Омутники",
+      "banner": "#C77555",
+      "capital": "P37",
+      "startIfActive": [
+        "P37"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "Плотники",
+      "banner": "#AC845A",
+      "capital": "P40",
+      "startIfActive": [
+        "P40"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "Полозы",
+      "banner": "#899EFF",
+      "capital": "P35",
+      "startIfActive": [
+        "P35"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "Рябинники",
+      "banner": "#BC8870",
+      "capital": "P50",
+      "startIfActive": [
+        "P50"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "Тиховоды",
+      "banner": "#82C8AF",
+      "capital": "P27",
+      "startIfActive": [
+        "P27"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "Белокрылы",
+      "banner": "#D4DBEB",
+      "capital": "P46",
+      "startIfActive": [
+        "P46"
+      ]
+    },
+    {
+      "id": 16,
+      "name": "Яркочешуй",
+      "banner": "#E6B689",
+      "capital": "P60",
+      "startIfActive": [
+        "P60"
+      ]
+    },
+    {
+      "id": 17,
+      "name": "Короеды",
+      "banner": "#9FAC6A",
+      "capital": "P44",
+      "startIfActive": [
+        "P44"
+      ]
+    },
+    {
+      "id": 18,
+      "name": "Лунники",
+      "banner": "#A9C0ED",
+      "capital": "P53",
+      "startIfActive": [
+        "P53"
+      ]
+    },
+    {
+      "id": 19,
+      "name": "Вересковые",
+      "banner": "#C1A783",
+      "capital": "P49",
+      "startIfActive": [
+        "P49"
+      ]
+    },
+    {
+      "id": 20,
+      "name": "Багряники",
+      "banner": "#C97189",
+      "capital": "P38",
+      "startIfActive": [
+        "P38"
+      ]
+    },
+    {
+      "id": 21,
+      "name": "Ольховики",
+      "banner": "#C8A56E",
+      "capital": "P41",
+      "startIfActive": [
+        "P41"
+      ]
+    },
+    {
+      "id": 22,
+      "name": "Тростниковые",
+      "banner": "#A6C6C9",
+      "capital": "P45",
+      "startIfActive": [
+        "P45"
+      ]
+    },
+    {
+      "id": 23,
+      "name": "Темноводы",
+      "banner": "#8D83B3",
+      "capital": "P58",
+      "startIfActive": [
+        "P58"
+      ]
+    },
+    {
+      "id": 24,
+      "name": "Ракушники",
+      "banner": "#E5BEAA",
+      "capital": "P26",
+      "startIfActive": [
+        "P26"
+      ]
     }
   ],
   "neutralRule": "Не занятые активными фракциями города начинают нейтральными и сохраняют гарнизон своего типа.",

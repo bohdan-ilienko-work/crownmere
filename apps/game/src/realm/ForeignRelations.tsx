@@ -4,7 +4,7 @@ import { getDiplomaticPair, vassalageBetween } from "@crownmere/simulation";
 import type { Agreement, DiplomaticPair, DiplomacyState, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { EnvoyPortrait } from "./EnvoyPortrait";
-import { factionColor, factionName } from "./ui";
+import { Crest, factionColor, factionName } from "./ui";
 import "./foreign-relations.css";
 
 const bonds = {
@@ -42,6 +42,9 @@ const announcements: Record<string, [string, Bond]> = {
   "vassalage-released": ["Вассал освобождён", "vassalage"],
   "independence-war": ["Война за независимость", "war"],
   "independence-recognized": ["Признана независимость", "vassalage"],
+  "rebel-independence": ["Провозглашена независимость общины", "war"],
+  surrender: ["Принята капитуляция", "vassalage"],
+  restoration: ["Восстановлена держава", "vassalage"],
 };
 
 function dispatches({ history, compacts }: DiplomacyState) {
@@ -63,50 +66,85 @@ function dispatches({ history, compacts }: DiplomacyState) {
   }).reverse();
 }
 
-function pointsFor(ids: number[]) {
+function pointsFor(ids: number[], columns: number, rows: number) {
+  if (columns > 1) {
+    return ids.map((id, i) => {
+      const row = Math.floor(i / columns);
+      const width = Math.min(columns, ids.length - row * columns);
+      return { id, x: (50 + 100 * (i % columns + (columns - width) / 2)) / columns, y: (50 + 100 * row) / rows };
+    });
+  }
   return ids.map((id, i) => {
     const angle = 2 * Math.PI * i / ids.length;
-    return { id, x: 50 - Math.cos(angle) * 37, y: 47 - Math.sin(angle) * (ids.length === 6 ? 36 : 31) };
+    return { id, x: ids.length === 1 ? 50 : 50 + Math.cos(angle) * 36, y: 50 + Math.sin(angle) * 35 };
   });
 }
 
 export function ForeignRelations({ realm, target, openNegotiations }: {
   realm: RealmState; target: number; openNegotiations: (id: number) => void;
 }) {
-  const [picked, setPicked] = useState(target);
+  const [selection, setPicked] = useState(target);
   const [history, setHistory] = useState(false);
-  const nodes = pointsFor(realm.factions.filter(({ eliminated }) => !eliminated).map(({ id }) => id));
-  const links = nodes.flatMap((a, i) => nodes.slice(i + 1).flatMap((b) => {
-    const pair = getDiplomaticPair(realm.diplomacy, a.id, b.id);
-    const relation = vassalageBetween(realm.diplomacy, a.id, b.id);
+  const [list, setList] = useState(false);
+  const ids = realm.factions.filter(({ eliminated, uprising }) => !eliminated &&
+    (!uprising || uprising.foundedRound !== undefined)).map(({ id }) => id);
+  const picked = ids.includes(selection) ? selection : ids[0] ?? realm.player;
+  const manyNations = ids.length > 6;
+  const columns = manyNations ? Math.min(6, Math.ceil(Math.sqrt(ids.length * 1.5))) : 1;
+  const rows = Math.ceil(ids.length / columns);
+  const nodes = pointsFor(ids, columns, rows);
+  const locations = new Map(nodes.map((node) => [node.id, node]));
+  const links = ids.flatMap((id) => {
+    if (id === picked) return [];
+    const pair = getDiplomaticPair(realm.diplomacy, picked, id);
+    const relation = vassalageBetween(realm.diplomacy, picked, id);
     const bond = relation && pair?.status !== "war" ? "vassalage" : pair && mainBond(pair);
-    return pair && bond ? [{ a, b, pair, bond, relation, focus: a.id === picked || b.id === picked }] : [];
-  })).sort((a, b) => rank.indexOf(b.bond) - rank.indexOf(a.bond));
+    return pair && bond ? [{ id, pair, bond, relation }] : [];
+  }).sort((a, b) => rank.indexOf(a.bond) - rank.indexOf(b.bond));
+  const start = locations.get(picked);
+  const lines = [...links].reverse().flatMap(({ id, pair, bond, relation }) => {
+    const end = locations.get(id);
+    return start && end && (!manyNations || relation || pair.status !== "peace" || pair.treaties.length)
+      ? [{ start, end, bond }] : [];
+  });
   const reports = history ? dispatches(realm.diplomacy) : [];
   function focus(id: number) {
     setPicked(id);
     setHistory(false);
   }
 
-  return <section className="foreign-relations" aria-label="Связи держав">
+  return <section className="foreign-relations" aria-label="Связи держав" data-many-nations={manyNations || undefined}>
     <div className="fr-map">
-      <div className="fr-chart">
+      <header className="fr-chart-bar">
+        <span>Державы <strong>{ids.length}</strong></span>
+        <div className="fr-chart-tabs" role="group" aria-label="Вид связей">
+          <button type="button" aria-pressed={!list} onClick={() => setList(false)}>Схема</button>
+          <button type="button" aria-pressed={list} onClick={() => setList(true)}>Список</button>
+        </div>
+      </header>
+      {list ? <div className="fr-roster" role="group" aria-label="Выбрать державу">
+        {ids.map((id) => <button key={id} type="button" aria-pressed={!history && id === picked} onClick={() => focus(id)}>
+          <Crest id={id} /><b>{factionName(id)}</b>
+        </button>)}
+      </div> : <div className="fr-chart-scroll" tabIndex={manyNations ? 0 : undefined} role="region" aria-label="Схема связей"><div className="fr-chart"
+        style={{ "--fr-rows": rows } as CSSProperties}>
         <svg aria-hidden="true" width="100%" height="100%">
-          {links.map(({ a, b, bond, focus }) => <line key={a.id + "/" + b.id}
-            x1={a.x + "%"} y1={a.y + "%"} x2={b.x + "%"} y2={b.y + "%"}
+          {lines.map(({ start, end, bond }) => <line key={end.id}
+            x1={start.x + "%"} y1={start.y + "%"} x2={end.x + "%"} y2={end.y + "%"}
             stroke={bonds[bond].color} strokeWidth={bond === "alliance" ? 4 : bond === "peace" ? 1 : 2}
             strokeDasharray={bond === "war" ? "6 3" : bond === "peace" ? "2 4" : undefined}
-            opacity={bond === "peace" ? (focus && !history ? .45 : .1) : focus || history ? 1 : .48} />)}
+            opacity={bond === "peace" ? .5 : 1} />)}
         </svg>
         {nodes.map(({ id, x, y }) => <button key={id} type="button" className="fr-node"
           aria-pressed={!history && id === picked} aria-label={`Связи державы «${factionName(id)}»`}
+          title={factionName(id)}
           style={{ left: x + "%", top: y + "%", "--faction": factionColor(id) } as CSSProperties}
           onClick={() => focus(id)}>
           <EnvoyPortrait id={id} /><span>{factionName(id)}</span>
         </button>)}
-      </div>
-      <div className="fr-legend">{(["war", "vassalage", "alliance", "trade", "truce"] as const).map((bond) =>
-        <span key={bond} style={{ color: bonds[bond].color }}><i />{bond === "truce" ? "Пакт" : bonds[bond].label}</span>)}</div>
+      </div></div>}
+      {!list && <div className="fr-legend">{(["war", "vassalage", "alliance", "trade", "truce"] as const).map((bond) =>
+        <span key={bond} style={{ color: bonds[bond].color }}><i />{bond === "truce" ? "Пакт" : bonds[bond].label}</span>)}</div>}
     </div>
     <div className="fr-dossier">
       <header>
@@ -124,8 +162,7 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
         </li>)}
       </ol> : <>
         <div className="fr-list" key={picked}>
-          {links.filter(({ focus }) => focus).reverse().map(({ a, b, pair, bond, relation }) => {
-            const id = a.id === picked ? b.id : a.id;
+          {links.map(({ id, pair, bond, relation }) => {
             const label = relation?.independenceSince !== undefined ? "Война за независимость"
               : relation?.suzerain === id ? "Сюзерен" : relation?.vassal === id ? "Вассал" : describeBond(pair);
             return <button key={id} type="button" onClick={() => focus(id)}>

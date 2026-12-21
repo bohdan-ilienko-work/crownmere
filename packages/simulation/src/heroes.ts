@@ -1,3 +1,5 @@
+import { realmUprisingIdentity } from './realm-faction-identity'
+
 export type HeroProfession = 'general' | 'admiral'
 export type HeroTrait = 'protector' | 'initiative' | 'careful' | 'underdog'
 export type HeroBranch = 'profession' | 'logistics'
@@ -13,10 +15,43 @@ const starters: Readonly<Record<number, Readonly<Record<HeroProfession, readonly
   4: { general: ['Сивер', 'underdog'], admiral: ['Вея', 'initiative'] },
   5: { general: ['Завиток', 'protector'], admiral: ['Ряска', 'underdog'] },
   6: { general: ['Ласка', 'initiative'], admiral: ['Плут', 'careful'] },
+  7: { general: ['Шорох', 'protector'], admiral: ['Осок', 'careful'] },
+  8: { general: ['Долгоклюв', 'initiative'], admiral: ['Отмель', 'underdog'] },
+  9: { general: ['Речегон', 'careful'], admiral: ['Волнорез', 'protector'] },
+  10: { general: ['Потай', 'underdog'], admiral: ['Глинник', 'careful'] },
+  11: { general: ['Заруб', 'protector'], admiral: ['Струж', 'initiative'] },
+  12: { general: ['Узор', 'initiative'], admiral: ['Скат', 'underdog'] },
+  13: { general: ['Ряб', 'careful'], admiral: ['Жарник', 'protector'] },
+  14: { general: ['Тишь', 'careful'], admiral: ['Невод', 'underdog'] },
+  15: { general: ['Снегокрыл', 'initiative'], admiral: ['Стужень', 'protector'] },
+  16: { general: ['Красноплав', 'protector'], admiral: ['Медник', 'initiative'] },
+  17: { general: ['Трутовик', 'underdog'], admiral: ['Заболонь', 'careful'] },
+  18: { general: ['Сумрак', 'careful'], admiral: ['Лунолик', 'underdog'] },
+  19: { general: ['Вереск', 'protector'], admiral: ['Сухоцвет', 'initiative'] },
+  20: { general: ['Багрян', 'initiative'], admiral: ['Киноварь', 'careful'] },
+  21: { general: ['Ольховец', 'protector'], admiral: ['Мостовик', 'underdog'] },
+  22: { general: ['Тростник', 'underdog'], admiral: ['Гибень', 'careful'] },
+  23: { general: ['Омрач', 'careful'], admiral: ['Подток', 'initiative'] },
+  24: { general: ['Перламутр', 'protector'], admiral: ['Прибой', 'underdog'] },
 }
 const professions: readonly HeroProfession[] = ['general', 'admiral']
 const nicknames = ['Плеск', 'Омут', 'Клевер', 'Ключ']
 const traitOrder: readonly HeroTrait[] = ['protector', 'initiative', 'careful', 'underdog']
+
+function founderFor(id: number): typeof starters[number] | undefined {
+  if (starters[id]) return starters[id]
+  const community = realmUprisingIdentity(id)
+  if (!community) return
+  const firstNames = ['Зоревик', 'Кречет', 'Щитень', 'Рубежник', 'Полынь', 'Туманник']
+  const seaNames = ['Соль', 'Перекат', 'Прилив', 'Омутник', 'Чайка', 'Ветер']
+  return { general: [firstNames[community.number % firstNames.length], 'underdog'],
+    admiral: [seaNames[community.number % seaNames.length], 'careful'] }
+}
+
+export function realmFoundingCommanders(id: number): { general: string; admiral: string } | undefined {
+  const founding = founderFor(id)
+  return founding && { general: founding.general[0], admiral: founding.admiral[0] }
+}
 
 export interface Hero {
   id: string
@@ -53,7 +88,7 @@ export interface HeroAssignment {
 export function createHeroRoster(activeFactionIds: readonly number[]): HeroRoster {
   const roster: HeroRoster = { heroes: [], nextName: {}, neutralConquests: {}, battleAwards: {} }
   for (const id of [...new Set(activeFactionIds)].sort((a, b) => a - b)) {
-    if (!starters[id]) continue
+    if (!founderFor(id)) continue
     for (const profession of professions) newHero(roster, id, profession)
   }
   return roster
@@ -66,8 +101,8 @@ function newHero(roster: HeroRoster, factionId: number, profession: HeroProfessi
   const suffix = Math.floor((sequence - 1) / nicknames.length) + 1
   const index = Math.max(0, sequence - 1) % nicknames.length
   const reserveName = `${title} ${nicknames[index]}${suffix > 1 ? ` ${suffix}` : ''}`
-  const [name, trait] = sequence === 0 && starters[factionId]
-    ? starters[factionId][profession] : [reserveName, traitOrder[index]]
+  const founder = founderFor(factionId)
+  const [name, trait] = sequence === 0 && founder ? founder[profession] : [reserveName, traitOrder[index]]
   const hero: Hero = {
     id: `${key}/${sequence}`, factionId, profession, name, trait, traitCompleted: false, groupId: null,
     experience: 0, skills: { profession: 0, logistics: 0 }, availableTurn: 0, factionCredit: {}, neutralCredit: 0,
@@ -115,7 +150,7 @@ export function reserveHeroes(roster: HeroRoster, { factionId, profession, ownTu
 
 export function assignHero(roster: HeroRoster, assignment: HeroAssignment): Hero | undefined {
   const { factionId, profession, groupId, heroId } = assignment
-  if (!starters[factionId]) return undefined
+  if (!founderFor(factionId)) return undefined
   const incumbent = heroForGroup(roster, groupId)
   if (incumbent) return incumbent.factionId === factionId && incumbent.profession === profession &&
     (!heroId || heroId === incumbent.id) ? incumbent : undefined

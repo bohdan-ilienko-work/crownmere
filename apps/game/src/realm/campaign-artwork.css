@@ -41,3 +41,25 @@
 @media (orientation: landscape) and (max-height: 430px) {
   .realm-dialog:has(.campaign-menu-actions) .campaign-artwork-banner { height: min(94px, 24dvh); }
 }
+.campaign-artwork-composed {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.campaign-artwork-composed > img {
+  position: absolute;
+  display: block;
+  object-fit: cover;
+}
+.campaign-artwork-scenery { inset: 0; width: 100%; height: 100%; }
+.campaign-artwork-composed .campaign-artwork-figure {
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  width: 54%;
+  height: 53%;
+  object-position: center center;
+  border: 1px solid currentColor;
+  border-color: inherit;
+  box-shadow: -2px -3px 8px #211b17a0;
+}
+.campaign-artwork-thumb .campaign-artwork-figure { height: 72%; }

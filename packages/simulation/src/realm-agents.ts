@@ -7,6 +7,7 @@ import { realmCitiesIntel, realmCityIntel } from './realm-intel';
 import { atWar, authorizedRealmRoute, cityCount, directLegal, distance, realmArmyInContact, realmCanEnter, realmFaction } from './realm-land';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
 import type { RealmAgent, RealmAgentAction, RealmAgentKind, RealmAgentMission, RealmArmy, RealmCity, RealmState } from './realm-model';
+import { cityTaxLoyalty } from './realm-tax';
 import { nextRealmId, noteRealm } from './realm-turn';
 import { cityPortCapacity } from './realm-development';
 
@@ -201,7 +202,7 @@ export function realmNinjaSpiesOn(state: RealmState, viewer: number, cityId: str
 }
 
 export function realmCityLoyalty(city: RealmCity): number {
-  return city.id === imperialCapitalId ? 100 : city.loyalty ?? (city.owner === null ? 58 : 78);
+  return cityTaxLoyalty(city);
 }
 
 export function realmArmyLoyalty(army: RealmArmy): number {

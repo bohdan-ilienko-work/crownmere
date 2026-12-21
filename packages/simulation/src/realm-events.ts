@@ -1,12 +1,13 @@
 import { atlas } from './atlas';
 import type { LandUnitKind } from './battle';
 import { diplomaticStatus } from './diplomacy';
-import { cityDevelopment, cityFoodUpkeep, cityGateCapacity, cityHarvest, cityProduction, developmentIncome, emptyProvinceStock,
+import { cityDevelopment, cityFoodUpkeep, cityGateCapacity, cityHarvest, cityProduction, cityProvision, developmentIncome, emptyProvinceStock,
   ensureCityProvision, provinceCommodities } from './realm-development';
 import type { ProvinceCommodity } from './realm-development';
 import { immediateProvinceEffects, realmProvinceEventCatalog } from './realm-event-catalog';
 import type { RealmProvinceEffect, RealmProvinceEffectKind, RealmProvinceEventDefinition } from './realm-event-catalog';
 import type { RealmCity, RealmState } from './realm-model';
+import { applyRealmCityTaxTurn } from './realm-tax';
 import { provinceNumber, provinceWeatherRules, realmProvinceWeatherKind, realmProvinceWeatherStatus } from './realm-weather';
 
 export { cityWeatherNames, provinceWeather } from './realm-weather';
@@ -314,34 +315,61 @@ export function advanceRealmProvinceEvents(state: RealmState, factionId: number)
   return events;
 }
 
-export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): RealmProvinceNotice[] {
-  if (state.tutorial) return [];
-  const faction = state.factions.find(({ id }) => id === factionId);
-  if (!faction) return [];
-  const settlements = state.cities.filter((city) => city.owner === factionId && city.development?.provision?.provisionRound !== state.round)
+function rationSettlements(state: RealmState, factionId: number, serving = false) {
+  return state.cities.filter((city) => city.owner === factionId && (!serving || cityProvision(city).provisionRound !== state.round))
     .map((city) => ({ city,
       upkeep: Math.max(0, cityFoodUpkeep(city) + realmProvinceEffectValue(state, factionId, city.id, 'food-upkeep')),
       harvest: Math.max(0, cityHarvest(city) + realmProvinceEffectValue(state, factionId, city.id, 'harvest')),
-      provision: ensureCityProvision(city),
+      weather: cityProvision(city).weather,
     }));
-  if (!settlements.length) return [];
-  const stock = faction.stock ??= emptyProvinceStock();
+}
+
+function allocateCityFood(settlements: ReturnType<typeof rationSettlements>, available: number) {
   const needed = settlements.reduce((total, { upkeep }) => total + upkeep, 0);
-  const available = stock.food;
   let shortfall = Math.max(0, needed - available);
-  stock.food = Math.max(0, available - needed);
   const abundant = settlements.reduce((total, { harvest }) => total + harvest, 0) >= needed + 3;
-  const events: RealmProvinceNotice[] = [];
   settlements.sort((a, b) => Number(!!b.city.siegeArmyId) - Number(!!a.city.siegeArmyId)
-    || Number(b.provision.weather === 'drought') - Number(a.provision.weather === 'drought')
+    || Number(b.weather === 'drought') - Number(a.weather === 'drought')
     || (b.upkeep - b.harvest) - (a.upkeep - a.harvest) || a.city.id.localeCompare(b.city.id));
-  for (const { city, upkeep, provision } of settlements) {
-    provision.provisionRound = state.round;
+  const distribution = settlements.map(({ city, upkeep }) => {
     const missing = Math.min(shortfall, upkeep);
     shortfall -= missing;
+    return { city, missing };
+  });
+  return { distribution, abundant, remaining: Math.max(0, available - needed) };
+}
+
+export function forecastRealmRations(state: RealmState, factionId: number) {
+  const round = state.queue.slice(1).includes(factionId) ? state.round : state.round + 1;
+  const forecast = { ...state, round, factions: state.factions.map((faction) => faction.id === factionId
+    ? { ...faction, turns: faction.turns + 1 } : faction) };
+  if (state.tutorial) return { state: forecast, missingByCity: new Map<string, number>() };
+  forecast.cities = state.cities.map((city) => city.owner === factionId ? { ...city, development: {
+    ...cityDevelopment(city), provision: { ...cityProvision(city), weather: realmProvinceWeatherKind(forecast, city) },
+  } } : city);
+  const economy = adjustRealmProvinceEconomy(forecast, factionId, developmentIncome(forecast, factionId));
+  const available = (houseFor(state, factionId)?.stock?.food ?? 0) + economy.production.food;
+  const allocation = allocateCityFood(rationSettlements(forecast, factionId), available);
+  return { state: forecast, missingByCity: new Map(allocation.distribution.map(({ city, missing }) => [city.id, missing])) };
+}
+
+export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): RealmProvinceNotice[] {
+  if (state.tutorial) return [];
+  const faction = houseFor(state, factionId);
+  const settlements = rationSettlements(state, factionId, true);
+  if (!faction || !settlements.length) return [];
+  const stock = faction.stock ??= emptyProvinceStock();
+  const { distribution, abundant, remaining } = allocateCityFood(settlements, stock.food);
+  stock.food = remaining;
+  const events: RealmProvinceNotice[] = [];
+  for (const { city, missing } of distribution) {
+    const provision = ensureCityProvision(city);
+    provision.provisionRound = state.round;
+    const { cityGrowth, alert } = applyRealmCityTaxTurn(state, city, missing);
+    if (alert) events.push({ ...notice(city.id, alert), kind: 'civil-unrest' });
     if (missing > 0) {
       provision.hunger += 1;
-      provision.growth = Math.max(0, provision.growth - 12);
+      provision.growth = Math.max(0, provision.growth - 12 + Math.min(0, cityGrowth));
       if (provision.hunger >= 2) weakenGuards(city, Math.min(12, 4 + missing));
       events.push(notice(city.id, `Голод · не хватило ${missing} ед. продовольствия, рост города остановился.`));
       continue;
@@ -352,7 +380,7 @@ export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): R
     }
     if (city.siegeArmyId) continue;
     const development = cityDevelopment(city);
-    const modifier = realmProvinceEffectValue(state, factionId, city.id, 'growth-rate');
+    const modifier = realmProvinceEffectValue(state, factionId, city.id, 'growth-rate') + cityGrowth;
     if (provision.weather === 'illness') provision.growth = bounded(provision.growth - 7 + modifier, 0, 100);
     else {
       const weather = provision.weather === 'rain' ? 8 : provision.weather === 'drought' ? -3

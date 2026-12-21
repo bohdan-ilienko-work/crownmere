@@ -16,7 +16,7 @@ export { MAX_NEGOTIATION_COUNTERS, MAX_NEGOTIATION_GOLD, MAX_NEGOTIATION_TERMS, 
   realmNegotiationPressure, realmNegotiationQuote } from "./realm-negotiation";
 export type { NegotiationPressure, NegotiationResponse, RealmNegotiationQuote } from "./realm-negotiation";
 export * from "./settlement-plan";
-export { planRealmStart, realmStartDisputes, realmStartRanges } from "./realm-start";
+export { planRealmStart, realmStartDisputes, realmStartRanges, realmStartRole } from "./realm-start";
 export type { RealmStartDispute, RealmStartMode, RealmStartOptions, RealmStartPlan, RealmStartRecord, RealmStartRole } from "./realm-start";
 export { realmCitiesIntel, realmCityIntel, realmSightAreas, realmVisibleLog, refreshRealmSight } from "./realm-intel";
 export { seedRealmAgents } from "./realm-agents";
@@ -35,6 +35,13 @@ export type { RealmConstructionOrderView, RealmConstructionQuote } from "./realm
 export { realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceEffectValue } from "./realm-events";
 export type { RealmProvinceEventChoice, RealmProvinceEventEffect } from "./realm-events";
 export type { RealmProvinceEffect, RealmProvinceEffectKind } from "./realm-event-catalog";
-export { immediateProvinceEffects } from "./realm-event-catalog";
+export { immediateProvinceEffects, realmProvinceEventCatalog } from "./realm-event-catalog";
 export { cityWeatherDescriptions, realmProvinceWeatherList, realmProvinceWeatherStatus } from "./realm-weather";
 export type { RealmProvinceWeatherStatus } from "./realm-weather";
+
+export { realmFactionIdentity, realmUprisingIdentity } from "./realm-faction-identity";
+export { revoltThreshold } from "./realm-rebellion";
+export { realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes, realmTaxPolicy, realmTaxRateFactors,
+  realmTaxRateNames, realmTaxRates } from './realm-tax';
+export type { RealmCityContentmentFactor, RealmTaxRate } from './realm-tax';
+export { realmVictoryProvinces, realmVictoryRounds } from './realm-objective';

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
-import { atlas, getDiplomaticPair, imperialCapitalId, independenceAvailability, provinceAt, realmStartDisputes, relationship,
+import { atlas, getDiplomaticPair, imperialCapitalId, independenceAvailability, provinceAt, realmStartDisputes, realmStartRole, relationship,
   vassalageBetween, worldLandmasses } from "@crownmere/simulation";
-import type { DiplomacyState, Point, RealmStartPlan, RealmStartRecord } from "@crownmere/simulation";
+import type { DiplomacyState, Point, RealmStartPlan, RealmStartRecord, RealmStartRole } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { agreementNames } from "./DiplomacyTerms";
 import { Button, Crest, Dialog, factionColor, factionName, provinceName } from "./ui";
@@ -10,6 +10,14 @@ import "./campaign-opening.css";
 const statusNames = { peace: "Мир", war: "Война", truce: "Перемирие" };
 const disputeNames = { border: "Граница", port: "Торговый путь", history: "Давний спор" };
 export const realmStartRoleNames = { major: "Мажор", minor: "Минор" };
+
+export function StartingRanks({ ids, roles }: { ids: readonly number[]; roles?: Readonly<Record<number, RealmStartRole>> }) {
+  const majors = ids.filter((id) => (roles?.[id] ?? realmStartRole(id)) === "major").length;
+  return <span className="starting-ranks" aria-label="Ранги на старте">
+    <span><i data-start-rank="major" />Мажоры <b>{majors}</b></span>
+    <span><i data-start-rank="minor" />Миноры <b>{ids.length - majors}</b></span>
+  </span>;
+}
 
 function mapTransform(width: number, height: number) {
   const [worldWidth, worldHeight] = atlas.coordinates.dimensions;
@@ -36,7 +44,8 @@ export function CampaignTerritoryMap({ plan, selected, onProvince }: {
     const land = worldLandmasses.map((item) => ({ ...item, path: outline(item.ring) }));
     const cells = atlas.provinces.map((site) => ({ ...site, path: outline(site.unclippedLandCell) }));
     const rivers = atlas.water.tributaries.map(({ centerline }) => outline(centerline, false));
-    const capitals = new Set(atlas.factions.map(({ capital }) => capital));
+    const capitals = new Map(atlas.factions.filter(({ id }) => plan.roster.includes(id))
+      .map(({ id, capital }) => [capital, plan.start.roles[id] ?? realmStartRole(id)]));
     function render() {
       if (!element || !ctx) return;
       const { clientWidth: width, clientHeight: height } = element;
@@ -79,11 +88,19 @@ export function CampaignTerritoryMap({ plan, selected, onProvince }: {
         ctx.stroke(coast.path);
       }
       for (const { id, gate } of cells) {
-        const important = capitals.has(id) || id === imperialCapitalId;
-        const radius = (important ? 2.85 : 1.15) / scale;
+        const role = capitals.get(id);
+        const imperial = id === imperialCapitalId;
+        const important = role || imperial;
+        const radius = (imperial ? 3.25 : role === "major" ? 3.0 : role ? 2.65 : 1.15) / scale;
         ctx.beginPath();
-        ctx.arc(gate[0], gate[1], radius, 0, 2 * Math.PI);
-        ctx.fillStyle = id === imperialCapitalId ? "#ffe8a6" : important ? "#e5d7b4" : "#332b20bb";
+        if (role === "major") {
+          ctx.moveTo(gate[0], gate[1] - radius);
+          ctx.lineTo(gate[0] + radius, gate[1]);
+          ctx.lineTo(gate[0], gate[1] + radius);
+          ctx.lineTo(gate[0] - radius, gate[1]);
+          ctx.closePath();
+        } else ctx.arc(gate[0], gate[1], radius, 0, 2 * Math.PI);
+        ctx.fillStyle = imperial || role === "major" ? "#ffe8a6" : important ? "#e5d7b4" : "#332b20bb";
         ctx.fill();
         if (important) {
           ctx.lineWidth = 1 / scale;
@@ -97,13 +114,15 @@ export function CampaignTerritoryMap({ plan, selected, onProvince }: {
     render();
     return () => resized.disconnect();
   }, [plan, selected]);
-  return <canvas ref={canvas} className="opening-territory-map" aria-label="Границы стартовых владений"
+  return <><canvas ref={canvas} className="opening-territory-map" aria-label="Границы стартовых владений"
     onClick={(event) => {
       const rect = event.currentTarget.getBoundingClientRect();
       const { scale, x, y } = mapTransform(rect.width, rect.height);
       const site = provinceAt([(event.clientX - rect.left - x) / scale, (event.clientY - rect.top - y) / scale]);
       if (site) onProvince(site.id);
-    }} />;
+    }} /><div className="opening-map-legend" aria-label="Столицы на карте">
+      <span><i data-start-rank="major" />Столица мажора</span><span><i data-start-rank="minor" />Столица минора</span>
+    </div></>;
 }
 
 function relationsFor(diplomacy: DiplomacyState, faction: number) {
@@ -152,12 +171,17 @@ export function WorldStartPreview({ plan, selected, onFaction }: { plan: RealmSt
     return totals;
   }, {});
   return <section className="opening-preview" aria-label="Предпросмотр стартовых владений">
-    <nav aria-label="Державы на карте" className="opening-preview-factions">{plan.roster.map((id) => <Button key={id} aria-pressed={id === selected}
-      aria-label={`${factionName(id)}, провинций ${counts[id]}`} onClick={() => onFaction(id)} style={{ borderColor: factionColor(id) }}>
-      <Crest id={id} /><span>{counts[id]}</span>
-    </Button>)}</nav>
+    <div><StartingRanks ids={plan.roster} roles={plan.start.roles} />
+      <nav aria-label="Державы на карте" className="opening-preview-factions">{plan.roster.map((id) => {
+        const rank = plan.start.roles[id] ?? realmStartRole(id);
+        return <Button key={id} aria-pressed={id === selected} data-start-rank={rank}
+          aria-label={`${factionName(id)}, ${realmStartRoleNames[rank]} на старте, провинций ${counts[id] ?? 0}`}
+          title={factionName(id)} onClick={() => onFaction(id)} style={{ borderColor: factionColor(id) }}>
+          <Crest id={id} /><span>{counts[id] ?? 0}</span>
+        </Button>;
+      })}</nav></div>
     <div className="opening-preview-notes" key={selected}>
-      <h2>{factionName(selected)} <small>{realmStartRoleNames[plan.start.roles[selected]]}</small></h2>
+      <h2>{factionName(selected)} <small>{realmStartRoleNames[plan.start.roles[selected] ?? realmStartRole(selected)]} на старте</small></h2>
       <RelationsSummary diplomacy={plan.diplomacy} faction={selected} preview />
       <h3>Причины напряжённости</h3>
       <OpeningDisputes start={plan.start} faction={selected} />
@@ -173,7 +197,7 @@ export function CampaignOpening({ start, diplomacy, player, proceed, onProvince,
   return <Dialog title="Первый ход" blocked wide footer={<Button primary autoFocus onClick={proceed}><Icon name="arrow" /> К карте</Button>}>
     <div className="opening-briefing">
       <div className="opening-banner"><Crest id={player} size="large" /><div><h3>{factionName(player)}</h3>
-        <p>{capital && provinceName(capital)} · {realmStartRoleNames[start.roles[player]]}</p></div></div>
+        <p>{capital && provinceName(capital)}</p></div></div>
       <div className="opening-briefing-columns">
         <section><h3><Icon name="flag" /> Войны и обязательства</h3>
           <RelationsSummary diplomacy={diplomacy} faction={player} onFaction={onFaction} /></section>

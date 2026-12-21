@@ -10,9 +10,10 @@ import type { Fleet, NavalBattleSpec, NavalBattleState, NavalPort, NavalShipSpec
 
 const openWater = { costAt: () => 1 };
 const war = (a: number, b: number) => a !== b;
-const capitalDocks: NavalPort[] = atlas.factions.map((faction) => ({
-  id: faction.capital, owner: faction.id, dock: atlas.provinces.find(({ id }) => id === faction.capital)!.dock!,
-}));
+const capitalDocks: NavalPort[] = atlas.factions.flatMap(({ id: owner, capital }) => {
+  const dock = atlas.provinces.find(({ id }) => id === capital)?.dock;
+  return dock ? [{ id: capital, owner, dock }] : [];
+});
 const zlatoplesk = capitalDocks[1];
 
 function ship(id: string, side: 'attacker' | 'defender', kind: ShipKind, position: Point, shield = 0, condition = 100): NavalShipSpec {

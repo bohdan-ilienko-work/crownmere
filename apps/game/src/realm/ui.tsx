@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { atlas } from "@crownmere/simulation";
+import { atlas, realmFactionIdentity, realmFoundingCommanders, realmUprisingIdentity } from "@crownmere/simulation";
+import { factionSign } from "../faction-visuals";
 import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon } from "../icons";
 import type { Settings } from "./settings";
@@ -12,13 +13,21 @@ export const theme = {
   4: { sign: "◩", ability: "Высокий дозор", trait: "Армия видит на шесть шагов дальше.", general: "Сивер", admiral: "Вея" },
   5: { sign: "◎", ability: "Пёстрый гребень", trait: "Чужим армиям труднее заметить Тритонов в зарослях.", general: "Завиток", admiral: "Ряска" },
   6: { sign: "≈", ability: "Мелкая вода", trait: "В бою суда быстрее проходят мели.", general: "Ласка", admiral: "Плут" },
+  7: { sign: "⋔", ability: "Северная марка", trait: "Камышники держат западные лесные дороги и Вересковый порт.", general: "Шорох", admiral: "Осок" },
+  8: { sign: "⋀", ability: "Над Серым морем", trait: "Косари основали свой дом на северных скалах Восточного материка.", general: "Долгоклюв", admiral: "Отмель" },
+  9: { sign: "≋", ability: "Кедровый остров", trait: "Островники обосновались в Кедровой гавани на пересечении морских путей.", general: "Речегон", admiral: "Волнорез" },
 };
 
 export function factionById(id: number | null | undefined) {
-  return atlas.factions.find((faction) => faction.id === id);
+  return realmFactionIdentity(id);
 }
 export function factionTheme(id: number) {
-  return theme[id as keyof typeof theme] ?? theme[1];
+  const display = theme[id as keyof typeof theme];
+  if (display) return display;
+  const names = realmFoundingCommanders(id);
+  const capital = factionById(id)?.capital;
+  return { sign: factionSign(id), ability: realmUprisingIdentity(id) ? "Независимая община" : "Старт с одной провинции", trait: capital ? provinceName(capital) : "",
+    general: names?.general ?? "Полководец", admiral: names?.admiral ?? "Адмирал" };
 }
 
 export const factionName = (id: number | null | undefined) => factionById(id)?.name ?? "Нейтралы";
@@ -27,7 +36,7 @@ export const provinceName = (id: string | null | undefined) => atlas.provinces.f
 
 export function Crest({ id, size = "normal" }: { id: number | null; size?: "normal" | "large" }) {
   return <span className={`crest crest-${size}`} style={{ "--banner": factionColor(id) } as React.CSSProperties} aria-hidden="true">
-    {id ? factionTheme(id).sign : "○"}
+    {factionSign(id ?? 0)}
   </span>;
 }
 

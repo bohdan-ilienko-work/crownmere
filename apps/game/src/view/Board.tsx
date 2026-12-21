@@ -1,3 +1,4 @@
+import { factionSign } from "../faction-visuals";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Camera } from '@babylonjs/core/Cameras/camera';
@@ -73,7 +74,6 @@ const doubleTapDelay = 330;
 const doubleTapRadius = 32;
 const doubleTapScale = 0.65;
 const cityTypes = new Map(atlas.provinces.map(({ id, type }) => [id, type]));
-const factionSigns = ['○', '◒', '⌄', '⊤', '◩', '◎', '≈'];
 
 interface LabelBox {
   x: number;
@@ -1123,7 +1123,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
               : marker.intel === 'unknown' ? <span style={{ color: marker.selected ? '#503319' : '#cfc0a4' }}>?</span>
               : marker.imperial ? <span style={{ color: marker.selected ? '#334031' : '#F3CC79' }}>♜</span>
               : marker.kind === 'city' || marker.faction != null ? <span style={{ color: marker.selected ? '#334031' : marker.color,
-              fontSize: 13, lineHeight: '12px', textShadow: 'none' }}>{factionSigns[marker.faction ?? 0] ?? factionSigns[0]}</span> :
+              fontSize: 13, lineHeight: '12px', textShadow: 'none' }}>{factionSign(marker.faction ?? 0)}</span> :
               <span style={{ display: 'inline-block', width: 5, height: 5, background: marker.color, transform: 'rotate(45deg)' }} />}
             {marker.label}
             {marker.intel === 'remembered' && <span style={{ opacity: 0.7, fontSize: 10 }}>◷</span>}

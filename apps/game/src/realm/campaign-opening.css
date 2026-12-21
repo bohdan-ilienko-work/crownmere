@@ -17,6 +17,36 @@
 .start-screen[data-opening-setup] .start-brand { display: none; }
 .opening-mode { display: grid; grid-template-columns: 1.15fr 1fr; gap: 5px; margin-block: 0 7px; }
 .opening-mode .realm-button { padding-inline: 5px; font-size: clamp(11px, 1.4vw, 15px); text-align: center; }
+.starting-ranks, .opening-map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 11px; font-size: 11px; }
+.starting-ranks > span, .opening-map-legend > span { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.starting-ranks i, .opening-map-legend i {
+  display: inline-block; flex: 0 0 6px; width: 6px; height: 6px; border: 1px solid currentColor; border-radius: 50%;
+}
+.starting-ranks i[data-start-rank=major], .opening-map-legend i[data-start-rank=major] {
+  transform: rotate(45deg); border-radius: 0; background: #d3a963; color: #e2bb78;
+}
+.opening-map-legend { position: absolute; inset: auto auto max(5px, env(safe-area-inset-bottom)) 7px; padding: 3px 6px;
+  color: #e7d8b8; background: #24201bea; border: 1px solid #816441; pointer-events: none; }
+.start-faction-options, .opponent-roster { display: grid; min-width: 0; gap: 4px; }
+.start-faction-options > header, .opponent-roster > header { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; }
+.start-faction-options h2, .opponent-roster > header > small { margin: 0 auto 0 0; color: #dbc295;
+  font: 650 11px/1.1 Manrope, sans-serif; }
+.opponent-roster > header > .realm-button { min-height: 44px; padding-inline: 5px; font-size: 11px; }
+.start-setup .start-faction-options .faction-picks, .start-setup .opponent-picks {
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  max-height: 144px;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #9c7d52 #291f16;
+}
+.start-setup .start-faction-options .realm-button, .start-setup .opponent-picks .realm-button { display: flex; min-height: 44px;
+  flex-direction: column; justify-content: center; text-align: center; font-size: clamp(9px, 1.55vw, 12px); line-height: 1.06; gap: 2px; padding: 2px; }
+.start-setup :is(.start-faction-options, .opponent-picks) .realm-button > span:not(.crest) { overflow-wrap: anywhere; }
+.start-setup :is(.start-faction-options, .opponent-picks) .realm-button[data-start-rank=major] {
+  border-top: 2px solid #c09b63;
+}
 .opening-preview-dock {
   grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; z-index: 1;
   align-self: stretch; position: relative; display: grid;
@@ -25,10 +55,22 @@
   color: #f0dfb9;
 }
 .opening-preview-dock .opening-reroll { position: absolute; right: max(7px, env(safe-area-inset-right)); bottom: calc(100% + 6px); background: #302316f2; }
-.opening-preview { display: grid; min-height: 0; grid-template-rows: auto minmax(0, 1fr); gap: 5px; }
-.opening-preview-factions { display: flex; gap: 4px; justify-content: flex-start; }
-.opening-preview-factions .realm-button { flex: 0 1 54px; min-width: 35px; min-height: 32px; padding: 2px 4px; gap: 3px; }
+.opening-preview { display: grid; min-width: 0; min-height: 0; grid-template-rows: auto minmax(0, 1fr); gap: 5px; }
+.opening-preview > div:first-child { min-width: 0; }
+.opening-preview > div:first-child > .starting-ranks { margin-bottom: 4px; }
+.opening-preview-factions {
+  display: flex;
+  gap: 3px;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #9c7d52 #291f16;
+  padding-bottom: 3px;
+}
+.opening-preview-factions .realm-button { flex: 0 0 44px; min-height: 44px; padding: 2px 4px; gap: 3px; }
+.opening-preview-factions .realm-button[data-start-rank=major] { border-top-width: 3px; }
 .opening-preview-factions .crest { height: 20px; width: 20px; font-size: 15px; flex: 0 0 auto; }
+.opening-empty { margin: 6px 0; font-size: 13px; }
 .opening-preview-notes { overflow: auto; scrollbar-color: #a88653 transparent; padding: 1px 5px 6px 0; }
 .opening-preview-notes h2 { font: 600 17px/1.1 Literata, Georgia, serif; color: #f2d89e; margin: 0 0 4px; }
 .opening-preview-notes h2 small { margin-left: 5px; font: 600 11px/1.2 Manrope, sans-serif; color: #d3b480; }
@@ -53,7 +95,9 @@
 .opening-briefing-columns section > h3 { font-size: 14px; display: flex; gap: 5px; align-items: center; margin: 0 0 5px; }
 .opening-briefing-columns section > h3 svg { width: 16px; height: 16px; }
 @media (max-height: 480px) {
+  .start-setup .start-faction-options .faction-picks { max-height: 92px; }
   .start-screen[data-opening-setup] .faction-dossier { margin-block: 3px; padding-block: 3px; }
+  .start-screen[data-opening-setup] .faction-dossier p { font-size: 11px; line-height: 1.17; }
   .start-screen[data-opening-setup] .faction-dossier-portrait { max-height: 41px; }
   .start-screen[data-opening-setup] .setup-row { margin-top: 3px; }
 }

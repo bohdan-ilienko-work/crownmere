@@ -172,7 +172,7 @@ export function useRealm() {
   const combat = snapshot?.combat;
   const combatStage = combat?.stage;
 
-  const botTurn = open && realm && realm.turn !== realm.player && !realm.pending && !realm.report && !realmPassageDecision(realm)
+  const botTurn = open && realm && realm.turn !== realm.player && !realm.pending && !realm.report && !realm.occupation && !realmPassageDecision(realm)
     && !realm.diplomacy.pending && !realm.diplomacy.negotiation && realm.phase !== "finished" ? `${snapshot.campaignId}/${realm.round}` : null;
 
   useEffect(() => {
@@ -184,7 +184,7 @@ export function useRealm() {
     let closed = false;
 
     function acceptsMoves(state: RealmState) {
-      return state.turn !== state.player && !state.pending && !state.report && !realmPassageDecision(state) && !state.diplomacy.pending && !state.diplomacy.negotiation
+      return state.turn !== state.player && !state.pending && !state.report && !state.occupation && !realmPassageDecision(state) && !state.diplomacy.pending && !state.diplomacy.negotiation
         && state.phase !== "finished";
     }
 

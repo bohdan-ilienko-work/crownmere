@@ -223,6 +223,8 @@ it('defends the level-six palace against a starting army and preserves its quart
   const battle = autoResolveBattle(state.pending.battle, realmBattleTerrain(state.pending));
   expect(battle.result?.winner).toBe('attacker');
   state = act(state, { type: 'apply-land-battle', battle });
+  state = act(state, { type: 'dismiss-report' });
+  state = act(state, { type: 'resolve-occupation', id: state.occupation!.id, choice: 'annex' });
   expect(palaceState().owner).toBe(1);
   expect(cityDevelopment(palaceState())).toMatchObject({ level: 6, districts });
   expect(palaceState().garrison).toHaveLength(5);

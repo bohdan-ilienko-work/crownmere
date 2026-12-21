@@ -1,3 +1,5 @@
+import { reconcileRealmUprisings } from './realm-rebellion';
+import { realmFactionIdentity } from './realm-faction-identity';
 import { answerFieldPromotion, reconcileFieldPromotions } from './realm-distinction';
 import { atlas, landCost } from './atlas';
 import type { Point } from './atlas';
@@ -31,6 +33,8 @@ import { changeRealmHonor } from './realm-dynasty';
 import { answerRealmProvinceEvent, realmProvinceEventChoices, reconcileRealmProvinceEvents } from './realm-events';
 import { advanceRealmNegotiations, proposeRealmNegotiation, resolveRealmBotNegotiation, respondRealmNegotiation } from './realm-negotiation';
 import type { RealmNegotiationDecision } from './realm-negotiation';
+import { resolveRealmOccupation, restoreRealmVassal } from './realm-occupation';
+import { setRealmCityTax, setRealmTaxPolicy } from './realm-tax';
 import {
   advanceRealmTurn, buildRealmArmy, buildRealmFleet, clearRealmSiege, evictRealmGuests, finishRealmPreparation, fleetAtPort, initializeRealm, leaveRealmCity,
   nextRealmId, noteRealm, noteRealmBlockade, noteRealmProvinceEvent, realmPorts, removeRealmArmy, removeRealmFleet,
@@ -43,6 +47,8 @@ export type { RealmAgentMarchPlan, RealmAgentQuote } from './realm-agents';
 export { HOSTILE_LANDING_COST, planRealmDisembark, realmCargoTransferProblem, realmDisembarkProblem, realmEmbarkProblem, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, realmTradeHarborPair } from './realm-transport';
 export { cityCount, planRealmMarch, realmBattleTerrain, realmVisibleTo } from './realm-land';
 export { realmSortieProblem } from './realm-combat';
+export { realmOccupationDecision, realmOccupationLoot, realmRestorationCandidates } from './realm-occupation';
+export type { RealmOccupation, RealmOccupationLoot } from './realm-occupation';
 export { forecastRealmIncome, forecastRealmTrade, nextRealmOpener, realmAgreementForecast, realmIncome, realmPorts, selectRealmOpponents } from './realm-turn';
 
 export const createRealm = (config: RealmConfig) => initializeRealm(config);
@@ -443,7 +449,7 @@ function peaceCleanup(state: RealmState) {
   evictRealmGuests(state);
 }
 
-const councilFactionName = (id: number) => atlas.factions.find((faction) => faction.id === id)?.name ?? String(id);
+const councilFactionName = (id: number) => realmFactionIdentity(id)?.name ?? String(id);
 
 function finishWarDeclaration(state: RealmState, war: NonNullable<DiplomacyDecision['war']>, borderConflict = false) {
   const betrayed = war.broken.length > 0 || hasActiveCompact(state.diplomacy, war.from, war.to);
@@ -539,6 +545,8 @@ function noteVassalageResponse(state: RealmState, offer: { suzerain: number; vas
 }
 
 function perform(state: RealmState, action: RealmAction): string | undefined {
+  if (action.type === 'resolve-occupation') return resolveRealmOccupation(state, action);
+  if (state.occupation && action.type !== 'dismiss-report') return 'Сначала решите судьбу взятой провинции.';
   if (action.type === 'answer-passage') {
     const decision = answerRealmPassage(state, action);
     if (decision.war) {
@@ -596,6 +604,8 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
   }
   if (state.phase === 'deficit' && action.type === 'disband') return disband(state, action.unitIds);
   if (state.phase !== 'orders' || state.report) return 'Сначала завершите текущее событие.';
+  if (action.type === 'set-tax-policy') return setRealmTaxPolicy(state, action.rate, action.resetCityOverrides);
+  if (action.type === 'set-city-tax') return setRealmCityTax(state, action.cityId, action.rate);
   if (action.type === 'propose-vassalage' || action.type === 'release-vassal' || action.type === 'independence') {
     if (state.tutorial) return 'В учебной кампании вассалитет недоступен.';
     if (action.type === 'propose-vassalage' && state.firstOrder) return 'Предложения доступны до первого приказа.';
@@ -647,6 +657,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
   }
   state.firstOrder = true;
   switch (action.type) {
+    case 'restore-vassal': return restoreRealmVassal(state, action);
     case 'recruit-agent':
     case 'agent-march':
     case 'agent-mission':
@@ -828,6 +839,7 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
     resolveBotsInCouncil(next);
     reconcileRealmPassages(next);
   }
+  reconcileRealmUprisings(next);
   synchronizeRealmCargo(next);
   synchronizeRealmAgentAttachments(next);
   reconcileRealmTradeInterceptions(next);
@@ -844,7 +856,8 @@ export function actRealm(state: RealmState, action: RealmAction): { state: Realm
 }
 
 export function advanceRealmBot(state: RealmState): RealmState {
-  if (state.turn === state.player || state.pending || realmPassageDecision(state) || realmDiplomacyActor(state) || state.phase === 'finished' || state.report) return state;
+  if (state.turn === state.player || state.pending || state.occupation || realmPassageDecision(state) || realmDiplomacyActor(state)
+    || state.phase === 'finished' || state.report) return state;
   const action = chooseRealmBotAction(state);
   const result = actRealm(state, action);
   if (result.error) {

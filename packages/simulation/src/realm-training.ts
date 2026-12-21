@@ -21,7 +21,7 @@ export const realmShipyardRules = {
   boat: { level: 1, turns: 1 }, swift: { level: 2, turns: 2 }, barge: { level: 3, turns: 3 },
 } as const satisfies Record<ShipKind, { level: number; turns: number }>;
 
-const trainingTurns: Record<LandUnitKind, number> = {
+export const trainingTurns: Record<LandUnitKind, number> = {
   M: 1, L: 1, P: 1, B: 2, H: 2, R: 2, RS: 2, RW: 2, RB: 2, ENG: 2, S: 2, RAM: 2, BAL: 3,
 };
 

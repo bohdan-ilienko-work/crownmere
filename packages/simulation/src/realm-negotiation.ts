@@ -43,7 +43,9 @@ export interface RealmNegotiationQuote extends RealmNegotiationDecision {
 function failure(error: string): RealmNegotiationDecision { return { ok: false, error }; }
 
 function live(state: RealmState, id: number): boolean {
-  return state.diplomacy.factionIds.includes(id) && realmFaction(state, id)?.eliminated === false;
+  const faction = realmFaction(state, id);
+  return state.diplomacy.factionIds.includes(id) && faction?.eliminated === false
+    && (!faction.uprising || faction.uprising.foundedRound !== undefined);
 }
 
 export function realmNegotiationPressure(state: RealmState, viewer: number, other: number): NegotiationPressure {

@@ -20,9 +20,10 @@ export function migrateCampaignRealm(snapshot: RealmState, previousMap: string, 
   const realm: RealmState = JSON.parse(JSON.stringify(snapshot));
   const cityIds = new Set(realm.cities.map(({ id }) => id));
   if (cityIds.size < atlas.provinces.length) {
+    const authoredFactions = new Set(atlas.factions.map(({ id }) => id));
     const defaults = createRealm({
       player: realm.player, difficulty: realm.difficulty, tutorial: realm.tutorial,
-      opponents: realm.factions.filter(({ id }) => id !== realm.player).map(({ id }) => id),
+      opponents: realm.factions.filter(({ id }) => id !== realm.player && authoredFactions.has(id)).map(({ id }) => id),
     });
     realm.cities.push(...defaults.cities.filter(({ id }) => !cityIds.has(id))
       .map((city) => ({ ...city, owner: null, armyId: null, siegeArmyId: null, servicesTurn: 0 })));

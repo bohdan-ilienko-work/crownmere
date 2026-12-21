@@ -1,3 +1,4 @@
+import { realmUprisingOrder } from './realm-rebellion';
 import { realmPassageLocked } from './realm-passage';
 import { atlas, imperialCapitalId, landCost, minLandCost, worldContinentAt } from './atlas';
 import type { Point } from './atlas';
@@ -13,7 +14,7 @@ import { atWar, cityCount, clipRealmLandMarch, CONTACT_RANGE, directLegal, dista
 import { canAffordCityProject, cityDevelopment, cityFieldCapacity, cityFoodUpkeep, cityPortCapacity, cityProjectQuote, cityProvision,
   developmentIncome, provinceStock } from './realm-development';
 import type { CityProjectRequest } from './realm-development';
-import { allowsRealmDock, BOT_NAVAL_RETRY_TURNS, realmArmyOnLand, realmRecruitOptions } from './realm-model';
+import { allowsRealmDock, BOT_NAVAL_RETRY_TURNS, realmArmyOnLand, realmCityKind, realmRecruitOptions } from './realm-model';
 import { HOSTILE_LANDING_COST, planRealmDisembark, planRealmSeaPassage, realmEmbarkProblem, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad } from './realm-transport';
 import type { RealmAction, RealmArmy, RealmCity, RealmNavalTimeout, RealmState, RealmUnit } from './realm-model';
 import { fleetAtPort, realmAgreementForecast, realmPorts } from './realm-turn';
@@ -405,11 +406,12 @@ function constructionOrder(state: RealmState, cities: RealmCity[]): RealmAction 
     const developments = cityDevelopment(city);
     if (developments.projectQueue?.length) return [];
     const place = province(city.id);
+    const capital = realmCityKind(city, place.type) === 'capital';
     const threatened = threats.some(({ position }) => distance(position, place.gate) <= 52);
     const { level, districts } = developments;
     const repair = Boolean(place.dock) && cityPortCapacity(city) < 1 && !state.blockades.some(({ portId }) => portId === city.id);
     const irrigation = needsFood && cityProvision(city).irrigation < 2;
-    const reduction = needsFood && cityProvision(city).hunger >= 2 && place.type !== 'capital' && !threatened && !city.training?.length
+    const reduction = needsFood && cityProvision(city).hunger >= 2 && !capital && !threatened && !city.training?.length
       ? (['workshop', 'forge', 'stables'] as const).find((district) => {
         if (!districts[district]) return false;
         const cheaper = { ...city, development: { ...developments, districts: { ...districts, [district]: 0 } } };
@@ -426,11 +428,11 @@ function constructionOrder(state: RealmState, cities: RealmCity[]): RealmAction 
       : irrigation ? { kind: 'irrigation' }
       : threatened && (districts.walls ?? 0) < 2
       ? { kind: 'district', district: 'walls' }
-      : (place.type === 'capital' || threatened) && (districts['sword-school'] ?? 0) === 0 ? { kind: 'district', district: 'sword-school' }
-      : place.type === 'capital' && (districts['spear-school'] ?? 0) === 0 ? { kind: 'district', district: 'spear-school' }
-      : place.type === 'capital' && (districts.barracks ?? 0) < 2 ? { kind: 'district', district: 'barracks' }
-      : place.type === 'capital' && (districts.forge ?? 0) === 0 ? { kind: 'district', district: 'forge' }
-        : (place.type === 'capital' ? militaryDistrictProject(state, city) : undefined) ?? civic;
+      : (capital || threatened) && (districts['sword-school'] ?? 0) === 0 ? { kind: 'district', district: 'sword-school' }
+      : capital && (districts['spear-school'] ?? 0) === 0 ? { kind: 'district', district: 'spear-school' }
+      : capital && (districts.barracks ?? 0) < 2 ? { kind: 'district', district: 'barracks' }
+      : capital && (districts.forge ?? 0) === 0 ? { kind: 'district', district: 'forge' }
+        : (capital ? militaryDistrictProject(state, city) : undefined) ?? civic;
     if (!request) return [];
     const preferred = realmConstructionQuote(state, city.id, request);
     const project: CityProjectRequest = preferred.status === 'unavailable' && preferred.target !== undefined && level < 3 ? { kind: 'level' } : request;
@@ -646,6 +648,8 @@ function navalOrder(state: RealmState, ownCities: RealmCity[], intel: CityIntel)
 
 export function chooseRealmBotAction(state: RealmState): RealmAction {
   if (state.phase === 'deficit') return relieveDeficit(state);
+  const uprising = realmUprisingOrder(state);
+  if (uprising) return uprising;
   if (state.botActions >= 16) return END;
   const intel = realmCitiesIntel(state, state.turn);
   const council = councilOrder(state, intel);

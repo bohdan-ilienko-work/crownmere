@@ -12,7 +12,7 @@ describe('campaign atlas', () => {
   it('populates both mainlands and retains the three settlements on offshore islands', () => {
     expect(atlas.provinces).toHaveLength(60);
     expect(atlas.provinces.filter(({ dock }) => dock)).toHaveLength(28);
-    expect(atlas.factions).toHaveLength(6);
+    expect(atlas.factions).toHaveLength(24);
     expect(atlas.roads).toHaveLength(86);
     expect(worldIslands).toHaveLength(3);
     expect(['west', 'east', 'cedar', 'amber'].map((landmass) =>
@@ -173,13 +173,17 @@ describe('campaign atlas', () => {
     expect(findLandRoute(start, [360, 270])).toBeNull();
   });
 
-  it('places the six states on two continents and keeps every authored capital connected to its towns', () => {
+  it('places the six legacy states on two continents and keeps every authored capital on playable land', () => {
     expect(worldContinents.map(({ factionIds }) => factionIds)).toEqual([[1, 5, 6], [2, 3, 4]]);
-    expect(atlas.factions.map(({ id }) => startingRealmProvinces(id).length)).toEqual([3, 4, 3, 3, 4, 4]);
-    const holdings = atlas.factions.flatMap(({ id }) => startingRealmProvinces(id));
+    const majorFactions = atlas.factions.filter(({ id }) => id <= 6);
+    expect(majorFactions.map(({ id }) => startingRealmProvinces(id).length)).toEqual([3, 4, 3, 3, 4, 4]);
+    const holdings = majorFactions.flatMap(({ id }) => startingRealmProvinces(id));
     expect(holdings).not.toContain(imperialCapitalId);
     expect(holdings).not.toContain('P03');
     expect(holdings.every((id) => Number(id.slice(1)) < 25)).toBe(true);
+    const minorCapitals = atlas.factions.filter(({ id }) => id > 6).map(({ capital }) => capital);
+    expect(new Set(minorCapitals).size).toBe(18);
+    expect(minorCapitals.every((id) => !holdings.includes(id) && id !== imperialCapitalId && id !== 'P03')).toBe(true);
     const linkedTo = (start: string) => {
       const visited = new Set([start]);
       for (const id of visited) {
@@ -191,6 +195,9 @@ describe('campaign atlas', () => {
       return visited;
     };
     const capitalNetworks = new Map(atlas.factions.map(({ id, capital }) => [id, linkedTo(capital)]));
+    for (const { capital } of atlas.factions) {
+      expect(landCost(atlas.provinces.find(({ id }) => id === capital)!.gate)).toBeLessThan(Infinity);
+    }
     for (const city of atlas.provinces) {
       expect(worldContinentAt(city.gate)?.id).toBe(city.landmassId);
       expect(provinceAt(city.gate)?.id).toBe(city.id);

@@ -101,11 +101,16 @@ it('lets the surviving supporting army occupy a city after the original attacker
     (id, before) => enemyLoss.has(id) ? 0 : before);
   const result = actRealm(state, { type: 'apply-land-battle', battle });
   expect(result.error).toBeUndefined();
-  expect(result.state.cities.find(({ id }) => id === town.id)).toMatchObject({ owner: 1, armyId: support.id });
-  expect(result.state.armies.find(({ id }) => id === support.id)).toMatchObject({ cityId: town.id, movement: 0 });
-  expect(result.state.armies.some(({ id }) => id === attacker.id || id === counter.id)).toBe(false);
-  expect(heroForGroup(result.state.heroes, counter.id)).toBeUndefined();
-  expect(result.state.heroes.heroes.find(({ id }) => id === hero.id)?.woundedUntil).toBeDefined();
+  expect(result.state.occupation).toMatchObject({ cityId: town.id, attackerId: support.id });
+  const closed = actRealm(result.state, { type: 'dismiss-report' });
+  expect(closed.error).toBeUndefined();
+  const annexed = actRealm(closed.state, { type: 'resolve-occupation', id: closed.state.occupation!.id, choice: 'annex' });
+  expect(annexed.error).toBeUndefined();
+  expect(annexed.state.cities.find(({ id }) => id === town.id)).toMatchObject({ owner: 1, armyId: support.id });
+  expect(annexed.state.armies.find(({ id }) => id === support.id)).toMatchObject({ cityId: town.id, movement: 0 });
+  expect(annexed.state.armies.some(({ id }) => id === attacker.id || id === counter.id)).toBe(false);
+  expect(heroForGroup(annexed.state.heroes, counter.id)).toBeUndefined();
+  expect(annexed.state.heroes.heroes.find(({ id }) => id === hero.id)?.woundedUntil).toBeDefined();
 });
 
 it('awards defending city guards and resets training for a guard restored after complete destruction', () => {

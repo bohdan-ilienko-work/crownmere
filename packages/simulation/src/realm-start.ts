@@ -30,23 +30,26 @@ export interface RealmStartPlan {
 }
 
 // Both modes share map roles. Only the opening allotment uses these labels.
-export const realmStartRanges: Readonly<Record<RealmStartRole, readonly [number, number]>> = { major: [5, 7], minor: [2, 4] };
-const majorFactions = [2, 3, 5];
-const roleOf = (id: number): RealmStartRole => majorFactions.includes(id) ? 'major' : 'minor';
+export const realmStartRanges: Readonly<Record<RealmStartRole, readonly [number, number]>> = { major: [5, 7], minor: [1, 1] };
+const majorFactions = [1, 2, 3, 4, 5, 6];
+export const realmStartRole = (id: number): RealmStartRole => majorFactions.includes(id) ? 'major' : 'minor';
+const legacyFactions = [1, 2, 3, 4, 5, 6];
 const scenarioHoldings: Readonly<Record<number, readonly string[]>> = {
-  1: ['P01', 'P02', 'P04'],
+  1: ['P01', 'P02', 'P04', 'P30', 'P31', 'P51'],
   2: ['P05', 'P06', 'P07', 'P08', 'P36', 'P39'],
   3: ['P09', 'P10', 'P12', 'P42', 'P43', 'P57'],
-  4: ['P13', 'P14', 'P16'],
+  4: ['P13', 'P14', 'P15', 'P16', 'P56', 'P59'],
   5: ['P17', 'P18', 'P19', 'P20', 'P34', 'P52'],
-  6: ['P21', 'P22', 'P24'],
+  6: ['P21', 'P22', 'P23', 'P24', 'P32', 'P33'],
 };
 
-export function selectRealmOpponents(player: number, explicit: number[] = [], count = explicit.length || 5): number[] {
-  const candidates = atlas.factions.map(({ id }) => id).filter((id) => id !== player);
+export function selectRealmOpponents(player: number, explicit: number[] = [], count = explicit.length || 5, fullRoster = false): number[] {
+  const enabled = fullRoster || count >= legacyFactions.length || !legacyFactions.includes(player) || explicit.some((id) => !legacyFactions.includes(id))
+    ? atlas.factions.map(({ id }) => id) : legacyFactions;
+  const candidates = enabled.filter((id) => id !== player);
   const desired = Math.min(candidates.length, Math.max(1, Math.trunc(count) || 1));
   const picked = [...new Set(explicit.filter((id) => candidates.includes(id)))].slice(0, desired);
-  const size = atlas.factions.length;
+  const size = enabled.length;
   const clockwise = (id: number) => (id - player + size) % size;
   const spacing = (a: number, b: number) => Math.min(Math.abs(a - b), size - Math.abs(a - b));
   while (picked.length < desired) {
@@ -88,40 +91,59 @@ function roadNeighbors(): Adjacency {
 function scenarioOwners(roster: readonly number[]) {
   const owners = vacant();
   for (const faction of roster) {
-    for (const id of scenarioHoldings[faction] ?? [homeOf(faction)]) {
+    for (const id of authoredHoldings(faction)) {
       if (id !== imperialCapitalId && provincesById.has(id) && owners[id] === null) owners[id] = faction;
     }
   }
   return owners;
 }
 
+function authoredHoldings(faction: number): readonly string[] {
+  return scenarioHoldings[faction] ?? atlas.factions.find(({ id }) => id === faction)!.startIfActive;
+}
+
 function randomOwners(roster: readonly number[], neighbors: Adjacency, seed: number) {
   const rand = seededRandom(seed);
+  const protectedCities = new Set([imperialCapitalId, ...atlas.factions.map(({ capital }) => capital)]);
+  const capacity = (capital: string) => {
+    const reached = new Set([capital]);
+    for (const city of reached) for (const neighbor of neighbors.get(city) ?? []) {
+      if (!protectedCities.has(neighbor)) reached.add(neighbor);
+    }
+    return reached.size;
+  };
+  const minimum = new Map(roster.map((faction) => [faction, realmStartRanges[realmStartRole(faction)][0]]));
   const desired = new Map(roster.map((faction) => {
-    const [min, max] = realmStartRanges[roleOf(faction)];
-    return [faction, min + Math.floor(rand() * (max - min + 1))];
+    const low = minimum.get(faction)!;
+    const high = Math.min(realmStartRanges[realmStartRole(faction)][1], capacity(homeOf(faction)));
+    return [faction, low + Math.floor(rand() * (high - low + 1))];
   }));
-  const capitals = new Set(atlas.factions.map(({ capital }) => capital));
-  let best: Owners = vacant();
-  let bestDeficit = Infinity;
-  // Deterministic retries relocate individual boundaries when access is cut off.
-  for (let attempt = 0; attempt < 48; attempt++) {
+  const maximumAllotment = atlas.provinces.length - 1;
+  for (let total = [...desired.values()].reduce((sum, size) => sum + size, 0); total > maximumAllotment; total--) {
+    const flexible = roster.filter((id) => desired.get(id)! > minimum.get(id)!);
+    if (!flexible.length) break;
+    const chosen = flexible[Math.floor(rand() * flexible.length)];
+    desired.set(chosen, desired.get(chosen)! - 1);
+  }
+  const opening = () => {
     const owners = vacant();
     const claimed = new Map(roster.map((faction) => {
       const capital = homeOf(faction);
       owners[capital] = faction;
       return [faction, [capital]];
     }));
-    let viable = true;
-    while (viable) {
+    return { owners, claimed };
+  };
+  function grow({ owners, claimed }: ReturnType<typeof opening>, goals: ReadonlyMap<number, number>) {
+    for (;;) {
       const expansions = roster.flatMap((faction) => {
         const holdings = claimed.get(faction)!;
-        if (holdings.length >= desired.get(faction)!) return [];
+        if (holdings.length >= goals.get(faction)!) return [];
         const frontier = [...new Set(holdings.flatMap((id) => [...(neighbors.get(id) ?? [])]))]
-          .filter((id) => owners[id] === null && id !== imperialCapitalId && !capitals.has(id));
+          .filter((id) => owners[id] === null && !protectedCities.has(id));
         return frontier.length ? [{ faction, holdings, frontier, order: rand() }] : [];
       }).sort((a, b) => a.frontier.length - b.frontier.length || a.order - b.order);
-      viable = expansions.length > 0;
+      if (!expansions.length) return;
       for (const { faction, holdings, frontier } of expansions) {
         const free = frontier.filter((id) => owners[id] === null);
         if (!free.length) continue;
@@ -130,18 +152,40 @@ function randomOwners(roster: readonly number[], neighbors: Adjacency, seed: num
         holdings.push(id);
       }
     }
-    let deficit = 0;
-    for (const [faction, holdings] of claimed) {
-      const [min] = realmStartRanges[roleOf(faction)];
-      deficit += desired.get(faction)! - holdings.length + Math.max(0, min - holdings.length) * 10;
-    }
-    if (deficit < bestDeficit) {
-      best = owners;
-      bestDeficit = deficit;
-    }
-    if (!deficit) break;
   }
-  return best;
+  let best: Owners | undefined;
+  let bestMissing = Infinity;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const result = opening();
+    grow(result, minimum);
+    if (roster.some((id) => result.claimed.get(id)!.length < minimum.get(id)!)) continue;
+    grow(result, desired);
+    const missing = roster.reduce((total, faction) => total + desired.get(faction)! - result.claimed.get(faction)!.length, 0);
+    if (missing < bestMissing) {
+      best = result.owners;
+      bestMissing = missing;
+    }
+    if (!missing) return best!;
+  }
+  if (best) return best;
+
+  // The authored provinces supply disjoint, road-connected minimum holdings for every roster.
+  const fallback = opening();
+  for (const faction of roster) {
+    const allowed = new Set(authoredHoldings(faction));
+    const held = fallback.claimed.get(faction)!;
+    for (const id of held) {
+      for (const next of neighbors.get(id) ?? []) {
+        if (held.length >= minimum.get(faction)!) break;
+        if (allowed.has(next) && !protectedCities.has(next) && fallback.owners[next] === null) {
+          fallback.owners[next] = faction;
+          held.push(next);
+        }
+      }
+    }
+  }
+  grow(fallback, desired);
+  return fallback.owners;
 }
 
 function setupTreaty(diplomacy: DiplomacyState, a: number, b: number, kind: PeaceTreaty) {
@@ -186,6 +230,8 @@ function scenarioDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDisput
     [1, 2, -42, 16], [1, 3, 18, 12], [1, 4, -10, -5], [1, 5, 26, 19], [1, 6, 8, 24],
     [2, 3, 18, 4], [2, 4, -62, -45], [2, 5, -12, -20], [2, 6, 5, -12],
     [3, 4, -24, -11], [3, 5, 26, 16], [3, 6, -7, -38], [4, 5, -8, 6], [4, 6, 28, 17], [5, 6, 23, 8],
+    [1, 7, 20, 32], [2, 8, -38, -27], [3, 8, 7, 18], [4, 8, 27, 21], [5, 7, 4, 13],
+    [6, 7, -28, -12], [6, 9, -11, -34], [7, 9, 25, 30], [8, 9, 2, 9],
   ];
   for (const [a, b, ab, ba] of attitudes) {
     setStartAttitude(diplomacy, a, b, ab);
@@ -193,16 +239,44 @@ function scenarioDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDisput
   }
   setStartStatus(diplomacy, 2, 4, 'war');
   setStartStatus(diplomacy, 3, 4, 'truce');
+  setStartStatus(diplomacy, 2, 8, 'truce');
   setupVassal(diplomacy, 2, 1);
   setupTreaty(diplomacy, 1, 5, 'trade');
   setupTreaty(diplomacy, 2, 3, 'passage');
   setupTreaty(diplomacy, 4, 6, 'alliance');
   setupTreaty(diplomacy, 5, 6, 'nonaggression');
+  setupTreaty(diplomacy, 4, 8, 'nonaggression');
+  setupTreaty(diplomacy, 7, 9, 'trade');
   addDispute(disputes, diplomacy, 2, 4, 'border', 'Карпы требуют открыть дорогу к восточной переправе через Белую Косицу.', 'P14');
   addDispute(disputes, diplomacy, 4, 2, 'border', 'Цапли считают переправу частью рубежа Белой Косицы и требуют отвода карповых войск.', 'P14');
   addDispute(disputes, diplomacy, 6, 3, 'port', 'Выдры требуют восстановить торговый проход через Плотинскую гавань, закрытый Бобрами.', 'P09');
   addDispute(disputes, diplomacy, 1, 2, 'history', 'Жабы считают грамоту подчинения недействительной после того, как Карпы нарушили обещание защитить их купцов.');
   addDispute(disputes, diplomacy, 3, 4, 'history', 'Бобры требуют возмещения за караваны, потерянные во время прошлой пограничной войны.');
+  addDispute(disputes, diplomacy, 6, 7, 'border', 'Выдры требуют признать их право на старую дорогу к Вересковому порту.', 'P28');
+  addDispute(disputes, diplomacy, 8, 2, 'port', 'Косари добиваются свободного прохода своих судов в Студёную гавань.', 'P36');
+  addDispute(disputes, diplomacy, 9, 6, 'port', 'Островники оспаривают сбор Выдр с судов, идущих к Кедровой гавани.', 'P25');
+  const frontierClaims = [
+    { from: 10, against: 2, province: 'P36', kind: 'port', text: 'Омутники требуют права выгружать северный улов в Студёной гавани.' },
+    { from: 11, against: 2, province: 'P07', kind: 'border', text: 'Плотники требуют вернуть лесную дорогу от Подгорья к Соляным рядам.' },
+    { from: 12, against: 5, province: 'P20', kind: 'border', text: 'Полозы оспаривают сбор за проход сквозь Лисью Гриву.' },
+    { from: 13, against: 7, province: 'P28', kind: 'port', text: 'Рябинники требуют снять пошлину с их зерновых барж в Вересковом порту.' },
+    { from: 14, against: 9, province: 'P25', kind: 'port', text: 'Тиховоды требуют прохода между островами без новых кедровых сборов.' },
+    { from: 15, against: 4, province: 'P15', kind: 'border', text: 'Белокрылы считают рисовые поля у южней дороги своими.' },
+    { from: 16, against: 8, province: 'P48', kind: 'port', text: 'Яркочешуй требуют восстановить льготы в Северном моле.' },
+    { from: 17, against: 3, province: 'P43', kind: 'border', text: 'Короеды требуют разделить выручку с пограничных лесов Дальней межи.' },
+    { from: 18, against: 1, province: 'P30', kind: 'border', text: 'Лунники считают, что старые межевые знаки отдают им западные кряжи Кремнёвой пади.' },
+    { from: 19, against: 8, province: 'P48', kind: 'port', text: 'Вересковые добиваются безопасного причала для северных караванов.' },
+    { from: 20, against: 2, province: 'P07', kind: 'border', text: 'Багряники требуют провести новую межу у соляной дороги.' },
+    { from: 21, against: 16, province: 'P60', kind: 'port', text: 'Ольховики оспаривают пошлину за выход из Яшмовой пристани.' },
+    { from: 22, against: 15, province: 'P46', kind: 'port', text: 'Тростниковые требуют вернуть старые причальные права на Багряном берегу.' },
+    { from: 23, against: 22, province: 'P45', kind: 'port', text: 'Темноводы требуют отменить досмотр лодок у Светлого рейда.' },
+    { from: 24, against: 9, province: 'P25', kind: 'border', text: 'Ракушники оспаривают границу промыслов на Кедровом острове.' },
+  ] as const;
+  for (const { from, against, province, kind, text } of frontierClaims) {
+    setStartAttitude(diplomacy, from, against, -24);
+    setStartAttitude(diplomacy, against, from, -9);
+    addDispute(disputes, diplomacy, from, against, kind, text, province);
+  }
 }
 
 function nearestOwned(owners: Owners, faction: number, origin: Province, port = false) {
@@ -212,6 +286,8 @@ function nearestOwned(owners: Owners, faction: number, origin: Province, port = 
 
 function randomDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDispute[], owners: Owners, neighbors: Adjacency, seed: number) {
   const rand = seededRandom(seed ^ 0x8B51F52D);
+  const peacefulOpening = rand() < 0.14;
+  const conflictScale = Math.min(1, 8 / diplomacy.factionIds.length);
   for (const { parties: [a, b] } of Object.values(diplomacy.pairs)) {
     const originA = provincesById.get(homeOf(a))!;
     const originB = provincesById.get(homeOf(b))!;
@@ -224,7 +300,8 @@ function randomDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDispute[
     const maritime = shores && Boolean(nearestOwned(owners, a, originB, true) && nearestOwned(owners, b, originA, true));
     const disputed = rand() < (border ? 0.76 : maritime ? 0.38 : 0.16);
     const draw = rand();
-    const status = draw < (disputed ? (border ? 0.32 : 0.19) : 0.03) ? 'war' : draw > 0.9 && disputed ? 'truce' : 'peace';
+    const warChance = conflictScale * (disputed ? (border ? 0.32 : 0.19) : 0.03);
+    const status = !peacefulOpening && draw < warChance ? 'war' : draw > 0.9 && disputed ? 'truce' : 'peace';
     setStartStatus(diplomacy, a, b, status);
     const aResents = rand() < 0.5;
     const baseline = status === 'war' ? -34 : status === 'truce' ? -12 : 4;
@@ -235,13 +312,13 @@ function randomDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDispute[
       const target = aResents ? originA : originB;
       const subject = aResents ? aClaim : bClaim;
       const port = maritime ? nearestOwned(owners, against, target, true) : undefined;
-      const island = maritime && rand() < 0.53 ? atlas.provinces.filter(({ id, dock, landmassId }) =>
-        owners[id] === null && dock && landmassId !== 'east' && landmassId !== 'west')
-        .sort((left, right) => dist(left.gate, originA.gate) + dist(left.gate, originB.gate)
-          - dist(right.gate, originA.gate) - dist(right.gate, originB.gate))[0] : undefined;
+      const mainland = ({ landmassId }: Province) => Number(landmassId === 'east' || landmassId === 'west');
+      const distanceFromBoth = ({ gate }: Province) => dist(gate, originA.gate) + dist(gate, originB.gate);
+      const neutralShore = maritime && rand() < 0.53 ? atlas.provinces.filter(({ id, dock }) => owners[id] === null && dock)
+        .sort((left, right) => mainland(left) - mainland(right) || distanceFromBoth(left) - distanceFromBoth(right))[0] : undefined;
       if (subject) addDispute(disputes, diplomacy, from, against, 'border', `Претензия на провинцию «${subject.name}» и её пограничные дороги.`, subject.id);
-      else if (island) addDispute(disputes, diplomacy, from, against, 'border',
-        `Державы оспаривают морскую границу у островной провинции «${island.name}».`, island.id);
+      else if (neutralShore) addDispute(disputes, diplomacy, from, against, 'border',
+        `Державы оспаривают морскую границу у провинции «${neutralShore.name}».`, neutralShore.id);
       else if (port) addDispute(disputes, diplomacy, from, against, 'port', `Спор о праве торговых судов заходить в порт «${port.name}».`, port.id);
       else addDispute(disputes, diplomacy, from, against, 'history', 'Требование возмещения за купцов, задержанных после нарушения прежнего соглашения.');
     }
@@ -250,7 +327,7 @@ function randomDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDispute[
       if (rand() < 0.17) setupTreaty(diplomacy, a, b, border ? 'passage' : 'nonaggression');
       const holdings = (id: number) => Object.values(owners).filter((owner) => owner === id).length;
       const [suzerain, vassal] = holdings(a) >= holdings(b) ? [a, b] : [b, a];
-      if (!disputed && holdings(suzerain) >= holdings(vassal) + 2 && rand() < 0.14) setupVassal(diplomacy, suzerain, vassal);
+      if (!disputed && holdings(suzerain) >= holdings(vassal) + 2 && rand() < 0.14 * conflictScale) setupVassal(diplomacy, suzerain, vassal);
     }
   }
 }
@@ -260,14 +337,15 @@ export function planRealmStart(config: RealmConfig): RealmStartPlan | undefined 
   if (config.tutorial || !config.campaignStart || !atlas.factions.some(({ id }) => id === config.player)) return;
   const { mode } = config.campaignStart;
   const seed = mode === 'scenario' ? 0 : config.campaignStart.seed >>> 0;
-  const roster = [config.player, ...selectRealmOpponents(config.player, config.opponents, config.opponentCount)].sort((a, b) => a - b);
+  const count = config.opponentCount ?? (config.opponents?.length || atlas.factions.length - 1);
+  const roster = [config.player, ...selectRealmOpponents(config.player, config.opponents, count, true)].sort((a, b) => a - b);
   const diplomacy = createDiplomacy(roster);
   const disputes: RealmStartDispute[] = [];
   const neighbors = roadNeighbors();
   const owners = mode === 'scenario' ? scenarioOwners(roster) : randomOwners(roster, neighbors, seed);
   if (mode === 'scenario') scenarioDiplomacy(diplomacy, disputes);
   else randomDiplomacy(diplomacy, disputes, owners, neighbors, seed);
-  return { start: { mode, seed, roles: Object.fromEntries(roster.map((id) => [id, roleOf(id)])), disputes }, roster, diplomacy, owners };
+  return { start: { mode, seed, roles: Object.fromEntries(roster.map((id) => [id, realmStartRole(id)])), disputes }, roster, diplomacy, owners };
 }
 
 export function realmStartDisputes(start: RealmStartRecord | undefined, faction: number, other?: number): RealmStartDispute[] {

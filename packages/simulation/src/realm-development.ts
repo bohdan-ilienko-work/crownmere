@@ -62,6 +62,7 @@ export interface CityProvision {
   growth: number;
   irrigation: number;
   hunger: number;
+  population?: number;
   dockCondition?: number;
   weather?: CityWeather;
   weatherRound?: number;
@@ -96,7 +97,7 @@ const provinces = new Map(atlas.provinces.map((province) => [province.id, provin
 
 export type UniqueDistrictKind = 'shipyard' | 'saltworks' | 'granary' | 'foundry' | 'stoneworks' | 'forestry';
 
-const uniqueDistricts: Record<UniqueDistrictKind, { name: string; detail: string; output: Partial<ProvinceStock>; supplies: Partial<ProvinceStock> }> = {
+export const uniqueDistricts: Record<UniqueDistrictKind, { name: string; detail: string; output: Partial<ProvinceStock>; supplies: Partial<ProvinceStock> }> = {
   shipyard: { name: 'Корабельная верфь', detail: 'За уровень: +2 древесины и +3 золота от действующего порта.',
     output: { timber: 2 }, supplies: { timber: 12, iron: 4 } },
   saltworks: { name: 'Соляные дворы', detail: 'За уровень: +2 продовольствия и +3 золота.',
@@ -174,17 +175,17 @@ export function provinceStock(faction: Pick<RealmFaction, 'stock'>): ProvinceSto
   return faction.stock ?? emptyProvinceStock();
 }
 
-export function initialCityDevelopment(cityId: string): CityDevelopment {
+export function initialCityDevelopment(cityId: string, capitalSeat = false): CityDevelopment {
   const type = provinces.get(cityId)?.type;
   const starting = { project: null, marketLevel: 1, uniqueLevel: 0, ...(provinces.get(cityId)?.dock ? { portLevel: 1 } : {}) };
   if (cityId === imperialCapitalId) return { level: 6, districts: { works: 2, barracks: 3, walls: 3, forge: 2 }, ...starting };
-  if (type === 'capital') return { level: 3, districts: { works: 1, barracks: 2, walls: 1 }, ...starting };
+  if (type === 'capital' || capitalSeat) return { level: 3, districts: { works: 1, barracks: 2, walls: 1 }, ...starting };
   if (type === 'settlement' || type === 'marketTown') return { level: 2, districts: { barracks: 1 }, ...starting };
   return { level: 1, districts: {}, ...starting };
 }
 
-export function cityDevelopment(city: Pick<RealmCity, 'id' | 'development'>): CityDevelopment {
-  return city.development ?? initialCityDevelopment(city.id);
+export function cityDevelopment(city: Pick<RealmCity, 'id' | 'development' | 'capitalSeat'>): CityDevelopment {
+  return city.development ?? initialCityDevelopment(city.id, city.capitalSeat);
 }
 
 export function cityProvision(city: Pick<RealmCity, 'development'>): Readonly<CityProvision> {
@@ -192,7 +193,7 @@ export function cityProvision(city: Pick<RealmCity, 'development'>): Readonly<Ci
 }
 
 export function ensureCityProvision(city: RealmCity): CityProvision {
-  const development = city.development ??= initialCityDevelopment(city.id);
+  const development = city.development ??= initialCityDevelopment(city.id, city.capitalSeat);
   return development.provision ??= { growth: 0, irrigation: 0, hunger: 0 };
 }
 
@@ -266,12 +267,13 @@ export function cityFieldCapacity(city: Pick<RealmCity, 'garrison'>): number {
   return 8 - city.garrison.length;
 }
 
-export function cityGuardKinds(cityId: string, development?: CityDevelopment): LandUnitKind[] {
+export function cityGuardKinds(cityId: string, development?: CityDevelopment, capitalSeat = false): LandUnitKind[] {
   const type = provinces.get(cityId)?.type;
-  if (!development) return type === 'capital' ? ['P', 'B'] : ['P'];
+  const capital = type === 'capital' || capitalSeat;
+  if (!development) return capital ? ['P', 'B'] : ['P'];
   const { level, districts } = development;
   if (cityId === imperialCapitalId) return ['H', 'P', 'B', 'H', 'P'];
-  if (type === 'capital') return (districts.walls ?? 0) >= 2 ? ['P', 'B', 'H', 'P'] : ['P', 'B', 'H'];
+  if (capital) return (districts.walls ?? 0) >= 2 ? ['P', 'B', 'H', 'P'] : ['P', 'B', 'H'];
   const guards: LandUnitKind[] = ['P'];
   if (level >= 3 || (districts.walls ?? 0) >= 2) guards.push('B');
   if (level >= 5 || (districts.walls ?? 0) >= 3) guards.push('H');
@@ -280,7 +282,7 @@ export function cityGuardKinds(cityId: string, development?: CityDevelopment): L
 
 export function syncCityGarrison(city: RealmCity, armySize: number, strength = 25) {
   if (!city.development) return;
-  const desired = cityGuardKinds(city.id, city.development).slice(0, Math.max(city.garrison.length, 8 - armySize));
+  const desired = cityGuardKinds(city.id, city.development, city.capitalSeat).slice(0, Math.max(city.garrison.length, 8 - armySize));
   for (const [index, kind] of desired.entries()) {
     const existing = city.garrison[index];
     if (!existing) city.garrison.push({ id: `${city.id}-guard-${index}`, kind, strength });
@@ -288,7 +290,7 @@ export function syncCityGarrison(city: RealmCity, armySize: number, strength = 2
   }
 }
 
-const recruitDistricts: Partial<Record<LandUnitKind, readonly (readonly [DistrictType, number])[]>> = {
+export const recruitDistricts: Partial<Record<LandUnitKind, readonly (readonly [DistrictType, number])[]>> = {
   L: [['sword-school', 1]], H: [['sword-school', 2]], P: [['spear-school', 1]], B: [['barracks', 1]], R: [['stables', 1]], S: [['workshop', 1]],
   RS: [['stables', 1]], RW: [['stables', 1], ['forge', 1]], RB: [['stables', 2]],
   ENG: [['forge', 1]], RAM: [['workshop', 1]], BAL: [['workshop', 2]],
@@ -338,7 +340,7 @@ const levelCosts: Record<number, ProjectCost> = {
   6: { gold: 395, supplies: { food: 42, timber: 34, stone: 36, iron: 10 }, turns: 4 },
 };
 
-const districtCosts: Record<DistrictType, ProjectCost & { cityLevel: number; requires?: readonly [DistrictType, number] }> = {
+export const districtCosts: Record<DistrictType, ProjectCost & { cityLevel: number; requires?: readonly [DistrictType, number] }> = {
   works: { cityLevel: 1, gold: 55, supplies: { timber: 8, food: 6 }, turns: 2 },
   barracks: { cityLevel: 1, gold: 70, supplies: { timber: 10, food: 8 }, turns: 2 },
   'sword-school': { cityLevel: 1, gold: 70, supplies: { timber: 8, iron: 3 }, turns: 2 },
@@ -460,6 +462,20 @@ export function cityProjectQuote(city: CityDevelopmentRef, request: CityProjectR
   return saving ? { ...quote, supplies: { ...quote.supplies, timber: Math.max(1, quote.supplies.timber - saving) } } : quote;
 }
 
+export function damageCityDevelopment(city: RealmCity): void {
+  const development = city.development ??= initialCityDevelopment(city.id, city.capitalSeat);
+  const level = Math.max(1, development.level - 1);
+  development.level = level;
+  for (const district of districtTypes) {
+    const rank = development.districts[district];
+    if (rank) development.districts[district] = Math.min(rank, Math.max(0, level - districtCosts[district].cityLevel + 1));
+  }
+  if (development.portLevel) development.portLevel = Math.min(development.portLevel, level >= 4 ? 3 : level >= 2 ? 2 : 1);
+  if (development.marketLevel) development.marketLevel = Math.min(development.marketLevel, level >= 4 ? 3 : level >= 2 ? 2 : 1);
+  if (development.uniqueLevel) development.uniqueLevel = Math.min(development.uniqueLevel, Math.ceil(level / 2));
+  if (development.provision?.irrigation === 2 && level === 1) development.provision.irrigation = 1;
+}
+
 export function canAffordCityProject(faction: Pick<RealmFaction, 'gold' | 'stock'>, cost: ProjectCost) {
   const stock = provinceStock(faction);
   return faction.gold >= cost.gold && provinceCommodities.every((item) => stock[item] >= (cost.supplies[item] ?? 0));
@@ -520,6 +536,11 @@ export function advanceCityProject(city: RealmCity, blockaded = city.marineBlock
   return project;
 }
 
+export function cityTaxableDevelopmentIncome(city: RealmCity): number {
+  return city.siegeArmyId ? 0 : Math.max(0, cityDevelopment(city).level - 2) * 4
+    + [0, 0, 4, 9][cityMarketLevel(city)] + uniqueLevelFor(city, 'saltworks') * 3;
+}
+
 export function developmentIncome(state: RealmState, faction: number) {
   const production = emptyProvinceStock();
   if (state.tutorial) return { production, supportGold: 0, supportReserves: 0, levelIncome: 0, foodUse: 0, foodShortage: 0 };
@@ -538,8 +559,7 @@ export function developmentIncome(state: RealmState, faction: number) {
       production[item] += city.siegeArmyId ? Math.floor(output / 2) : output;
     }
     foodUse += cityFoodUpkeep(city, weather ?? null);
-    if (!city.siegeArmyId) levelIncome += Math.max(0, cityDevelopment(city).level - 2) * 4
-      + [0, 0, 4, 9][cityMarketLevel(city)] + uniqueLevelFor(city, 'saltworks') * 3;
+    levelIncome += cityTaxableDevelopmentIncome(city);
     if (weather === 'flood') levelIncome -= provinceWeatherRules.floodIncome;
   }
   const largest = Math.max(holdings.length, ...state.factions.filter(({ eliminated }) => !eliminated)

@@ -121,7 +121,8 @@ export function Council({ realm, send, close, target, notice, renderRelations, o
   renderRelations?: (context: CouncilRelationsContext) => ReactNode;
   onDispute?: (provinceId: string) => void;
 }) {
-  const others = realm.factions.filter(({ id, eliminated }) => id !== realm.player && !eliminated);
+  const others = realm.factions.filter(({ id, eliminated, uprising }) => id !== realm.player && !eliminated
+    && (!uprising || uprising.foundedRound !== undefined));
   const [pickedFaction, setPicked] = useState(target);
   const [section, setSection] = useState<"negotiations" | "relations">("negotiations");
   const [draft, setDraft] = useState<CouncilDraft | null>(null);

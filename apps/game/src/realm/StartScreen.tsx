@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
-import { atlas, imperialCapitalId, planRealmStart } from "@crownmere/simulation";
+import { atlas, imperialCapitalId, planRealmStart, realmStartRole } from "@crownmere/simulation";
 import type { RealmConfig, RealmStartMode } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { Board } from "../view/Board";
-import { CampaignTerritoryMap, WorldStartPreview } from "./CampaignOpening";
+import { CampaignTerritoryMap, realmStartRoleNames, StartingRanks, WorldStartPreview } from "./CampaignOpening";
 import { Button, Crest, Dialog, factionColor, factionName, factionTheme, GulkaPortrait, Preferences, provinceName } from "./ui";
 import type { Settings } from "./settings";
 
@@ -21,6 +21,8 @@ const difficulties = [
   ["flood", "Половодье"],
 ] as const;
 const randomStartSeed = () => globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
+const factionIds = atlas.factions.map(({ id }) => id);
+const availableOpponents = Array.from({ length: atlas.factions.length - 1 }, (_, index) => index + 1);
 
 export function StartScreen({ save, ready, loadIssue, onContinue, onStart, settings, toggle }: {
   save: ContinueInfo | null;
@@ -34,7 +36,7 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
   const [screen, setScreen] = useState<Screen>("menu");
   const [player, setPlayer] = useState(1);
   const [difficulty, setDifficulty] = useState<NonNullable<RealmConfig["difficulty"]>>("current");
-  const [opponentCount, setCount] = useState(5);
+  const [opponentCount, setCount] = useState(atlas.factions.length - 1);
   const [opponents, setOpponents] = useState<number[] | null>(null);
   const [startMode, setStartMode] = useState<RealmStartMode>("scenario");
   const [seed, setSeed] = useState(randomStartSeed);
@@ -48,7 +50,11 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
     player, opponentCount: opponents?.length || opponentCount, opponents: opponents ?? undefined, difficulty,
     campaignStart: { mode: startMode, seed },
   }), [player, opponents, opponentCount, difficulty, startMode, seed]);
-  const plan = useMemo(() => planRealmStart(config)!, [config]);
+  const world = useMemo(() => planRealmStart(config)!, [config]);
+  const needsOpponent = opponents?.length === 0;
+  const plan = useMemo(() => needsOpponent ? { ...world, roster: [player], owners: Object.fromEntries(
+    Object.entries(world.owners).map(([id, owner]) => [id, owner === player ? player : null]),
+  ) } : world, [needsOpponent, player, world]);
   const preview = screen === "setup" || screen === "atlas";
   const previewFaction = previewTarget !== undefined && plan.roster.includes(previewTarget) ? previewTarget : player;
   const ownership = useMemo(() => preview ? atlas.provinces.flatMap(({ id }) => {
@@ -74,6 +80,7 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
   }
 
   function reroll() {
+    if (needsOpponent) return;
     const ties = JSON.stringify([plan.diplomacy.pairs, plan.diplomacy.vassalages, plan.diplomacy.memories, plan.start.disputes]);
     for (let attempt = 0; attempt < 12; attempt++) {
       const next = randomStartSeed();
@@ -128,17 +135,21 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
             <Button aria-pressed={startMode === "scenario"} onClick={() => setStartMode("scenario")}>Сценарная кампания</Button>
             <Button aria-pressed={startMode === "random"} onClick={() => setStartMode("random")}>Случайный старт</Button>
           </div>
-          <div className="faction-picks" aria-label="Народ">
-            {atlas.factions.map((faction) => <Button key={faction.id} aria-pressed={faction.id === player} onClick={() => {
-              setPlayer(faction.id);
-              setOpponents(null);
-              setPreviewTarget(faction.id);
-            }}><Crest id={faction.id} /><span>{faction.name}</span></Button>)}
+          <div className="start-faction-options">
+            <header><h2>Держава</h2><StartingRanks ids={factionIds} /></header>
+            <div className="faction-picks" role="group" aria-label="Выбрать державу">
+              {atlas.factions.map((faction) => <Button key={faction.id} aria-pressed={faction.id === player}
+                data-start-rank={realmStartRole(faction.id)} onClick={() => {
+                setPlayer(faction.id);
+                setOpponents(null);
+                setPreviewTarget(faction.id);
+              }}><Crest id={faction.id} /><span>{faction.name}</span></Button>)}
+            </div>
           </div>
           <div className="faction-summary faction-dossier">
             {player === 1 ? <GulkaPortrait className="faction-dossier-portrait" /> : <Crest id={player} size="large" />}
             <section>
-              <div><b>{provinceName(chosen.capital)}</b><span>{details.general} · {details.admiral}</span></div>
+              <div><b>{provinceName(chosen.capital)}</b><span>{realmStartRoleNames[realmStartRole(player)]} на старте</span><span>{details.general} · {details.admiral}</span></div>
               <p><strong>{details.ability}.</strong> {details.trait}</p>
             </section>
           </div>
@@ -147,19 +158,25 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
               {difficulties.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
             </select></label>
             <label>Соперники<select value={opponents === null ? String(opponentCount) : "manual"} onChange={(event) => {
-              if (event.target.value === "manual") setOpponents([]);
+              if (event.target.value === "manual") setOpponents(plan.roster.filter((id) => id !== player));
               else { setOpponents(null); setCount(Number(event.target.value)); }
             }}>
-              {[1, 2, 3, 4, 5].map((number) => <option key={number} value={number}>{number}</option>)}
+              {availableOpponents.map((number) => <option key={number} value={number}>{number}</option>)}
               <option value="manual">Выбрать</option>
             </select></label>
           </div>
-          {opponents !== null && <div className="faction-picks opponent-picks" aria-label="Выбрать соперников">
+          {opponents !== null && <div className="opponent-roster">
+            <header><small>Выбрано {opponents.length} из {availableOpponents.length}</small>
+              <Button onClick={() => setOpponents(factionIds.filter((id) => id !== player))}>Все</Button>
+              <Button onClick={() => setOpponents([])}>Снять выбор</Button></header>
+            <div className="faction-picks opponent-picks" role="group" aria-label="Выбрать соперников">
             {atlas.factions.filter((faction) => faction.id !== player).map((faction) => <Button key={faction.id}
+              data-start-rank={realmStartRole(faction.id)} aria-label={`${faction.name}, ${realmStartRoleNames[realmStartRole(faction.id)]} на старте`}
               aria-pressed={opponents.includes(faction.id)} onClick={() => setOpponents(opponents.includes(faction.id)
                 ? opponents.filter((id) => id !== faction.id) : [...opponents, faction.id])}>
-              <Crest id={faction.id} />{faction.name}
+              <Crest id={faction.id} /><span>{faction.name}</span>
             </Button>)}
+            </div>
           </div>}
           <div className="setup-row setup-buttons">
             <Button onClick={() => setScreen("atlas")}><Icon name="map" /> Атлас</Button>
@@ -169,10 +186,11 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
       </div>
     </div>}
     {screen === "setup" && <div className="opening-preview-dock">
-      {startMode === "random" && <Button className="opening-reroll" onClick={reroll}>
+      {startMode === "random" && !needsOpponent && <Button className="opening-reroll" onClick={reroll}>
         Сгенерировать заново
       </Button>}
-      <WorldStartPreview plan={plan} selected={previewFaction} onFaction={setPreviewTarget} />
+      {needsOpponent ? <p className="opening-empty" role="status">Выберите хотя бы одного соперника.</p>
+        : <WorldStartPreview plan={plan} selected={previewFaction} onFaction={setPreviewTarget} />}
     </div>}
     {screen === "options" && <Dialog title="Настройки" onClose={() => setScreen("menu")}>
       <Preferences settings={settings} toggle={toggle} />

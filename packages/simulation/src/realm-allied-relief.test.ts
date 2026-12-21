@@ -134,7 +134,12 @@ it('captures a city for the principal if only its allied relief army survives', 
   fight.result = { id: fight.id, tick: fight.tick, winner: 'attacker', reason: 'courtyard', units };
   const outcome = actRealm(accepted.state, { type: 'apply-land-battle', battle: fight });
   expect(outcome.error).toBeUndefined();
-  expect(outcome.state.cities.find((c) => c.id === city.id)).toMatchObject({ owner: 1, armyId: null });
-  expect(outcome.state.armies.find((a) => a.id === west.id)).toMatchObject({ faction: 3, cityId: null, movement: 0,
+  expect(outcome.state.occupation).toMatchObject({ cityId: city.id, faction: 1 });
+  const closed = actRealm(outcome.state, { type: 'dismiss-report' });
+  expect(closed.error).toBeUndefined();
+  const annexed = actRealm(closed.state, { type: 'resolve-occupation', id: closed.state.occupation!.id, choice: 'annex' });
+  expect(annexed.error).toBeUndefined();
+  expect(annexed.state.cities.find((c) => c.id === city.id)).toMatchObject({ owner: 1, armyId: null });
+  expect(annexed.state.armies.find((a) => a.id === west.id)).toMatchObject({ faction: 3, cityId: null, movement: 0,
     units: west.units.map((u) => ({ ...u, strength: 73 })) });
 }, 15000);

@@ -1,3 +1,5 @@
+import { recognizeRealmCommunity } from './realm-rebellion';
+import { realmFactionIdentity } from './realm-faction-identity';
 import { atlas, type Point } from './atlas';
 import { autoResolveBattle, landUnitCanFight } from './battle';
 import type { BattleState } from './battle';
@@ -5,6 +7,8 @@ import { BATTLE_FRONT_GATE } from './battle-navigation';
 import { advanceDiplomacy, recordCapture } from './diplomacy';
 import { awardBattleExperience, heroBattleEffects, heroForGroup } from './heroes';
 import { recordRulerBattleDeath } from './realm-dynasty';
+import { pursueRealmOccupation } from './realm-occupation';
+import { advanceRealmNegotiations } from './realm-negotiation';
 import { applyNavalResult, autoResolveNavalBattle, canBlockade, fleetRetreat, fleetRetreatOptions, prepareNavalEncounter } from './naval';
 import type { Fleet, NavalBattleResult, Ship } from './naval';
 import { atWar, cityCount, CONTACT_COST, distance, landRetreatOptions, prepareRealmLandBattle, province, realmBattleTerrain, realmFaction } from './realm-land';
@@ -23,12 +27,26 @@ export function captureRealmCity(state: RealmState, city: RealmCity, attacker: R
   transferRealmCity(state, city, attacker.faction, eventId, attacker);
 }
 
+function conquerRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy): void {
+  if (!pursueRealmOccupation(state, city, faction, eventId, attacker)) transferRealmCity(state, city, faction, eventId, attacker);
+}
+
 export function transferRealmCity(state: RealmState, city: RealmCity, faction: number, eventId: string, attacker?: RealmArmy): void {
   const previous = city.owner;
   const occupant = state.armies.find(({ id }) => id === city.armyId);
-  if (occupant && attacker) retreatAfterBattle(state, occupant, attacker.position, attacker.id, true, attacker.lastApproach);
+  if (occupant) {
+    if (attacker) retreatAfterBattle(state, occupant, attacker.position, attacker.id, true, attacker.lastApproach);
+    else leaveRealmCity(state, occupant);
+  }
+  if (previous !== faction) {
+    if (previous !== null) city.historicalOwners = [...(city.historicalOwners ?? []).filter((id) => id !== previous), previous];
+    if (!state.tutorial && atWar(state, faction, previous)) city.conqueredRound = state.round;
+    else delete city.conqueredRound;
+  }
   city.owner = faction;
   delete city.loyalty;
+  delete city.taxOverride;
+  delete city.unrest;
   delete city.agentInfluenceRound;
   delete city.agentProtectedThrough;
   delete city.training;
@@ -36,7 +54,7 @@ export function transferRealmCity(state: RealmState, city: RealmCity, faction: n
     city.development.project = null;
     delete city.development.projectQueue;
   }
-  city.garrison = makeGarrison(city.id, 50, city.development);
+  city.garrison = makeGarrison(city.id, 50, city.development, city.capitalSeat);
   city.armyId = null;
   city.siegeArmyId = null;
   city.servicesBlocked = true;
@@ -55,6 +73,7 @@ export function transferRealmCity(state: RealmState, city: RealmCity, faction: n
   noteRealm(state, 'capture', `${province(city.id).name} меняет владельца.`, faction,
     realmEventWitnesses(state, province(city.id).gate, faction, previous));
   recordCapture(state.diplomacy, previous, faction, eventId);
+  recognizeRealmCommunity(state, faction, city);
 
   const claimant = realmFaction(state, faction)!;
   if (holdsRealmObjective(state, faction)) claimant.streakSince ??= state.log.length;
@@ -71,7 +90,11 @@ export function transferRealmCity(state: RealmState, city: RealmCity, faction: n
     state.queue = state.queue.filter((faction) => faction !== previous || faction === state.turn);
     for (const army of state.armies.filter(({ faction }) => faction === previous)) removeRealmArmy(state, army);
     for (const fleet of state.fleets.filter(({ faction }) => faction === previous)) removeRealmFleet(state, fleet);
+    state.agents = state.agents?.filter(({ faction }) => faction !== previous);
+    state.agentNetworks = state.agentNetworks?.filter(({ faction }) => faction !== previous);
+    state.passages = state.passages?.filter(({ visitor, owner }) => visitor !== previous && owner !== previous);
     advanceDiplomacy(state.diplomacy, state.round, state.factions.filter(({ eliminated }) => !eliminated).map(({ id }) => id));
+    advanceRealmNegotiations(state);
     noteRealm(state, 'elimination', 'Последний город потерян.', previous);
     if (previous === state.player) state.phase = 'finished';
     return;
@@ -94,7 +117,7 @@ function retreatAfterBattle(state: RealmState, army: RealmArmy, opponent: Point,
   return true;
 }
 
-const combatFaction = (id: number | null) => atlas.factions.find(f => f.id === id)?.name ?? 'Нейтралы';
+const combatFaction = (id: number | null) => realmFactionIdentity(id)?.name ?? 'Нейтралы';
 
 function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, battle: BattleState): void {
   const result = battle.result!;
@@ -208,11 +231,11 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   if (pending.mode === 'assault' && city && won) {
     const takeover = attackerSurvives ? attacker : reinforcements.find(({ army, side }) => side === 'attacker'
       && army.faction === pending.attackerFaction && state.armies.some(({ id }) => id === army.id))?.army;
-    if (takeover) captureRealmCity(state, city, takeover, pending.id);
+    if (takeover) conquerRealmCity(state, city, takeover.faction, pending.id, takeover);
     // A surviving ally can win the objective, but never becomes the new
     // owner or gets merged into the beneficiary's garrison.
     else if (reinforcements.some(({ side, army }) => side === 'attacker' && state.armies.includes(army))) {
-      transferRealmCity(state, city, pending.attackerFaction, pending.id);
+      conquerRealmCity(state, city, pending.attackerFaction, pending.id);
     }
   }
   const promotions: NonNullable<RealmBattleReport['promotions']> = [];
@@ -252,7 +275,7 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   helpers.delete(pending.attackerFaction);
   if (pending.defenderFaction !== null) helpers.delete(pending.defenderFaction);
   const witnesses = realmEventWitnesses(state, pending.point, pending.attackerFaction, pending.defenderFaction, ...helpers);
-  const support = [...helpers].map((id) => atlas.factions.find((faction) => faction.id === id)?.name);
+  const support = [...helpers].map((id) => realmFactionIdentity(id)?.name);
   const summary = support.length ? ` Подкрепления союзников — ${support.join(', ')}.` : '';
   const deployedUnits = [...formations, ...reinforcements.flatMap(r => r.arrived.filter(u => !u.commander))];
   const count = (side: 'attacker' | 'defender') => {
@@ -319,7 +342,7 @@ export function enterRealmLandBattle(state: RealmState, attacker: RealmArmy, mod
   const id = `land-${state.serial}`;
   if (mode === 'assault' && city && !city.garrison.some(({ strength }) => strength > 0) && !defender?.units.length) {
     state.serial++;
-    captureRealmCity(state, city, attacker, id);
+    conquerRealmCity(state, city, attacker.faction, id, attacker);
     state.applied.push(id);
     return;
   }

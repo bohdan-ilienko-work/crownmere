@@ -1,4 +1,6 @@
 import type { Point } from '@crownmere/simulation';
+import { atlas, realmFactionIdentity } from '@crownmere/simulation';
+import { factionSpecies } from '../faction-visuals';
 import { Surface, tint } from './geometry';
 
 type Vertex = readonly [x: number, y: number, height: number];
@@ -19,6 +21,9 @@ const liveries = [
   { coat: '#456591', dark: '#283B5C', skin: '#E9DFC8', pale: '#F3E9D1', accent: '#6281AC' },
   { coat: '#78447A', dark: '#402C55', skin: '#A669AA', pale: '#DFB9A5', accent: '#E5863E' },
   { coat: '#347667', dark: '#224C47', skin: '#A4734E', pale: '#D8AC7D', accent: '#428A7B' },
+  { coat: '#B1A85C', dark: '#524927', skin: '#7A914C', pale: '#DCD589', accent: '#DDD079' },
+  { coat: '#767FA2', dark: '#3E435D', skin: '#B7BED0', pale: '#E8E6DB', accent: '#ABA8CD' },
+  { coat: '#AA6574', dark: '#613442', skin: '#8E674B', pale: '#DCB894', accent: '#E596A8' },
 ] as const;
 
 export interface TrooperStyle {
@@ -69,7 +74,24 @@ function atFigure(surface: Surface, center: Point, size: number, base: number) {
 }
 
 type Figure = ReturnType<typeof atFigure>;
-type Livery = typeof liveries[number];
+type Livery = { [K in keyof typeof liveries[number]]: Paint };
+
+const houseLiveries = new Map<number, Livery>(atlas.factions.map(({ id, banner }) => {
+  const local = liveries[id];
+  const base = liveries[factionSpecies(id)] ?? liveries[0];
+  return [id, local ?? { ...base, coat: tint(banner, 0.72), dark: tint(banner, 0.39), accent: banner }];
+}));
+
+function factionLivery(id: number): Livery {
+  const known = houseLiveries.get(id);
+  if (known) return known;
+  const identity = realmFactionIdentity(id);
+  if (!identity) return liveries[0];
+  const base = liveries[factionSpecies(id)] ?? liveries[0];
+  const palette = { ...base, coat: tint(identity.banner, 0.72), dark: tint(identity.banner, 0.39), accent: identity.banner };
+  houseLiveries.set(id, palette);
+  return palette;
+}
 
 function eyes(figure: Figure, width: number, y: number, height: number, detailed: boolean, shade = '#B88F47') {
   for (const sign of [-1, 1]) {
@@ -84,7 +106,8 @@ function eyes(figure: Figure, width: number, y: number, height: number, detailed
 function animalHead(figure: Figure, { faction, detailed }: TrooperStyle, livery: Livery) {
   const { triangle, quad, tower, strut, box, face } = figure;
   const facets = detailed ? 6 : 5;
-  if (faction === 4) {
+  const species = factionSpecies(faction);
+  if (species === 4) {
     strut([0, 0.08, 1.15], [0, -0.02, 1.60], 0.114, 0.087, livery.skin);
     tower([0, -0.07], 1.51, 1.82, 0.22, 0.132, livery.pale, facets);
     triangle([-0.155, -0.205, 1.71], [0.155, -0.205, 1.71], [0, -0.68, 1.63], '#E7B45B');
@@ -92,13 +115,13 @@ function animalHead(figure: Figure, { faction, detailed }: TrooperStyle, livery:
     triangle([0.155, -0.205, 1.71], [0, -0.215, 1.55], [0, -0.68, 1.63], '#D4984B');
     quad([-0.15, -0.17, 1.75], [0.15, -0.17, 1.75], [0.12, -0.192, 1.70], [-0.12, -0.192, 1.70], '#555A63');
     eyes(figure, 0.10, -0.224, 1.725, detailed);
-  } else if (faction === 1) {
+  } else if (species === 1) {
     tower([0, -0.04], 1.15, 1.49, 0.269, 0.295, livery.skin, facets);
     face([-0.235, -0.20, 1.22], [0.235, -0.20, 1.22], [0.21, -0.34, 1.41], [-0.21, -0.34, 1.41], livery.pale);
     for (const sign of [-1, 1]) tower([sign * 0.184, -0.102], 1.42, 1.64, 0.133, 0.086, livery.skin, detailed ? 5 : 4);
     eyes(figure, 0.17, -0.221, 1.54, detailed, '#EBC462');
-  } else if (faction === 2 || faction === 5) {
-    const carp = faction === 2;
+  } else if (species === 2 || species === 5) {
+    const carp = species === 2;
     tower([0, -0.04], 1.17, 1.63, carp ? 0.247 : 0.227, 0.182, livery.skin, facets);
     face([-0.20, -0.16, 1.23], [0.20, -0.16, 1.23], [0.14, carp ? -0.36 : -0.4, 1.44],
       [-0.14, carp ? -0.36 : -0.4, 1.44], livery.pale);
@@ -112,7 +135,7 @@ function animalHead(figure: Figure, { faction, detailed }: TrooperStyle, livery:
       strut([0, 0.16, 0.54], [0.03, 0.58, 0.23], 0.071, 0.034, livery.skin);
     }
   } else {
-    const beaver = faction === 3;
+    const beaver = species === 3;
     const width = beaver ? 0.29 : 0.232;
     tower([0, -0.045], 1.16, 1.63, width * 0.91, width, livery.skin, facets);
     for (const side of [-1, 1]) tower([side * width * 0.78, 0.045], 1.51, beaver ? 1.76 : 1.71, 0.092, 0.056, livery.skin, 4);
@@ -133,8 +156,11 @@ function animalHead(figure: Figure, { faction, detailed }: TrooperStyle, livery:
 function headgear(figure: Figure, style: TrooperStyle, livery: Livery) {
   const { faction, kind, commander, detailed } = style;
   const { triangle, quad, tower, strut, box } = figure;
-  const high = faction === 4 ? 1.8 : 1.59;
-  const brim = faction === 4 ? 0.222 : faction === 1 ? 0.30 : 0.271;
+  const species = factionSpecies(faction);
+  const heron = species === 4;
+  const toad = species === 1;
+  const high = heron ? 1.8 : 1.59;
+  const brim = heron ? 0.222 : toad ? 0.30 : 0.271;
   if (kind === 'M') {
     tower([0, 0.054], high - 0.025, high + 0.034, brim, brim, livery.dark, 5);
     tower([-0.025, 0.071], high + 0.029, high + 0.162, brim * 0.86, brim * 0.64, '#A59872', 5);
@@ -166,7 +192,7 @@ function headgear(figure: Figure, style: TrooperStyle, livery: Livery) {
     const plume = commander ? '#E1AB4E' : faction === 5 ? livery.accent : faction === 2 ? '#CC4438' : '#A95440';
     quad([0, -0.07, high + 0.16], [0, -0.106, high + 0.39], [0, 0.15, high + (commander ? 0.62 : 0.51)], [0, 0.35, high + 0.245], plume);
     if (detailed) triangle([0.018, 0.115, high + 0.46], [0.018, 0.15, high + 0.56], [0.018, 0.305, high + 0.27], tint(plume, 1.18));
-  } else if (kind === 'P' || kind === 'RS' || faction === 4) {
+  } else if (kind === 'P' || kind === 'RS' || heron) {
     strut([0.04, 0.08, high + 0.19], [-0.13, 0.31, high + 0.37], 0.091, 0.022, livery.accent);
     if (detailed) triangle([0.04, 0.10, high + 0.23], [0.035, 0.38, high + 0.31], [-0.12, 0.30, high + 0.39], brass);
   }
@@ -232,7 +258,7 @@ function shield(figure: Figure, kind: string | undefined, livery: Livery, detail
 }
 
 export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point = [0, 0], size = 1, base = 0, mounted = false) {
-  const livery = liveries[style.faction] ?? liveries[0];
+  const livery = factionLivery(style.faction);
   const { kind, detailed, commander } = style;
   const figure = atFigure(surface, center, size, base);
   const { box, tower, quad, triangle, strut } = figure;
@@ -346,7 +372,7 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
 }
 
 export function drawMountedTrooper(surface: Surface, style: TrooperStyle) {
-  const livery = liveries[style.faction] ?? liveries[0];
+  const livery = factionLivery(style.faction);
   const { triangle, quad, tower, strut } = atFigure(surface, [0, 0], 1, 0);
   const high = '#817251';
   const shell = '#51513D';

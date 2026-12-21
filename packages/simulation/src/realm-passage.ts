@@ -1,3 +1,4 @@
+import { realmFactionIdentity } from './realm-faction-identity';
 import { atlas, findTerrainRoute, landCost, limitRoute, minLandCost, nearestWorldPosition, provinceAt, worldContinentAt } from './atlas';
 import type { LandRoute, Point } from './atlas';
 import { canEnterLand, declareWar, recordDiplomaticMemory, relationship, warAvailability } from './diplomacy';
@@ -13,7 +14,7 @@ const ownerAt = (state: RealmState, p: Point) => {
   const territory = provinceAt(p);
   return state.cities.find((city) => city.id === territory?.id)?.owner ?? null;
 };
-const factionName = (id: number) => atlas.factions.find((f) => f.id === id)?.name ?? String(id);
+const factionName = (id: number) => realmFactionIdentity(id)?.name ?? String(id);
 
 export function realmPassageLocked(state: RealmState, armyId: string): boolean {
   return !!state.passages?.some((p) => p.armyId === armyId && p.stage !== 'notice');

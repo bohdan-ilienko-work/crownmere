@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
-import { atlas, imperialCapitalId } from './atlas';
+import { atlas, imperialCapitalId, waterCost } from './atlas';
 import { advanceDiplomacy, declareWar, diplomaticStatus, getDiplomaticPair, independenceAvailability, offerAgreement,
   proposeVassalage, relationship, respondToAgreement, respondVassalage, vassalageAvailability, vassalageBetween } from './diplomacy';
 import { actRealm, createRealm, realmDiplomacyActor } from './realm';
 import type { RealmConfig, RealmState } from './realm';
-import { planRealmStart, realmStartRanges } from './realm-start';
+import { planRealmStart, realmStartRanges, realmStartRole } from './realm-start';
 
 const scenario = (player = 1): RealmConfig => ({ player, campaignStart: { mode: 'scenario', seed: 0 } });
 const random = (seed: number): RealmConfig => ({ player: 1, campaignStart: { mode: 'random', seed } });
@@ -18,7 +18,7 @@ it('previews authored borders, live agreements and directional claims before the
   expect(ownersOf(realm)).toEqual(preview.owners);
   expect(realm.campaignStart).toEqual(preview.start);
   expect(realm.turn).toBe(6);
-  expect(realm.queue).toEqual([6, 1, 2, 3, 4, 5]);
+  expect(realm.queue).toEqual([...atlas.factions.map(({ id }) => id).filter((id) => id >= 6), 1, 2, 3, 4, 5]);
   expect(diplomaticStatus(realm.diplomacy, 2, 4)).toBe('war');
   expect(diplomaticStatus(realm.diplomacy, 3, 6)).toBe('peace');
   expect(getDiplomaticPair(realm.diplomacy, 4, 6)?.treaties[0].kind).toBe('alliance');
@@ -32,12 +32,33 @@ it('previews authored borders, live agreements and directional claims before the
   expect(duel.diplomacy.vassalages).toBeUndefined();
 });
 
+it('gives all eighteen minors one city, six majors six cities and keeps the legacy six states', () => {
+  const preview = planRealmStart(scenario(9))!;
+  expect(preview.roster).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+  expect(preview.roster.filter((id) => realmStartRole(id) === 'major')).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(new Set(atlas.factions.map(({ capital }) => capital)).size).toBe(24);
+  expect(Object.values(preview.owners).filter((owner) => owner === null)).toHaveLength(6);
+  for (const { id, capital } of atlas.factions) {
+    const holdings = Object.keys(preview.owners).filter((province) => preview.owners[province] === id);
+    expect(holdings).toContain(capital);
+    expect(holdings).toHaveLength(id <= 6 ? 6 : 1);
+    const dock = atlas.provinces.find(({ id }) => id === capital)!.dock;
+    if (dock) expect(Number.isFinite(waterCost(dock))).toBe(true);
+  }
+  expect(diplomaticStatus(preview.diplomacy, 2, 8)).toBe('truce');
+  expect(getDiplomaticPair(preview.diplomacy, 7, 9)?.treaties[0].kind).toBe('trade');
+  expect(preview.start.disputes).toContainEqual(expect.objectContaining({ from: 6, against: 7, provinceId: 'P28' }));
+  expect(createRealm({ player: 1 }).factions.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5, 6]);
+});
+
 it('randomizes connected holdings and produces both outbreak and peaceful border disputes with the same roster', () => {
   const plans = Array.from({ length: 60 }, (_, seed) => planRealmStart(random(seed))!);
   const borders = new Set(plans.map(({ owners }) => JSON.stringify(owners)));
   const rollups = new Set<string>();
   expect(borders.size).toBeGreaterThan(45);
   for (const { roster, start, owners, diplomacy } of plans) {
+    expect(roster).toHaveLength(24);
+    expect(Object.values(owners).filter((id) => id !== null).length).toBeLessThanOrEqual(59);
     const counts: number[] = [];
     for (const id of roster) {
       const capital = atlas.factions.find((faction) => faction.id === id)!.capital;

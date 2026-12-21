@@ -1,0 +1,175 @@
+import { useId, useMemo, useRef, useState } from "react";
+import { NAVAL_SHIPS } from "@crownmere/simulation";
+import type { atlas as baseAtlas, RealmState } from "@crownmere/simulation";
+import { Icon } from "../icons";
+import { CampaignArtwork, provinceArtwork } from "./CampaignArtwork";
+import { campaignCodexArticles } from "./campaign-codex-data";
+import { codexSections } from "./campaign-codex-types";
+import type { CodexArticle, CodexSection } from "./campaign-codex-types";
+import { EnvoyPortrait } from "./EnvoyPortrait";
+import { Button, Dialog } from "./ui";
+import { UnitPortrait } from "./UnitPortrait";
+import "./campaign-codex.css";
+
+type Atlas = typeof baseAtlas;
+const sections = Object.entries(codexSections) as [CodexSection, string][];
+
+function searchForm(value: string) {
+  return value.toLocaleLowerCase("ru").replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function searchText(article: CodexArticle) {
+  return searchForm([
+    article.title, codexSections[article.section], article.summary,
+    ...(article.keywords ?? []), ...(article.paragraphs ?? []),
+    ...(article.facts ?? []).flatMap(({ label, value }) => [label, value]),
+    ...(article.choices ?? []).flatMap(({ title, text }) => [title, text]),
+  ].join(" "));
+}
+
+function CodexEntry({ article, articles, player, open }: {
+  article: CodexArticle; articles: ReadonlyMap<string, CodexArticle>; player: number; open: (id: string) => void;
+}) {
+  const { art, facts, choices, paragraphs, related } = article;
+  const eventKind = art && "event" in art ? art.event : undefined;
+  const links = [...new Set(related)].flatMap((id) => {
+    const item = articles.get(id);
+    return item && id !== article.id ? [item] : [];
+  });
+  return <article className="codex-entry">
+    <header>
+      {art && !eventKind && <div className="codex-entry-portrait" aria-hidden="true">
+        {"unit" in art ? Object.hasOwn(NAVAL_SHIPS, art.unit) ? <Icon name="flag" />
+          : <UnitPortrait kind={art.unit} faction={art.faction ?? player} commander={art.unit === "guard" ? "Охрана" : undefined} />
+          : <EnvoyPortrait id={art.faction ?? player} />}
+      </div>}
+      <div><p>{codexSections[article.section]}</p><h3>{article.title}</h3></div>
+    </header>
+    <p className="codex-entry-summary">{article.summary}</p>
+    {eventKind && <div className="codex-event-art">
+      <CampaignArtwork scene={provinceArtwork(eventKind)} faction={art?.faction ?? player} variant="panel" />
+    </div>}
+    {facts && facts.length > 0 && <dl className="codex-facts">{facts.map(({ label, value }, i) =>
+      <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+    {paragraphs?.map((text, i) => <p key={i}>{text}</p>)}
+    {choices && choices.length > 0 && <dl className="codex-choices">{choices.map(({ title, text }, i) =>
+      <div key={i}><dt>{title}</dt><dd>{text}</dd></div>)}</dl>}
+    {links.length > 0 && <nav className="codex-related" aria-label="Связанные статьи">
+      {links.map((item) => <Button key={item.id} onClick={() => open(item.id)}>{item.title}<Icon name="arrow" /></Button>)}
+    </nav>}
+  </article>;
+}
+
+export function CampaignCodex({ atlas, realm, close, initialArticle }: {
+  atlas: Atlas; realm: RealmState; close: () => void; initialArticle?: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(initialArticle);
+  const [trail, setTrail] = useState<string[]>([]);
+  const [openedSection, setOpenedSection] = useState<CodexSection | null>();
+  const indexPanel = useRef<HTMLDivElement>(null);
+  const articlePanel = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const contentsId = useId();
+  const { factions } = realm;
+  const articles = useMemo(() => campaignCodexArticles(atlas, { factions }), [atlas, factions]);
+  const byId = useMemo(() => new Map(articles.map((article) => [article.id, article])), [articles]);
+  const indexed = useMemo(() => articles.map((article) => ({ article, text: searchText(article) })), [articles]);
+  const current = selected ? byId.get(selected) : undefined;
+  const visibleSection = openedSection === undefined ? current?.section : openedSection;
+  const needle = searchForm(query);
+  const terms = needle.split(" ").filter(Boolean);
+  const matching = terms.length ? indexed.filter(({ text }) => terms.every((term) => text.includes(term)))
+    .map(({ article }) => article) : articles;
+
+  function showArticle(id: string) {
+    const article = byId.get(id);
+    if (!article || id === selected) return;
+    setOpenedSection(article.section);
+    setSelected(id);
+    requestAnimationFrame(() => {
+      if (!articlePanel.current) return;
+      articlePanel.current.scrollTop = 0;
+      articlePanel.current.focus({ preventScroll: true });
+    });
+  }
+
+  function showIndex() {
+    setSelected(undefined);
+    setTrail([]);
+    requestAnimationFrame(() => indexPanel.current?.focus({ preventScroll: true }));
+  }
+
+  function back() {
+    const previous = trail.at(-1);
+    if (!previous) { showIndex(); return; }
+    setTrail(trail.slice(0, -1));
+    showArticle(previous);
+  }
+
+  function submitSearch() {
+    searchInput.current?.blur();
+    if (!needle) return;
+    const direct = matching.find(({ id, title, keywords }) => searchForm(title) === needle
+      || searchForm(id).split(" ").at(-1) === needle
+      || keywords?.some((word) => searchForm(word) === needle));
+    const article = direct ?? (matching.length === 1 ? matching[0] : undefined);
+    if (article) {
+      setTrail([]);
+      showArticle(article.id);
+    }
+  }
+
+  return <Dialog title="Справочник кампании" onClose={close} wide>
+    <div className="campaign-codex" data-reading={current !== undefined || undefined}>
+      <div className="codex-index" ref={indexPanel} tabIndex={-1}>
+        <form className="codex-search" data-has-query={query !== "" || undefined} onSubmit={(event) => {
+          event.preventDefault();
+          submitSearch();
+        }}>
+          <label><Icon name="inspect" /><input ref={searchInput} value={query} type="search" autoComplete="off" enterKeyHint="search"
+            aria-label="Поиск по справочнику" aria-controls={contentsId} placeholder="Поиск по справочнику"
+            onChange={(event) => setQuery(event.target.value)} /></label>
+          {query && <Button aria-label="Очистить поиск" onClick={() => setQuery("")}><Icon name="close" /></Button>}
+          <button type="submit" className="action realm-button codex-find">Найти</button>
+        </form>
+        <nav className="codex-sections" id={contentsId} aria-label="Статьи справочника">
+          {terms.length > 0 && <p className="codex-results" role="status">Совпадений {matching.length}</p>}
+          {sections.map(([key, title]) => {
+            const items = matching.filter(({ section }) => section === key);
+            const expanded = terms.length > 0 || visibleSection === key;
+            const listId = `${contentsId}-${key}`;
+            return items.length > 0 && <section key={key} aria-label={title}>
+              <h3>{terms.length > 0 ? title : <button type="button" aria-expanded={expanded} aria-controls={listId}
+                onClick={() => setOpenedSection(expanded ? null : key)}>
+                <span>{title}</span><small>{items.length}</small><Icon name="arrow" />
+              </button>}</h3>
+              <ul id={listId} hidden={!expanded}>{items.map((article) => <li key={article.id}>
+                <button type="button" aria-current={article.id === current?.id ? "page" : undefined} onClick={() => {
+                  setTrail([]);
+                  showArticle(article.id);
+                }}><span>{article.title}</span><Icon name="arrow" /></button>
+              </li>)}</ul>
+            </section>;
+          })}
+        </nav>
+      </div>
+      <div className="codex-reading-pane" ref={articlePanel} tabIndex={-1}>
+        {current ? <>
+          <div className="codex-article-nav">
+            <Button onClick={back}><Icon name="back" />{trail.length ? "Назад" : "К оглавлению"}</Button>
+            {trail.length > 0 && <Button onClick={showIndex}>Оглавление</Button>}
+          </div>
+          <CodexEntry key={current.id} article={current} articles={byId} player={realm.player} open={(id) => {
+            setTrail([...trail, current.id]);
+            showArticle(id);
+          }} />
+        </> : <div className="codex-intro">
+          <CampaignArtwork scene="kingdom" faction={realm.player} variant="banner" />
+          <h3>Содержание</h3>
+          <p>Откройте статью в оглавлении. Поиск ищет по названиям и описаниям всех разделов.</p>
+        </div>}
+      </div>
+    </div>
+  </Dialog>;
+}

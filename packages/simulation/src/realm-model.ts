@@ -97,6 +97,11 @@ export function allowsRealmDock(state: Pick<RealmState, 'diplomacy'>, faction: n
 
 export interface RealmCity {
   id: string;
+  capitalSeat?: true;
+  historicalOwners?: number[];
+  uprisingCooldownThrough?: number;
+  conqueredRound?: number;
+  plunderedRound?: number;
   owner: number | null;
   gate: number;
   flankGateDamage?: Record<string, number>;
@@ -111,7 +116,10 @@ export interface RealmCity {
   marineBlocked: boolean;
   development?: CityDevelopment;
   training?: RealmTrainingOrder[];
+  structuralDamage?: import('./realm-tax').RealmStructuralDamage;
   loyalty?: number;
+  taxOverride?: { owner: number; rate: import('./realm-tax').RealmTaxRate };
+  unrest?: number;
   agentInfluenceRound?: number;
   agentProtectedThrough?: number;
   agentRecruitTurn?: number;
@@ -139,6 +147,8 @@ export interface RealmTrainingOrder {
 export interface RealmLedger {
   gold: number;
   reserves: number;
+  taxGold?: number;
+  taxDelta?: number;
   portIncome: number;
   treatyIncome: number;
   landUpkeep: number;
@@ -159,6 +169,7 @@ export interface RealmLedger {
 
 export interface RealmFaction {
   id: number;
+  uprising?: import('./realm-rebellion').RealmUprising;
   gold: number;
   reserves: number;
   streak: number;
@@ -167,6 +178,7 @@ export interface RealmFaction {
   turns: number;
   ledger: RealmLedger | null;
   stock?: ProvinceStock;
+  taxPolicy?: import('./realm-tax').RealmTaxRate;
 }
 
 export interface RealmSighting {
@@ -300,6 +312,7 @@ export interface RealmState {
   agents?: RealmAgent[];
   agentNetworks?: RealmAgentNetwork[];
   pending: RealmLandEncounter | RealmNavalEncounter | null;
+  occupation?: import('./realm-occupation').RealmOccupation;
   report: RealmBattleReport | null;
   navalTimeouts?: RealmNavalTimeout[];
   winner: number | null;
@@ -315,6 +328,10 @@ export interface RealmState {
 }
 
 export type RealmAction = (RealmAgentAction
+  | { type: 'set-tax-policy'; rate: import('./realm-tax').RealmTaxRate; resetCityOverrides?: boolean }
+  | { type: 'set-city-tax'; cityId: string; rate: import('./realm-tax').RealmTaxRate | null }
+  | { type: 'resolve-occupation'; id: string; choice: 'annex' | 'plunder' | 'vassalize' | 'restore'; subject?: number }
+  | { type: 'restore-vassal'; cityId: string; subject: number }
   | { type: 'answer-field-promotion'; id: string; choice: 'accept' | 'decline' }
   | { type: 'end-turn' }
   | { type: 'answer-passage'; id: string; choice: 'acknowledge' | 'withdraw' | 'ignore' | 'ultimatum' | 'refuse' | 'tolerate' | 'war' }
@@ -385,6 +402,10 @@ export interface RealmUnitMarchPlan extends RealmMarchPlan {
   journey: RealmMarchOrder;
   detaches: boolean;
   parentMovement: number | null;
+}
+
+export function realmCityKind(city: Pick<RealmCity, 'capitalSeat'>, siteType: Province['type']): Province['type'] {
+  return city.capitalSeat ? 'capital' : siteType;
 }
 
 export const realmCityYield: Record<Province['type'], readonly [number, number]> = {
