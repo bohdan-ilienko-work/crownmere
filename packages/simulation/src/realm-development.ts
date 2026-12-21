@@ -2,6 +2,10 @@ import { atlas, imperialCapitalId } from './atlas';
 import type { LandUnitKind } from './battle';
 import { realmRecruitOptions } from './realm-model';
 import type { RealmCity, RealmFaction, RealmState, RealmUnit } from './realm-model';
+import { provinceWeatherRules, realmProvinceWeatherKind } from './realm-weather';
+import type { CityWeather } from './realm-weather';
+
+export type { CityWeather } from './realm-weather';
 
 export const provinceCommodities = ['food', 'timber', 'stone', 'iron'] as const;
 export type ProvinceCommodity = typeof provinceCommodities[number];
@@ -53,8 +57,6 @@ export interface CityDevelopment {
   tradedTurn?: number;
   provision?: CityProvision;
 }
-
-export type CityWeather = 'drought' | 'rain' | 'illness' | 'storm';
 
 export interface CityProvision {
   growth: number;
@@ -203,17 +205,19 @@ export function cityPortCapacity(city: Pick<RealmCity, 'development'>): 0 | 0.5 
   return condition < 45 ? 0 : condition < 80 ? 0.5 : 1;
 }
 
-export function cityPortTradeCapacity(city: CityDevelopmentRef): number {
+export function cityPortTradeCapacity(city: CityDevelopmentRef, weather = cityProvision(city).weather ?? null): number {
   const level = cityPortLevel(city);
   const base = (level ? 15 + level * 10 : 0) + uniqueLevelFor(city, 'shipyard') * 3;
-  return base * cityPortCapacity(city) / 25;
+  const wind = weather === 'tailwind' ? provinceWeatherRules.tailwindTradeFactor : 1;
+  return base * cityPortCapacity(city) * wind / 25;
 }
 
-export function cityFoodUpkeep(city: Pick<RealmCity, 'id' | 'development' | 'garrison'>): number {
+export function cityFoodUpkeep(city: Pick<RealmCity, 'id' | 'development' | 'garrison'>, weather = cityProvision(city).weather ?? null): number {
   const { level, districts } = cityDevelopment(city);
   const otherDistricts = districtTypes.filter((district) => district !== 'walls').reduce((total, key) => total + (districts[key] ?? 0), 0);
+  const frost = weather === 'frost' ? provinceWeatherRules.frostFood : 0;
   return Math.ceil(level / 2) + (districts.walls ?? 0) + Math.floor(otherDistricts / 3)
-    + Math.floor(Math.max(0, city.garrison.length - 2) / 2);
+    + Math.floor(Math.max(0, city.garrison.length - 2) / 2) + frost;
 }
 
 type ProducingCity = Pick<RealmCity, 'id' | 'development'> & { siegeArmyId?: string | null };
@@ -523,6 +527,7 @@ export function developmentIncome(state: RealmState, faction: number) {
   let levelIncome = 0;
   let foodUse = 0;
   for (const city of holdings) {
+    const weather = realmProvinceWeatherKind(state, city);
     const { commodity, amount } = cityProduction(city);
     production[commodity] += amount;
     if (commodity !== 'food') production.food += cityHarvest(city);
@@ -532,9 +537,10 @@ export function developmentIncome(state: RealmState, faction: number) {
       const output = (bonuses[item] ?? 0) * rank;
       production[item] += city.siegeArmyId ? Math.floor(output / 2) : output;
     }
-    foodUse += cityFoodUpkeep(city);
+    foodUse += cityFoodUpkeep(city, weather ?? null);
     if (!city.siegeArmyId) levelIncome += Math.max(0, cityDevelopment(city).level - 2) * 4
       + [0, 0, 4, 9][cityMarketLevel(city)] + uniqueLevelFor(city, 'saltworks') * 3;
+    if (weather === 'flood') levelIncome -= provinceWeatherRules.floodIncome;
   }
   const largest = Math.max(holdings.length, ...state.factions.filter(({ eliminated }) => !eliminated)
     .map(({ id }) => state.cities.filter(({ owner }) => owner === id).length));

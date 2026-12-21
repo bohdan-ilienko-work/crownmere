@@ -267,6 +267,7 @@ export interface RealmPassage {
 export interface RealmState {
   /** Kept separate from authored holdings so two campaigns need not repeat their events. */
   eventSeed?: number;
+  weatherExtrasFromRound?: number;
   passages?: RealmPassage[];
   format: 1;
   mapVersion: string;

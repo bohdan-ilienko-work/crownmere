@@ -1,9 +1,88 @@
 import { expect, it } from 'vitest';
-import { atlas } from './atlas';
+import { atlas, worldContinentAt } from './atlas';
 import { declareWar } from './diplomacy';
-import { atWar, realmCanEnter } from './realm-land';
+import { atWar, distance, province, realmCanEnter } from './realm-land';
 import { chooseRealmBotAction } from './realm-ai';
 import { actRealm, createRealm } from './realm';
+import { realmCityIntel } from './realm-intel';
+import { forecastRealmMarch } from './realm-movement';
+import type { RealmState } from './realm-model';
+
+function distantLandTarget() {
+  const state = createRealm({ player: 2, opponents: [1, 3] });
+  const army = state.armies.find(({ faction }) => faction === state.turn)!;
+  const target = province('P17');
+  const concealed = province('P04');
+  for (const city of state.cities) if (worldContinentAt(province(city.id).gate)?.id === 'west') {
+    city.owner = city.id === target.id ? 2 : distance(province(city.id).gate, concealed.gate) <= 56 ? 3 : state.turn;
+  }
+  state.fleets = [];
+  state.armies = state.armies.filter(({ faction, id }) => faction !== state.turn || id === army.id);
+  state.factions.find(({ id }) => id === state.turn)!.gold = 20;
+  state.botActions = 1;
+  state.cityIntel = { [state.turn]: { [target.id]: { owner: 2, round: state.round, source: 'vision' } } };
+  state.seen[state.turn] = [];
+  expect(state.turn).toBe(1);
+  expect(declareWar(state.diplomacy, state.turn, 2).ok).toBe(true);
+  return { state, army, target, concealed };
+}
+
+it('orders a bot army beyond one turn without using the hidden owner of a closer city', () => {
+  const { state, army, target, concealed } = distantLandTarget();
+  expect(realmCityIntel(state, state.turn, target.id).owner).toBe(2);
+  expect(realmCityIntel(state, state.turn, concealed.id).status).toBe('unknown');
+  const action = { type: 'march', armyId: army.id, target: target.gate } as const;
+  expect(chooseRealmBotAction(state)).toEqual(action);
+  state.cities.find(({ id }) => id === concealed.id)!.owner = 2;
+  expect(realmCityIntel(state, state.turn, concealed.id).status).toBe('unknown');
+  expect(chooseRealmBotAction(state)).toEqual(action);
+
+  const first = actRealm(state, action);
+  expect(first.error).toBeUndefined();
+  const marching = first.state.armies.find(({ id }) => id === army.id)!;
+  expect(marching.position).not.toEqual(army.position);
+  expect(marching.marchOrder?.target).toEqual(target.gate);
+  expect(forecastRealmMarch(first.state, army.id)!.legs.length).toBeGreaterThan(1);
+
+  let next = JSON.parse(JSON.stringify(first.state)) as RealmState;
+  const firstTurn = next.turnSerial;
+  for (let attempt = 0; attempt < next.factions.length * 2 && (next.turn !== state.turn || next.turnSerial === firstTurn); attempt++) {
+    const outcome = actRealm(next, { type: 'end-turn' });
+    expect(outcome.error).toBeUndefined();
+    next = outcome.state;
+  }
+  expect(next.turn).toBe(state.turn);
+  const advanced = next.armies.find(({ id }) => id === army.id)!;
+  expect(advanced.position).not.toEqual(marching.position);
+  expect(advanced.marchOrder?.target).toEqual(target.gate);
+  expect(advanced.marchPath?.[0]).toEqual(marching.position);
+});
+
+it('keeps the assigned route with movement left and can engage at observed contact', () => {
+  const { state, army, target } = distantLandTarget();
+  const first = actRealm(state, { type: 'march', armyId: army.id, target: target.gate });
+  expect(first.error).toBeUndefined();
+  const marching = first.state.armies.find(({ id }) => id === army.id)!;
+  expect(marching.marchOrder?.target).toEqual(target.gate);
+  marching.movement = 35;
+  expect(chooseRealmBotAction(first.state).type).not.toBe('march');
+
+  const enemy = first.state.armies.find(({ faction }) => faction === 2)!;
+  first.state.cities.find(({ armyId }) => armyId === enemy.id)!.armyId = null;
+  enemy.cityId = null;
+  const [x, z] = marching.position;
+  const previous = marching.marchPath!.at(-2)!;
+  const fraction = Math.min(1, 4 / distance(previous, marching.position));
+  enemy.position = [x + (previous[0] - x) * fraction, z + (previous[1] - z) * fraction];
+  first.state.seen[state.turn] = [{ id: enemy.id, kind: 'army', owner: enemy.faction, position: enemy.position,
+    round: state.round, visible: true, strength: 120 }];
+  const action = chooseRealmBotAction(first.state);
+  expect(action).toEqual({ type: 'engage', armyId: army.id, targetId: enemy.id });
+  const contact = actRealm(first.state, action);
+  expect(contact.error).toBeUndefined();
+  expect(contact.state.pending).toBeTruthy();
+  expect(contact.state.armies.find(({ id }) => id === army.id)?.marchOrder).toBeUndefined();
+});
 
 it('scouts a reachable frontier even after every neutral city has been claimed', () => {
   const state = createRealm({ player: 2 });

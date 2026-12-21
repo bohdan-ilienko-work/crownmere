@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
-import type { ComponentProps } from "react";
-import { cityWeatherNames, provinceWeather, HERO_TRAITS, immediateProvinceEffects, LAND_UNITS, realmProvinceEventChoices, realmProvinceEventEffects, realmVisibleLog } from "@crownmere/simulation";
+import { HERO_TRAITS, immediateProvinceEffects, LAND_UNITS, realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceWeatherList,
+  realmVisibleLog } from "@crownmere/simulation";
 import type { HeroTrait, RealmLogEntry, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { UnitPortrait } from "./UnitPortrait";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
 import type { RealmSession } from "./useRealm";
+import { CampaignArtwork, chronicleArtwork, provinceArtwork } from "./CampaignArtwork";
 import "./chronicle.css";
 
 const filters = [
@@ -13,38 +14,40 @@ const filters = [
   ["army", "Войска"], ["naval", "Флот и торговля"], ["income", "Казна"],
 ] as const;
 type Filter = (typeof filters)[number][0];
-type EntryStyle = { filter?: Exclude<Filter, "all">; label: string; icon: ComponentProps<typeof Icon>["name"] };
+type EntryStyle = { filter?: Exclude<Filter, "all">; label: string };
 
 const entryStyles: Partial<Record<string, EntryStyle>> = {
-  income: { filter: "income", label: "Казна", icon: "coin" },
-  march: { filter: "army", label: "Марш", icon: "boot" },
-  recruit: { filter: "army", label: "Набор", icon: "sword" },
-  refill: { filter: "army", label: "Пополнение", icon: "guard" },
-  disband: { filter: "army", label: "Роспуск", icon: "flag" },
-  promotion: { filter: "army", label: "Повышение", icon: "guard" },
-  battle: { filter: "battle", label: "Битва", icon: "sword" },
-  siege: { filter: "battle", label: "Осада", icon: "gate" },
-  capture: { filter: "battle", label: "Захват", icon: "flag" },
-  elimination: { filter: "battle", label: "Падение державы", icon: "flag" },
-  streak: { filter: "battle", label: "Удержание столицы", icon: "guard" },
-  victory: { filter: "battle", label: "Победа", icon: "flag" },
-  diplomacy: { filter: "diplomacy", label: "Дипломатия", icon: "flag" },
-  naval: { filter: "naval", label: "Флот и торговля", icon: "flag" },
-  trade: { filter: "naval", label: "Торговля", icon: "coin" },
-  construction: { filter: "city", label: "Строительство", icon: "city" },
-  event: { filter: "city", label: "Событие в провинции", icon: "city" },
+  income: { filter: "income", label: "Казна" },
+  march: { filter: "army", label: "Марш" },
+  recruit: { filter: "army", label: "Набор" },
+  refill: { filter: "army", label: "Пополнение" },
+  disband: { filter: "army", label: "Роспуск" },
+  promotion: { filter: "army", label: "Повышение" },
+  battle: { filter: "battle", label: "Битва" },
+  siege: { filter: "battle", label: "Осада" },
+  capture: { filter: "battle", label: "Захват" },
+  elimination: { filter: "battle", label: "Падение державы" },
+  streak: { filter: "battle", label: "Удержание столицы" },
+  victory: { filter: "battle", label: "Победа" },
+  diplomacy: { filter: "diplomacy", label: "Дипломатия" },
+  naval: { filter: "naval", label: "Флот и торговля" },
+  trade: { filter: "naval", label: "Торговля" },
+  construction: { filter: "city", label: "Строительство" },
+  event: { filter: "city", label: "Событие в провинции" },
 };
 const pageSize = 24;
 const turnForm = new Intl.PluralRules("ru");
 const turnNames = { one: "ход", few: "хода", many: "ходов", other: "хода", zero: "ходов", two: "хода" };
 const turnSpan = (turns: number) => `${turns} ${turnNames[turnForm.select(turns)]}`;
+const roundSpan = (rounds: number) => `${rounds} ${rounds === 1 ? "раунд" : "раунда"}`;
 const searchable = (text: string) => text.toLocaleLowerCase("ru").replaceAll("ё", "е");
 
 function describe(entry: RealmLogEntry): EntryStyle {
+  if (entry.eventKind?.startsWith("weather-")) return { filter: "city", label: "Погода" };
   if ((entry.type === "turn" || entry.type === "income") && entry.text.includes(" · ") && !entry.text.startsWith("Начался ход")) {
-    return { filter: "city", label: "Провинции", icon: "city" };
+    return { filter: "city", label: "Провинции" };
   }
-  return entryStyles[entry.type] ?? { label: "Ход кампании", icon: "book" };
+  return entryStyles[entry.type] ?? { label: "Ход кампании" };
 }
 
 const traitDescriptions: Record<HeroTrait, string> = {
@@ -96,28 +99,31 @@ function DecisionDialog({ choice, realm, session, close, answered }: {
     <Button disabled={!canAnswer} onClick={() => answer("decline")}>Отказаться</Button>
     <Button onClick={close}>Решить позже</Button>
   </div>}>
-    <article className="chronicle-detail chronicle-decision">
-      <p className="chronicle-detail-meta"><Crest id={choice.data.faction} /> {provinceName(choice.data.cityId)}
-        {promotion ? ` · Раунд ${promotion.round}` : ""}</p>
-      {province && <>
-        <p>{province.description}</p>
-        {province.effects.length > 0 && <ul className="chronicle-effects">{province.effects.map((effect, index) =>
-          <li key={`${effect.kind}/${index}`}>{effect.label}{immediateProvinceEffects.includes(effect.kind) && <small>Сразу</small>}</li>)}</ul>}
-        {province.turns > 0 && province.effects.some(({ kind }) => !immediateProvinceEffects.includes(kind))
-          && <p className="chronicle-detail-note">Временные эффекты начнутся со следующего собственного хода и продлятся {turnSpan(province.turns)}.</p>}
-      </>}
-      {promotion && <>
-        <div className="chronicle-promotion"><UnitPortrait kind={promotion.kind} faction={promotion.faction} />
-          <div><h3>{promotion.name}</h3><span>{LAND_UNITS[promotion.kind].name} · 3 ед. опыта полководца</span></div>
-        </div>
-        <p>Возглавит свою армию и сразу сможет выучить первый навык.</p>
-        <p><strong>{HERO_TRAITS[promotion.trait]}</strong> · {traitDescriptions[promotion.trait]}</p>
-      </>}
-      <p className="chronicle-price"><Icon name="coin" /> {price ? `${price} золота` : "Без расхода золота"}
-        {price > 0 && <small>В казне {gold}</small>}</p>
-      {canAnswer && (province?.reason || cannotPay) && <p className="chronicle-detail-note">{province?.reason ?? "В казне не хватает золота."}</p>}
-      {!canAnswer && <p className="chronicle-detail-note">Решение доступно в ваш ход.</p>}
-      {session.notice && <p className="chronicle-detail-note" role="status">{session.notice}</p>}
+    <article className="chronicle-decision campaign-artwork-layout">
+      <CampaignArtwork scene={promotion ? "commander" : provinceArtwork(province?.kind)} variant="panel" />
+      <div className="chronicle-detail">
+        <p className="chronicle-detail-meta"><Crest id={choice.data.faction} /> {provinceName(choice.data.cityId)}
+          {promotion ? ` · Раунд ${promotion.round}` : ""}</p>
+        {province && <>
+          <p>{province.description}</p>
+          {province.effects.length > 0 && <ul className="chronicle-effects">{province.effects.map((effect, index) =>
+            <li key={`${effect.kind}/${index}`}>{effect.label}{immediateProvinceEffects.includes(effect.kind) && <small>Сразу</small>}</li>)}</ul>}
+          {province.turns > 0 && province.effects.some(({ kind }) => !immediateProvinceEffects.includes(kind))
+            && <p className="chronicle-detail-note">Временные эффекты начнутся со следующего собственного хода и продлятся {turnSpan(province.turns)}.</p>}
+        </>}
+        {promotion && <>
+          <div className="chronicle-promotion"><UnitPortrait kind={promotion.kind} faction={promotion.faction} />
+            <div><h3>{promotion.name}</h3><span>{LAND_UNITS[promotion.kind].name} · 3 ед. опыта полководца</span></div>
+          </div>
+          <p>Возглавит свою армию и сразу сможет выучить первый навык.</p>
+          <p><strong>{HERO_TRAITS[promotion.trait]}</strong> · {traitDescriptions[promotion.trait]}</p>
+        </>}
+        <p className="chronicle-price"><Icon name="coin" /> {price ? `${price} золота` : "Без расхода золота"}
+          {price > 0 && <small>В казне {gold}</small>}</p>
+        {canAnswer && (province?.reason || cannotPay) && <p className="chronicle-detail-note">{province?.reason ?? "В казне не хватает золота."}</p>}
+        {!canAnswer && <p className="chronicle-detail-note">Решение доступно в ваш ход.</p>}
+        {session.notice && <p className="chronicle-detail-note" role="status">{session.notice}</p>}
+      </div>
     </article>
   </Dialog>;
 }
@@ -140,12 +146,7 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
   const [decisionKey, setDecisionKey] = useState<string>();
   const choices = campaignDecisions(realm);
   const effects = realmProvinceEventEffects(realm, realm.player);
-  const weather = realm.cities.flatMap(city => {
-    const current = city.development?.provision?.weather;
-    if (city.owner !== realm.player || !current) return [];
-    const through = current === "drought" && provinceWeather(city.id, realm.round + 1, realm.eventSeed) === "drought";
-    return [{ cityId: city.id, title: cityWeatherNames[current], duration: through ? 2 : 1 }];
-  });
+  const weather = realmProvinceWeatherList(realm);
   const ownTurn = realm.factions.find(({ id }) => id === realm.player)?.turns ?? 0;
   const decision = choices.find(({ key }) => key === decisionKey);
   const news = useMemo(() => realmVisibleLog(realm, realm.player).reverse().map((entry) => ({ entry, style: describe(entry) })), [realm]);
@@ -163,18 +164,21 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
           <h3>Требуют решения</h3>
           <ul>{choices.map((choice) => <li key={choice.key}>
             <button type="button" className="chronicle-entry" onClick={() => setDecisionKey(choice.key)}>
-              <span className="chronicle-entry-icon"><Icon name={choice.topic === "promotion" ? "guard" : "city"} /></span>
+              <CampaignArtwork scene={choice.topic === "promotion" ? "commander" : provinceArtwork(choice.data.kind)} variant="thumb" />
               <span><strong>{decisionTitle(choice)}</strong><small>{decisionContext(choice)}</small></span><Icon name="arrow" />
             </button>
           </li>)}</ul>
         </section>}
         {effects.length + weather.length > 0 && <details className="chronicle-active">
           <summary><Icon name="city" /> <strong>Действующие эффекты</strong><small>{effects.length + weather.length}</small></summary>
-          <ul>{weather.map(item => <li key={item.cityId}>
+          <ul>{weather.map(item => <li key={`weather/${item.cityId}`} className="chronicle-illustrated-effect">
+            <CampaignArtwork scene={provinceArtwork(item.kind)} variant="thumb" />
             <header><strong>{item.title}</strong><small>{provinceName(item.cityId)}</small></header>
-            <p className="chronicle-effect-turns">Осталось {turnSpan(item.duration)}</p>
+            <p>{item.description}</p>
+            <p className="chronicle-effect-turns">Осталось {roundSpan(item.remaining)} · До раунда {item.throughRound} включительно</p>
           </li>)}
-          {effects.map((effect) => <li key={effect.id}>
+          {effects.map((effect) => <li key={effect.id} className="chronicle-illustrated-effect">
+            <CampaignArtwork scene={provinceArtwork(effect.kind)} variant="thumb" />
             <header><strong>{effect.title}</strong><small>{provinceName(effect.cityId)}</small></header>
             <p>{effect.effects.map(({ label }) => label).join(" · ")}</p>
             <p className="chronicle-effect-turns">{effect.startsTurn > ownTurn
@@ -192,7 +196,7 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
         {entries.length ? <ol className="chronicle-list" aria-label="События кампании">{entries.map(({ entry, style }, index) => <li key={entry.sequence}>
           {(index === 0 || entries[index - 1].entry.round !== entry.round) && <h3 className="chronicle-round">Раунд {entry.round}</h3>}
           <button type="button" className="chronicle-entry" data-category={style.filter} onClick={() => setEntryId(entry.sequence)}>
-            <span className="chronicle-entry-icon"><Icon name={style.icon} /></span>
+            <CampaignArtwork scene={chronicleArtwork(entry)} variant="thumb" />
             <span><small>{style.label}{entry.faction === null ? "" : ` · ${factionName(entry.faction)}`}</small><strong>{entry.text}</strong></span>
             <Icon name="arrow" />
           </button>
@@ -201,12 +205,15 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
       </div>
     </Dialog>
     {selected && <Dialog title={selected.style.label} onClose={() => setEntryId(undefined)}>
-      <article className="chronicle-detail">
-        <p className="chronicle-detail-meta"><Crest id={selected.entry.faction} /> Раунд {selected.entry.round}
-          {selected.entry.faction === null ? "" : ` · ${factionName(selected.entry.faction)}`}
-          {selected.entry.provinceId ? ` · ${provinceName(selected.entry.provinceId)}` : ""}</p>
-        <p className="chronicle-detail-lead">{selected.entry.text}</p>
-        {selected.entry.details && <p className="chronicle-detail-copy">{selected.entry.details}</p>}
+      <article className="campaign-artwork-layout">
+        <CampaignArtwork scene={chronicleArtwork(selected.entry)} variant="panel" />
+        <div className="chronicle-detail">
+          <p className="chronicle-detail-meta"><Crest id={selected.entry.faction} /> Раунд {selected.entry.round}
+            {selected.entry.faction === null ? "" : ` · ${factionName(selected.entry.faction)}`}
+            {selected.entry.provinceId ? ` · ${provinceName(selected.entry.provinceId)}` : ""}</p>
+          <p className="chronicle-detail-lead">{selected.entry.text}</p>
+          {selected.entry.details && <p className="chronicle-detail-copy">{selected.entry.details}</p>}
+        </div>
       </article>
     </Dialog>}
     {decision && <DecisionDialog key={decision.key} choice={decision} realm={realm} session={session}

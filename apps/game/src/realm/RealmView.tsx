@@ -19,6 +19,7 @@ import { battleFaction, CombatView, friendlyBattleWaves, remainingTime } from ".
 import type { Combat, CombatLocation } from "./CombatView";
 import { Commander, Council, IncomingCouncil } from "./Council";
 import { PassageDecision, TradeRoutes, routeDistance } from "./CampaignRoutes";
+import { CampaignArtwork } from "./CampaignArtwork";
 import { Chronicle, EventDecision } from "./Chronicle";
 import { CampaignOpening } from "./CampaignOpening";
 import { ForeignRelations } from "./ForeignRelations";
@@ -1039,7 +1040,8 @@ export function RealmView({ realm, session, settings, toggle }: {
     {activeOverlay?.kind === "journal" && <Chronicle realm={realm} session={session} close={() => setOverlay(null)}
       replay={lastBattle ? () => { setOverlay(null); setReplayOpen(true); } : undefined} />}
     {activeOverlay?.kind === "menu" && <Dialog title="Коронный плёс" onClose={() => setOverlay(null)}>
-      <div className="action-stack"><Button primary onClick={() => setOverlay(null)}>Продолжить</Button>
+      <CampaignArtwork scene="kingdom" />
+      <div className="campaign-menu-actions"><Button primary onClick={() => setOverlay(null)}>Продолжить</Button>
       <Button onClick={() => toggleForces("army", menuButton.current)}>Ваши войска</Button>
       {!realm.tutorial && <Button onClick={() => setOverlay({ kind: "agents" })}>Агентура</Button>}
       <Button onClick={() => setOverlay({ kind: "settings" })}>Настройки</Button><Button onClick={() => setOverlay({ kind: "help" })}>Справочник</Button>

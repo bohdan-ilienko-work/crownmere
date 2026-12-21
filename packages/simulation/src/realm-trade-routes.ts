@@ -15,6 +15,7 @@ import { realmArmyOnLand, realmCityYield } from './realm-model';
 import type { RealmLedger, RealmState } from './realm-model';
 import { realmPassageLocked } from './realm-passage';
 import { noteRealm, realmPorts } from './realm-turn';
+import { realmProvinceWeatherKind } from './realm-weather';
 
 export const tradeInterceptRange = { land: 8, sea: 12 } as const;
 export const tradeInterceptTributeShare = 0.25;
@@ -125,18 +126,19 @@ function landRoutePaths(from: string, graph: Map<string, RoadEdge[]>, pass: (edg
 
 function landTradeRoutes(state: RealmState, faction?: number): ActiveRoute[] {
   const owners = new Map(state.cities.map(({ id, owner }) => [id, owner]));
-  const sieged = new Set(state.cities.filter(({ siegeArmyId }) => siegeArmyId).map(({ id }) => id));
+  const closed = new Set(state.cities.filter((city) => city.siegeArmyId || realmProvinceWeatherKind(state, city) === 'flood')
+    .map(({ id }) => id));
   const graph = tradeRoadGraph();
   return state.cities.flatMap((city) => {
     const { id, owner } = city;
     const site = sites.get(id);
-    if (!site || !owner || (faction !== undefined && faction !== owner) || sieged.has(id)) return [];
-    const hubs = state.cities.filter((item) => item.id !== id && item.owner === owner && !sieged.has(item.id)
+    if (!site || !owner || (faction !== undefined && faction !== owner) || closed.has(id)) return [];
+    const hubs = state.cities.filter((item) => item.id !== id && item.owner === owner && !closed.has(item.id)
       && rank[sites.get(item.id)!.type] > rank[site.type] && sites.get(item.id)?.landmassId === site.landmassId);
     if (!hubs.length) return [];
     const pass = ({ territories }: RoadEdge) => territories.every((region) => {
       const other = owners.get(region) ?? null;
-      return !sieged.has(region) && (!other || other === owner || diplomaticStatus(state.diplomacy, owner, other) !== 'war'
+      return !closed.has(region) && (!other || other === owner || diplomaticStatus(state.diplomacy, owner, other) !== 'war'
         && canEnterLand(state.diplomacy, owner, other));
     });
     const { costs, path } = landRoutePaths(id, graph, pass);

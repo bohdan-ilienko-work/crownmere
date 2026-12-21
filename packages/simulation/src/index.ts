@@ -36,3 +36,5 @@ export { realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceEffe
 export type { RealmProvinceEventChoice, RealmProvinceEventEffect } from "./realm-events";
 export type { RealmProvinceEffect, RealmProvinceEffectKind } from "./realm-event-catalog";
 export { immediateProvinceEffects } from "./realm-event-catalog";
+export { cityWeatherDescriptions, realmProvinceWeatherList, realmProvinceWeatherStatus } from "./realm-weather";
+export type { RealmProvinceWeatherStatus } from "./realm-weather";

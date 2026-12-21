@@ -303,6 +303,80 @@ function routeToNode(previous: Int32Array, node: number, pointFor: (id: number) 
   return path.reverse()
 }
 
+/** Checks many deployment points against a fixed destination using the same movement grid.
+ * Call with a fixed set of walls and gate states for the lifetime of the check. */
+export function battleReachability(state: BattleState, target: BattlePoint, terrain: BattleTerrain, clearance = 2) {
+  if (!Number.isFinite(battleTravelCost(state, target, terrain))) return () => false
+  const { columns, rows, edges } = terrainGrid(state, terrain, clearance)
+  const size = columns * rows
+  const localRadius = GRID_SIZE * Math.SQRT2 + EPSILON
+  const reachable = new Uint8Array(size)
+  const frontier: number[] = []
+  let head = 0
+
+  const pointFor = (id: number): BattlePoint => [id % columns * GRID_SIZE, Math.floor(id / columns) * GRID_SIZE]
+  function nearbyNodes(point: BattlePoint, connects: (id: number, gridPoint: BattlePoint) => void) {
+    const startX = Math.floor(point[0] / GRID_SIZE)
+    const startZ = Math.floor(point[1] / GRID_SIZE)
+    for (let z = Math.max(0, startZ - 1); z < Math.min(rows, startZ + 3); z++) {
+      for (let x = Math.max(0, startX - 1); x < Math.min(columns, startX + 3); x++) {
+        const id = z * columns + x
+        const gridPoint = pointFor(id)
+        if (distance(point, gridPoint) <= localRadius) connects(id, gridPoint)
+      }
+    }
+  }
+
+  nearbyNodes(target, (id, point) => {
+    if (Number.isFinite(battleTravelCost(state, point, terrain))
+      && Number.isFinite(segmentCost(state, point, target, terrain, clearance))) {
+      reachable[id] = 1
+      frontier.push(id)
+    }
+  })
+
+  return (start: BattlePoint): boolean => {
+    if (Number.isFinite(segmentCost(state, start, target, terrain, clearance))) return true
+    const entries = new Set<number>()
+    nearbyNodes(start, (id, point) => {
+      if (Number.isFinite(segmentCost(state, start, point, terrain, clearance))) entries.add(id)
+    })
+    if (!entries.size) return false
+    for (const id of entries) if (reachable[id]) return true
+
+    // Expand from the destination only as far as the queried entries. Later
+    // queries reuse every visited grid point, including failed searches.
+    while (head < frontier.length) {
+      const current = frontier[head++]
+      const point = pointFor(current)
+      let found = false
+      for (const [dx, dz] of neighbors) {
+        const x = current % columns + dx
+        const z = Math.floor(current / columns) + dz
+        if (x < 0 || x >= columns || z < 0 || z >= rows) continue
+        const next = z * columns + x
+        if (reachable[next]) continue
+        const edge = Math.min(current, next) * size + Math.max(current, next)
+        // The path search treats its grid edges as undirected. Test both
+        // endpoints here before adding a node to that same grid.
+        const candidate = pointFor(next)
+        if (!Number.isFinite(battleTravelCost(state, candidate, terrain))) continue
+        let cost = edges.get(edge)
+        if (cost === undefined) {
+          cost = segmentCost(state, candidate, point, terrain, clearance)
+          edges.set(edge, cost)
+        }
+        if (!Number.isFinite(cost)) continue
+        reachable[next] = 1
+        frontier.push(next)
+        if (entries.has(next)) found = true
+      }
+      if (found) return true
+    }
+    return false
+  }
+}
+
 export function findBattleRoute(state: BattleState, start: BattlePoint, target: BattlePoint, terrain?: BattleTerrain, clearance = 2): BattlePoint[] | null {
   if (!Number.isFinite(battleTravelCost(state, target, terrain))) return null
   const straight = segmentCost(state, start, target, terrain, clearance)

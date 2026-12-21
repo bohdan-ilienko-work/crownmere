@@ -508,6 +508,7 @@ const riverStrips = [
   })),
   ...riverMouths.flatMap(({ channels }) => channels.map(({ ring }) => ({ points: ring, contains: polygon(ring), value: Infinity }))),
 ];
+const indexedRivers = indexRegions(riverStrips);
 const streamStrips = landscape.streams.map(({ centerline, width }) => ({
   points: centerline, margin: width / 2, contains: strip(centerline, width), value: Infinity,
 }));
@@ -588,13 +589,15 @@ export function portLandingPoint(city: Province): Point | undefined {
   }
 }
 
+const provincesByLandmass = new Map(worldLandmasses.map(({ id }) =>
+  [id, atlas.provinces.filter(province => province.landmassId === id)] as const));
+
 export function provinceAt(point: Point): Province | undefined {
   const continent = worldContinentAt(point);
-  if (!continent || riverStrips.some((river) => river.contains(point))) return undefined;
+  if (!continent || indexedRivers(point).some((river) => river.contains(point))) return undefined;
   let closest: Province | undefined;
   let best = Infinity;
-  for (const city of atlas.provinces) {
-    if (city.landmassId !== continent.id) continue;
+  for (const city of provincesByLandmass.get(continent.id) ?? []) {
     const distanceSquared = (city.gate[0] - point[0]) ** 2 + (city.gate[1] - point[1]) ** 2;
     if (distanceSquared < best || (distanceSquared === best && closest && city.id < closest.id)) {
       best = distanceSquared;
@@ -736,10 +739,27 @@ export function findLandRoute(start: Point, target: Point, options: TerrainOptio
 }
 
 export function findTerrainRoute(start: Point, target: Point, options: TerrainRouteOptions): LandRoute | null {
+  return findTerrainRouteToAny(start, [target], options);
+}
+
+/** Finds an approach to a group of nearby endpoints with a single terrain search. */
+export function findTerrainRouteToAny(start: Point, targets: readonly Point[], options: TerrainRouteOptions): LandRoute | null {
   const window = options.window ?? worldWindow;
-  if (!inWindow(start, window) || !inWindow(target, window) || !Number.isFinite(options.costAt(start)) || !Number.isFinite(options.costAt(target))) return null;
-  const directCost = segmentCost(start, target, options);
-  if (directCost <= distance(start, target) * options.minCost + tolerance) return makeRoute([start, target], options);
+  if (!inWindow(start, window) || !Number.isFinite(options.costAt(start))) return null;
+  const destinations = targets.filter(target => inWindow(target, window) && Number.isFinite(options.costAt(target)));
+  if (!destinations.length) return null;
+  let bestCost = Infinity;
+  let bestTarget: Point | undefined;
+  let lowerBound = Infinity;
+  for (const target of destinations) {
+    lowerBound = Math.min(lowerBound, distance(start, target) * options.minCost);
+    const cost = segmentCost(start, target, options);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestTarget = target;
+    }
+  }
+  if (bestTarget && bestCost <= lowerBound + tolerance) return makeRoute([start, bestTarget], options);
 
   const { origin, size } = window;
   const gridStep = options.gridStep ?? 2;
@@ -760,27 +780,42 @@ export function findTerrainRoute(start: Point, target: Point, options: TerrainRo
   };
 
   const entryId = columns * rows;
-  const exitId = entryId + 1;
-  const costs = new Float64Array(exitId + 1).fill(Infinity);
-  const parents = new Int32Array(exitId + 1).fill(-1);
+  const costs = new Float64Array(entryId + 1).fill(Infinity);
+  const parents = new Int32Array(entryId).fill(-1);
   const queue = new RouteQueue();
-  const exitNeighbors = new Set(nearby(target, 1));
-  const heuristic = (point: Point) => options.minCost * distance(point, target);
+  const exitNeighbors = new Map<number, Point[]>();
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const target of destinations) {
+    minX = Math.min(minX, target[0]); maxX = Math.max(maxX, target[0]);
+    minZ = Math.min(minZ, target[1]); maxZ = Math.max(maxZ, target[1]);
+    for (const id of nearby(target, 1)) {
+      const nearbyTargets = exitNeighbors.get(id);
+      if (nearbyTargets) nearbyTargets.push(target);
+      else exitNeighbors.set(id, [target]);
+    }
+  }
+  const heuristic = ([x, z]: Point) => options.minCost
+    * Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ));
+  let bestNode = entryId;
   costs[entryId] = 0;
-  costs[exitId] = directCost;
-  if (Number.isFinite(directCost)) parents[exitId] = entryId;
   queue.push({ id: entryId, cost: 0, estimate: heuristic(start) });
 
   for (let node = queue.pop(); node; node = queue.pop()) {
-    if (node.id === exitId || node.estimate >= costs[exitId] - tolerance) break;
+    if (node.estimate >= bestCost - tolerance) break;
     if (node.cost > costs[node.id]) continue;
     const point = node.id === entryId ? start : gridPoint(node.id);
-    const neighbors = nearby(point, 1);
-    if (exitNeighbors.has(node.id)) neighbors.push(exitId);
-    for (const neighbor of neighbors) {
+    for (const target of exitNeighbors.get(node.id) ?? []) {
+      const cost = node.cost + segmentCost(point, target, options);
+      if (cost >= bestCost - tolerance) continue;
+      bestCost = cost;
+      bestTarget = target;
+      bestNode = node.id;
+    }
+    for (const neighbor of nearby(point, 1)) {
       if (neighbor === node.id) continue;
-      const destination = neighbor === exitId ? target : gridPoint(neighbor);
-      if (!Number.isFinite(options.costAt(destination))) continue;
+      const destination = gridPoint(neighbor);
+      const leastCost = node.cost + options.minCost * distance(point, destination);
+      if (leastCost >= costs[neighbor] - tolerance || !Number.isFinite(options.costAt(destination))) continue;
       const cost = node.cost + segmentCost(point, destination, options);
       if (cost >= costs[neighbor] - tolerance) continue;
       costs[neighbor] = cost;
@@ -789,9 +824,9 @@ export function findTerrainRoute(start: Point, target: Point, options: TerrainRo
     }
   }
 
-  if (parents[exitId] < 0) return null;
-  const path = [target];
-  for (let node = parents[exitId]; node !== entryId; node = parents[node]) path.push(gridPoint(node));
+  if (!bestTarget) return null;
+  const path = [bestTarget];
+  for (let node = bestNode; node !== entryId; node = parents[node]) path.push(gridPoint(node));
   path.push(start);
   path.reverse();
   return makeRoute(reduceWaypoints(path, options), options);

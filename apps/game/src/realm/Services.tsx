@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   atlas, cityDevelopment, cityFoodUpkeep, cityFortification, cityHarvest,
   cityPortCapacity, cityPortCondition, cityPortLevel, cityUniqueDistrict, cityProduction, cityProjectName, cityProjectRank, cityProjectResultLabel, cityProvision,
-  cityWeatherNames, commodityNames, districtTypes, fleetDockedAt,
+  commodityNames, districtTypes, fleetDockedAt, realmProvinceWeatherStatus,
   heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, provinceAt, provinceCommodities, provinceStock, realmRecruitOptions, realmTransferQuote,
   realmCityConstruction, realmConstructionQuote, settlementWallMaterial, settlementWallNames,
 } from "@crownmere/simulation";
@@ -79,6 +79,7 @@ function ConstructionServices({ city, realm, owner, session }: {
   const fort = cityFortification(city);
   const outerWall = settlementWallMaterial(city.id, development.level, development.districts.walls ?? 0, "outer");
   const provision = cityProvision(city);
+  const weather = realmProvinceWeatherStatus(realm, city.id);
   const dock = atlas.provinces.find(({ id }) => id === city.id)?.dock;
   const projects = [...cityProjects];
   const removal = ([...districtTypes, "unique", "market"] as const).map((district) => ({ kind: "demolish", district } as const))
@@ -96,7 +97,7 @@ function ConstructionServices({ city, realm, owner, session }: {
     <dl className="realm-data compact">
       <div><dt>Город и цитадель</dt><dd>{development.level} / 6</dd></div>
       <div><dt>{production.landmark}</dt><dd>+{production.amount} · {commodityNames[production.commodity]}</dd></div>
-      <div><dt>Еда за ход</dt><dd>+{cityHarvest(city)} урожай · −{cityFoodUpkeep(city)} расход</dd></div>
+      <div><dt>Еда за ход</dt><dd>+{cityHarvest(city)} урожай · −{cityFoodUpkeep(city, weather?.kind ?? null)} расход</dd></div>
       <div><dt>Орошение</dt><dd>{provision.irrigation} / 2</dd></div>
       <div><dt>Рост до нового уровня</dt><dd>{development.level === 6 ? "Максимальный уровень"
         : <><progress aria-label="Рост города" value={provision.growth} max={100} /> {provision.growth}%</>}</dd></div>
@@ -112,7 +113,7 @@ function ConstructionServices({ city, realm, owner, session }: {
         <small>{unitExperienceLabel(unit.battles).detail}</small>
       </li>)}</ul>
     </details>}
-    {provision.weather && <p>{cityWeatherNames[provision.weather]}.</p>}
+    {weather && <p><strong>{weather.title}</strong> · До раунда {weather.throughRound} включительно. {weather.description}</p>}
     {provision.hunger > 0 && <p role="status">Голод. Нужны запасы продовольствия.</p>}
     </>}
     {section === "build" && owner && <p className="work-supplies"><b>{owner.gold} зол.</b> · {supplyLine(provinceStock(owner))}</p>}

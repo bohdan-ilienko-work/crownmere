@@ -2,7 +2,7 @@ import { atlas, battleWindow, cityCourtyard, findLandRoute, findTerrainRoute, la
 import type { LandRoute, Point, Province } from './atlas';
 import { BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, createBattle, landUnitCanFight, LAND_UNITS } from './battle';
 import type { BattleReinforcement, BattleSpec, BattleTerrain, BattleUnitSpec } from './battle';
-import { BATTLE_FRONT_GATE, findBattleRoute, insideBattleCourt } from './battle-navigation';
+import { BATTLE_FRONT_GATE, battleReachability, insideBattleCourt } from './battle-navigation';
 import { footprintFits } from './battle-placement';
 import { canEnterLand, diplomaticStatus, getDiplomaticPair, treatyPartner } from './diplomacy';
 import { heroBattleEffects, heroForGroup } from './heroes';
@@ -310,7 +310,7 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
       }
     }
   }
-  const connected = approachState && gate ? (point: Point) => Boolean(findBattleRoute(approachState, point, gate.courtyard, terrain)) : undefined;
+  const connected = approachState && gate ? battleReachability(approachState, gate.courtyard, terrain) : undefined;
   const legal = (point: Point) => Number.isFinite(terrain.costAt(point)) && (!walls?.length || !approachState ||
     (insideBattleCourt(approachState, point) === inside && walls.every((wall) => wallSegmentDistance(point, wall.from, wall.to) >= 0.6)));
   const hero = own && heroForGroup(state.heroes, own.id);
@@ -387,6 +387,7 @@ function reinforcementEntries(encounter: RealmLandEncounter, source: Point, coun
   // Both sides must be able to reach the fighting outside the walls, even
   // when the besieged city's only defenders are inside the citadel.
   const target = battle.units.find(({ side }) => side === 'attacker')!.position;
+  const connected = battleReachability(scene, target, terrain);
   const legal = (p: Point) => p[0] > 0 && p[1] > 0 && p[0] < width && p[1] < height
     && Number.isFinite(terrain.costAt(p)) && (!battle.gate || !insideBattleCourt(scene, p));
   const result: Point[] = [];
@@ -408,7 +409,7 @@ function reinforcementEntries(encounter: RealmLandEncounter, source: Point, coun
     if (occupied.some((other) => distance(p, other) < 14) || result.some((other) => distance(p, other) < 14)
       || !footprintFits(p, 4, legal)) continue;
     const adjacent = result.some((other) => distance(p, other) < 26 && directLegal(p, other, (q) => footprintFits(q, 2, legal), 1));
-    if (!adjacent && !findBattleRoute(scene, p, target, terrain)) continue;
+    if (!adjacent && !connected(p)) continue;
     result.push(p);
     if (result.length === count) break;
   }

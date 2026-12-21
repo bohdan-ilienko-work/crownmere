@@ -1,4 +1,4 @@
-import { atlas, findTerrainRoute, limitRoute, waterCost } from './atlas';
+import { atlas, findTerrainRouteToAny, limitRoute, waterCost } from './atlas';
 import type { BattleWindow, LandRoute, Point } from './atlas';
 import type { RealmMarchOrder } from './realm-model';
 import { add, direction, distance, dot, scale, subtract } from './battle-navigation';
@@ -97,9 +97,13 @@ export function waterLineCost(from: Point, to: Point, options: WaterRouteOptions
 }
 
 export function findWaterRoute(start: Point, target: Point, options: WaterRouteOptions = {}): LandRoute | null {
-  if (options.blocked?.some((point) => distance(target, point) < FLEET_CONTACT_RANGE - EPSILON)) return null;
-  if (!options.allowExit && options.blocked?.some((point) => distance(start, point) < FLEET_CONTACT_RANGE - EPSILON)) return null;
-  return findTerrainRoute(start, target, {
+  return routeToWaterPoints(start, [target], options);
+}
+
+function routeToWaterPoints(start: Point, targets: readonly Point[], options: WaterRouteOptions): LandRoute | null {
+  const blocked = (target: Point) => options.blocked?.some(point => distance(target, point) < FLEET_CONTACT_RANGE - EPSILON);
+  if (!options.allowExit && blocked(start)) return null;
+  return findTerrainRouteToAny(start, targets.filter(target => !blocked(target)), {
     window: options.window,
     costAt: waterCost,
     minCost: 1,
@@ -153,15 +157,10 @@ export function planFleetApproach(fleet: Fleet, target: Point, options: WaterRou
   const turns = [0];
   for (let angle = 5; angle < 180; angle += 5) turns.push(angle, -angle);
   turns.push(180);
-  let best: LandRoute | null = null;
-  for (const turn of turns) {
-    const point = add(target, scale(rotate(axis, turn), FLEET_CONTACT_RANGE));
-    if (best && distance(fleet.position, point) >= best.cost - EPSILON) break;
-    if (unavailableStop(point, options) || !Number.isFinite(waterLineCost(point, target))) continue;
-    const route = findWaterRoute(fleet.position, point, { ...options, allowExit: true });
-    if (route && (!best || route.cost < best.cost - EPSILON)) best = route;
-  }
-  return best ? clipFleetRoute(fleet, best, options) : null;
+  const destinations = turns.map(turn => add(target, scale(rotate(axis, turn), FLEET_CONTACT_RANGE)))
+    .filter(point => !unavailableStop(point, options) && Number.isFinite(waterLineCost(point, target)));
+  const route = routeToWaterPoints(fleet.position, destinations, { ...options, allowExit: true });
+  return route ? clipFleetRoute(fleet, route, options) : null;
 }
 
 function* legalFleetRetreats(fleet: Fleet, opponentPosition: Point, options: WaterRouteOptions): Generator<Point, void> {

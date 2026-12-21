@@ -63,7 +63,7 @@
   display: grid;
   width: 100%;
   min-height: 48px;
-  grid-template-columns: 31px minmax(0, 1fr) 16px;
+  grid-template-columns: 48px minmax(0, 1fr) 16px;
   align-items: center;
   gap: 8px;
   margin: 0;
@@ -79,19 +79,7 @@
 }
 .chronicle-list li:nth-child(even) .chronicle-entry { background: #28231d; }
 .chronicle-entry:hover, .chronicle-list li:nth-child(even) .chronicle-entry:hover { background: #403226; }
-.chronicle-entry-icon {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  aspect-ratio: 1;
-  border: 1px solid #776044;
-  background: #211e19;
-  color: #d7b480;
-}
-.chronicle-entry[data-category=battle] .chronicle-entry-icon { color: #e0a492; }
-.chronicle-entry[data-category=naval] .chronicle-entry-icon { color: #b1c8b7; }
-.chronicle-entry[data-category=diplomacy] .chronicle-entry-icon { color: #c9b8d5; }
-.chronicle-entry-icon > svg, .chronicle-entry > svg { width: 16px; height: 16px; }
+.chronicle-entry > svg { width: 16px; height: 16px; }
 .chronicle-entry > svg { color: #cbb07e; }
 .chronicle-entry small {
   display: block;
@@ -165,9 +153,6 @@
 .chronicle-decision-actions > .realm-button { min-width: 0; min-height: 44px; padding-inline: 5px; }
 
 @media (orientation: landscape) and (max-height: 510px) {
-  .realm-root .realm-dialog:has(.chronicle-decision) {
-    max-width: min(calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)), 580px);
-  }
   .realm-root .realm-dialog-card:has(.chronicle-decision) { --dialog-space: 13px; }
   .realm-dialog-card:has(.chronicle-decision) .realm-dialog-header h2 { font-size: clamp(20px, 3.4vw, 29px); }
   .realm-dialog-card:has(.chronicle-decision) .realm-dialog-footer { padding-block: 7px 11px; }
@@ -178,3 +163,10 @@
   .chronicle-filters { flex-wrap: nowrap; }
   .chronicle-filters button { padding-inline: 5px; }
 }
+.chronicle-illustrated-effect {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  column-gap: 9px;
+}
+.chronicle-illustrated-effect > .campaign-artwork { grid-row: 1 / span 3; }
+.chronicle-illustrated-effect > :not(.campaign-artwork) { grid-column: 2; }

@@ -25,6 +25,7 @@ import type { RealmProvinceNotice } from './realm-events';
 import { advanceRealmNegotiations, payRealmTributes } from './realm-negotiation';
 import { advanceRealmTradeContracts, realmTradeContractText } from './realm-commerce';
 import { collectRealmTradeRoutes } from './realm-trade-routes';
+import { realmProvinceWeatherKind } from './realm-weather';
 import { advanceRealmDepartures, interruptRealmFleetPassage, interruptRealmPassage } from './realm-passage';
 import { reconcileRealmMarchPermissions } from './realm-movement';
 import { advanceRealmDispatches } from './realm-dispatch';
@@ -232,7 +233,8 @@ export function realmPorts(state: RealmState, observer?: number, includeRemember
     if (!dock) return [];
     const report = known?.[id];
     if (known && report?.status !== 'live' && !(includeRemembered && report?.status === 'remembered')) return [];
-    const capacity = !known || report?.status === 'live' && report.details ? cityPortTradeCapacity(city) : 1;
+    const capacity = !known || report?.status === 'live' && report.details
+      ? cityPortTradeCapacity(city, realmProvinceWeatherKind(state, city) ?? null) : 1;
     return [{ id, owner: report ? report.owner ?? null : owner, dock, ...(capacity === 1 ? {} : { capacity }) }];
   });
 }
@@ -531,6 +533,7 @@ export function advanceRealmTurn(state: RealmState): void {
   if (!state.queue.length) {
     if (finishRealmRound(state)) return;
     state.round++;
+    if (!state.tutorial && state.eventSeed === undefined) state.weatherExtrasFromRound ??= state.round;
     state.opener = nextRealmOpener(state);
     const living = state.factions.filter(({ eliminated }) => !eliminated).map(({ id }) => id);
     state.queue = [...living.filter((id) => id >= state.opener), ...living.filter((id) => id < state.opener)];

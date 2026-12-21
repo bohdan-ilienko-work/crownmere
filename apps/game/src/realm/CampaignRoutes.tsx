@@ -7,6 +7,7 @@ import { Icon } from "../icons";
 import type { Group } from "./Services";
 import type { RealmSession } from "./useRealm";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
+import { CampaignArtwork } from "./CampaignArtwork";
 import "./campaign-routes.css";
 
 type Base = { realm: RealmState; session: RealmSession };
@@ -21,29 +22,34 @@ export function PassageDecision({ realm, session, incident }: Base & { incident:
   const guest = visitor === realm.player;
   const other = owner === realm.player ? visitor : owner;
   return <Dialog title={title} blocked>
-    <p><Crest id={other} /> {factionName(other)} · {commander(realm, armyId)}{provinceId && " · " + provinceName(provinceId)}</p>
-    {stage === "notice" ? <>
-      <p>{fleet ? "У флота больше нет доступа к причалу." : "Право прохода по пути следования утрачено."} Прежний приказ отменён.</p>
-      <Button primary onClick={() => answer("acknowledge")}>Понятно</Button>
-    </> : <>
-      {stage === "visitor" && <p>Права прохода больше нет. Приказ отменён. Если остаться, отношения ухудшатся на 10. Хозяин земли может потребовать вывода войск.</p>}
-      {stage === "owner" && <p>Право прохода утрачено. Можно подождать или потребовать вывода войск. Решение об отходе принимает их полководец.</p>}
-      {stage === "ultimatum" && <p>Правитель требует вывести войска. При отказе армия останется на месте, отношения ухудшатся на 15.{realmPassageWarAllowed(realm, incident) && " Возможна война."}</p>}
-      {stage === "refused" && <p>Чужой полководец отверг требование. Войска остаются на вашей земле.</p>}
-      {guest && <p>{incident.exit ? "При согласии армия отойдёт до границы. Если хода не хватит, продолжит на следующем."
-        : "Выхода по суше нет. При согласии войска будут ждать безопасного возвращения вне карты."}</p>}
-      <div className="action-stack">
-        {guest ? <Button primary onClick={() => answer("withdraw")}>Отойти к границе</Button>
-          : <Button primary onClick={() => answer("tolerate")}>Пока не вмешиваться</Button>}
-        {stage === "ultimatum" && <Button onClick={() => answer("refuse")}>Отказаться и остаться</Button>}
-        {stage === "visitor" && <Button onClick={() => answer("ignore")}>Остаться · отношения −10</Button>}
-        {stage === "owner" && <Button onClick={() => answer("ultimatum")}>Потребовать вывода войск</Button>}
-        {stage === "refused" && (realmPassageWarAllowed(realm, incident)
-          ? <Button onClick={() => answer("war")}>Объявить войну</Button>
-          : <p>Действующие обязательства запрещают войну.</p>)}
+    <div className="campaign-artwork-layout">
+      <CampaignArtwork scene={fleet ? "harbor" : "council"} variant="panel" />
+      <div>
+        <p><Crest id={other} /> {factionName(other)} · {commander(realm, armyId)}{provinceId && " · " + provinceName(provinceId)}</p>
+        {stage === "notice" ? <>
+          <p>{fleet ? "У флота больше нет доступа к причалу." : "Право прохода по пути следования утрачено."} Прежний приказ отменён.</p>
+          <Button primary onClick={() => answer("acknowledge")}>Понятно</Button>
+        </> : <>
+          {stage === "visitor" && <p>Права прохода больше нет. Приказ отменён. Если остаться, отношения ухудшатся на 10. Хозяин земли может потребовать вывода войск.</p>}
+          {stage === "owner" && <p>Право прохода утрачено. Можно подождать или потребовать вывода войск. Решение об отходе принимает их полководец.</p>}
+          {stage === "ultimatum" && <p>Правитель требует вывести войска. При отказе армия останется на месте, отношения ухудшатся на 15.{realmPassageWarAllowed(realm, incident) && " Возможна война."}</p>}
+          {stage === "refused" && <p>Чужой полководец отверг требование. Войска остаются на вашей земле.</p>}
+          {guest && <p>{incident.exit ? "При согласии армия отойдёт до границы. Если хода не хватит, продолжит на следующем."
+            : "Выхода по суше нет. При согласии войска будут ждать безопасного возвращения вне карты."}</p>}
+          <div className="action-stack">
+            {guest ? <Button primary onClick={() => answer("withdraw")}>Отойти к границе</Button>
+              : <Button primary onClick={() => answer("tolerate")}>Пока не вмешиваться</Button>}
+            {stage === "ultimatum" && <Button onClick={() => answer("refuse")}>Отказаться и остаться</Button>}
+            {stage === "visitor" && <Button onClick={() => answer("ignore")}>Остаться · отношения −10</Button>}
+            {stage === "owner" && <Button onClick={() => answer("ultimatum")}>Потребовать вывода войск</Button>}
+            {stage === "refused" && (realmPassageWarAllowed(realm, incident)
+              ? <Button onClick={() => answer("war")}>Объявить войну</Button>
+              : <p>Действующие обязательства запрещают войну.</p>)}
+          </div>
+        </>}
+        {session.notice && <p role="status">{session.notice}</p>}
       </div>
-    </>}
-    {session.notice && <p role="status">{session.notice}</p>}
+    </div>
   </Dialog>;
 }
 

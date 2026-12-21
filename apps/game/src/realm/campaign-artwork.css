@@ -1,0 +1,43 @@
+.campaign-artwork {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+  object-position: center 46%;
+  border: 1px solid #846547;
+  background: #382d20;
+}
+.campaign-artwork-banner {
+  height: clamp(70px, 22dvh, 185px);
+  margin-block: 0 10px;
+}
+.campaign-artwork-thumb {
+  width: 48px;
+  height: 38px;
+}
+.campaign-artwork-panel {
+  height: clamp(94px, 24dvh, 180px);
+}
+.campaign-artwork-layout > :last-child { min-width: 0; }
+@media (orientation: landscape) and (min-width: 620px) {
+  .realm-root .realm-dialog:has(.campaign-artwork-layout) {
+    max-width: min(calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)), 690px);
+  }
+  .campaign-artwork-layout {
+    display: grid;
+    grid-template-columns: minmax(0, .66fr) minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
+  .campaign-artwork-panel {
+    height: auto;
+    aspect-ratio: 1;
+  }
+}
+.campaign-menu-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+@media (orientation: landscape) and (max-height: 430px) {
+  .realm-dialog:has(.campaign-menu-actions) .campaign-artwork-banner { height: min(94px, 24dvh); }
+}

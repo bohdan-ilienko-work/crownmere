@@ -3,10 +3,13 @@ import type { LandUnitKind } from './battle';
 import { diplomaticStatus } from './diplomacy';
 import { cityDevelopment, cityFoodUpkeep, cityGateCapacity, cityHarvest, cityProduction, developmentIncome, emptyProvinceStock,
   ensureCityProvision, provinceCommodities } from './realm-development';
-import type { CityWeather, ProvinceCommodity } from './realm-development';
+import type { ProvinceCommodity } from './realm-development';
 import { immediateProvinceEffects, realmProvinceEventCatalog } from './realm-event-catalog';
 import type { RealmProvinceEffect, RealmProvinceEffectKind, RealmProvinceEventDefinition } from './realm-event-catalog';
 import type { RealmCity, RealmState } from './realm-model';
+import { provinceNumber, provinceWeatherRules, realmProvinceWeatherKind, realmProvinceWeatherStatus } from './realm-weather';
+
+export { cityWeatherNames, provinceWeather } from './realm-weather';
 
 export interface RealmProvinceNotice {
   cityId: string;
@@ -45,42 +48,6 @@ export interface RealmProvinceEventEffect {
 export interface RealmProvinceEventMemory { checkedTurn: number; lastEventTurn?: number; recent: string[] }
 
 const provinces = new Map(atlas.provinces.map((province) => [province.id, province]));
-
-export const cityWeatherNames: Record<CityWeather, string> = {
-  drought: 'Засуха', rain: 'Благодатные дожди', illness: 'Болезнь', storm: 'Шторм',
-};
-
-function provinceNumber(cityId: string): number {
-  return Number(cityId.slice(1)) || 0;
-}
-
-export function provinceWeather(cityId: string, round: number, eventSeed?: number): CityWeather | undefined {
-  if (round < 3) return undefined;
-  const place = provinces.get(cityId);
-  if (!place) return undefined;
-  const number = provinceNumber(cityId);
-  if (eventSeed !== undefined) {
-    // Roll a new local season every twelve rounds. Keep the two dry turns together,
-    // with at least one non-dry turn between consecutive seasons.
-    const year = Math.floor((round - 3) / 12);
-    const rand = randomFor(eventSeed ^ Math.imul(number, 691) ^ Math.imul(year, 0x9e3779b9));
-    const turn = (round - 3) % 12;
-    const dry = Math.floor(rand() * 10);
-    if (turn === dry || turn === dry + 1) return 'drought';
-    const slots = Array.from({ length: 12 }, (_, i) => i).filter(i => i !== dry && i !== dry + 1);
-    for (const kind of ['rain', 'illness', 'storm'] as const) {
-      const [slot] = slots.splice(Math.floor(rand() * slots.length), 1);
-      if (turn === slot && (kind !== 'storm' || place.dock)) return kind;
-    }
-    return;
-  }
-  // Existing campaigns keep the season in progress.
-  const season = (round + number * 7 + Math.floor(number / 10) * 3) % 12;
-  if (season === 0 || season === 1) return 'drought';
-  if (season === 3) return 'rain';
-  if (season === 7) return 'illness';
-  if (season === 9 && place.dock) return 'storm';
-}
 
 function notice(cityId: string, event: string): RealmProvinceNotice {
   return { cityId, text: `${provinces.get(cityId)?.name ?? cityId} · ${event}` };
@@ -321,27 +288,26 @@ export function advanceRealmProvinceEvents(state: RealmState, factionId: number)
   const events: RealmProvinceNotice[] = [];
   for (const city of state.cities) {
     if (city.owner !== factionId) continue;
-    const weather = provinceWeather(city.id, state.round, state.eventSeed);
+    const weather = realmProvinceWeatherKind(state, city);
     if (!weather && !city.development?.provision?.weather) continue;
     const provision = ensureCityProvision(city);
     if (provision.weatherRound === state.round) continue;
     const previous = provision.weather;
     provision.weatherRound = state.round;
     provision.weather = weather;
-    if (weather === 'drought' && previous !== 'drought') {
-      const term = provinceWeather(city.id, state.round + 1, state.eventSeed) === 'drought' ? 'два хода' : 'один ход';
-      events.push(notice(city.id, 'Засуха снизила урожай на ' + term + '. Орошение смягчает потери.'));
-    } else if (weather === 'rain') {
-      events.push(notice(city.id, 'Благодатные дожди подняли урожай и ускорили рост города.'));
-    } else if (weather === 'illness') {
+    const active = weather && realmProvinceWeatherStatus(state, city.id);
+    if (!active || (previous === weather && active.startsRound !== state.round)) continue;
+    let details = active.description;
+    if (weather === 'illness') {
       weakenGuards(city, 5);
-      events.push(notice(city.id, 'Болезнь замедлила рост и ослабила гарнизон.'));
     } else if (weather === 'storm') {
       const severe = (Math.floor(state.round / 12) + provinceNumber(city.id)) % 2 === 0;
       provision.dockCondition = Math.max(0, (provision.dockCondition ?? 100) - (severe ? 62 : 36));
       const status = provision.dockCondition < 45 ? 'порт закрыт до ремонта' : 'торговый доход порта снизился';
-      events.push(notice(city.id, `Шторм повредил причал · ${provision.dockCondition}% · ${status}. Дожди принесли дополнительный урожай.`));
+      details = `Причал повреждён · ${provision.dockCondition}% · ${status}. Дождь принёс дополнительный урожай.`;
     }
+    const rounds = active.remaining === 1 ? '1 раунд' : `${active.remaining} раунда`;
+    events.push({ ...notice(city.id, `${active.title} · ${rounds}. ${details}`), kind: `weather-${weather}` });
   }
   const region = rollProvinceEvent(state, factionId);
   if (region) events.push(region);
@@ -389,7 +355,8 @@ export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): R
     const modifier = realmProvinceEffectValue(state, factionId, city.id, 'growth-rate');
     if (provision.weather === 'illness') provision.growth = bounded(provision.growth - 7 + modifier, 0, 100);
     else {
-      const weather = provision.weather === 'rain' ? 8 : provision.weather === 'drought' ? -3 : 0;
+      const weather = provision.weather === 'rain' ? 8 : provision.weather === 'drought' ? -3
+        : provision.weather === 'frost' ? provinceWeatherRules.frostGrowth : 0;
       const growth = 6 + provision.irrigation * 2 + (abundant ? 4 : 0) + weather + modifier;
       if (development.level < 6) provision.growth = bounded(provision.growth + growth, 0, 100);
       if (provision.growth === 100 && !development.project && development.level < 6) {

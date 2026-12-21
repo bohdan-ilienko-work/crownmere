@@ -1,10 +1,11 @@
-import { atlas, worldForestAt } from './atlas';
+import { atlas, provinceAt, worldForestAt } from './atlas';
 import type { Point } from './atlas';
 import { treatyPartner } from './diplomacy';
 import { heroForGroup, heroSight } from './heroes';
 import { realmAgentVisionPoints, realmNinjaSpiesOn } from './realm-agents';
 import { realmArmyOnLand } from './realm-model';
 import type { RealmCity, RealmLogEntry, RealmSighting, RealmState, RealmUnit } from './realm-model';
+import { provinceWeatherRules, realmProvinceWeatherKind } from './realm-weather';
 
 export type RealmIntelSource = 'own' | 'vision' | 'alliance' | 'trade' | 'spy';
 
@@ -25,6 +26,7 @@ export interface RealmSightArea {
 }
 
 const cityPoints = new Map(atlas.provinces.map(({ id, gate }) => [id, gate]));
+const harborPoints = new Map(atlas.provinces.flatMap(({ id, dock }) => dock ? [[id, dock] as const] : []));
 const unknown: RealmCityIntel = { status: 'unknown', owner: undefined };
 
 function viewerSources(state: RealmState, viewer: number) {
@@ -34,14 +36,28 @@ function viewerSources(state: RealmState, viewer: number) {
 function sightAreas(state: RealmState, viewer: number, ally?: number): RealmSightArea[] {
   const canShare = (faction: number | null): faction is number => faction === viewer || faction === ally;
   const areas: RealmSightArea[] = [];
-  for (const { id, owner } of state.cities) if (canShare(owner)) areas.push({ point: cityPoints.get(id)!, range: 55, faction: owner });
+  const mist = new Set(state.cities.filter((city) => realmProvinceWeatherKind(state, city) === 'fog').map(({ id }) => id));
+  const harbors = [...mist].flatMap((id) => {
+    const dock = harborPoints.get(id);
+    return dock ? [dock] : [];
+  });
+  const reduced = (range: number, obscured: boolean) => obscured ? Math.round(range * provinceWeatherRules.fogSightFactor) : range;
+  const groundMist = (point: Point) => mist.size > 0 && mist.has(provinceAt(point)?.id ?? '');
+  const harborMist = ([x, y]: Point) => harbors.some(([dx, dy]) => Math.hypot(x - dx, y - dy) <= provinceWeatherRules.fogHarborRadius);
+  for (const { id, owner } of state.cities) if (canShare(owner)) {
+    areas.push({ point: cityPoints.get(id)!, range: reduced(55, mist.has(id)), faction: owner });
+  }
   for (const army of state.armies) if (canShare(army.faction) && realmArmyOnLand(army)) {
-    areas.push({ point: army.position, range: heroSight(heroForGroup(state.heroes, army.id), army.faction === 4 ? 54 : 48), faction: army.faction });
+    const range = heroSight(heroForGroup(state.heroes, army.id), army.faction === 4 ? 54 : 48);
+    areas.push({ point: army.position, range: reduced(range, groundMist(army.position)), faction: army.faction });
   }
   for (const fleet of state.fleets) if (canShare(fleet.faction) && !fleet.held) {
-    areas.push({ point: fleet.position, range: heroSight(heroForGroup(state.heroes, fleet.id), 60), faction: fleet.faction });
+    const range = heroSight(heroForGroup(state.heroes, fleet.id), 60);
+    areas.push({ point: fleet.position, range: reduced(range, harborMist(fleet.position)), faction: fleet.faction });
   }
-  for (const { position, range } of realmAgentVisionPoints(state, viewer)) areas.push({ point: position, range, faction: viewer });
+  for (const { position, range } of realmAgentVisionPoints(state, viewer)) {
+    areas.push({ point: position, range: reduced(range, groundMist(position)), faction: viewer });
+  }
   return areas;
 }
 
