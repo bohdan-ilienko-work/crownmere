@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { getDiplomaticPair, realmWarHeadline, vassalageBetween } from "@crownmere/simulation";
 import type { Agreement, DiplomaticPair, DiplomacyState, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
+import { diplomacyGraphPath } from "./diplomacy-graph-routing";
 import { EnvoyPortrait } from "./EnvoyPortrait";
 import { Crest, factionColor, factionName } from "./ui";
 import "./foreign-relations.css";
@@ -30,6 +31,23 @@ function describeBond(pair: DiplomaticPair) {
   return pair.treaties.map(({ kind, grantor }) => grantor === undefined ? bonds[kind].label
     : `Проход через земли державы «${factionName(grantor)}»`).join(" · ");
 }
+
+function relationBetween(diplomacy: DiplomacyState, from: number, to: number) {
+  const pair = getDiplomaticPair(diplomacy, from, to);
+  const vassalage = vassalageBetween(diplomacy, from, to);
+  const bond: Bond = vassalage && pair?.status !== "war" ? "vassalage" : pair ? mainBond(pair) : "peace";
+  const vassalStatus = vassalage?.independenceSince !== undefined ? "Война за независимость"
+    : bond === "vassalage" ? vassalage?.suzerain === to ? "Сюзерен" : "Вассал" : undefined;
+  return { id: to, bond, detail: vassalStatus ?? (pair ? describeBond(pair) : "Мир") };
+}
+
+const chartLegend = [
+  { bond: "war", label: "Война" },
+  { bond: "vassalage", label: "Вассалитет" },
+  { bond: "alliance", label: "Союз" },
+  { bond: "trade", label: "Торговля" },
+  { bond: "truce", label: "Пакт" },
+] as const;
 
 const announcements: Record<string, [string, Bond]> = {
   war: ["Объявление войны", "war"], betrayal: ["Вероломное нападение", "war"],
@@ -79,29 +97,47 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
   const [selection, setPicked] = useState(target);
   const [history, setHistory] = useState(false);
   const [list, setList] = useState(false);
-  const graph = useRef<HTMLDivElement>(null);
-  const ids = realm.factions.filter(({ eliminated, uprising }) => !eliminated &&
-    (!uprising || uprising.foundedRound !== undefined)).map(({ id }) => id);
+  const [chartWidth, setChartWidth] = useState(0);
+  const chartPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = chartPanel.current;
+    if (!panel) return;
+    const observer = new ResizeObserver(([entry]) => setChartWidth(entry.contentRect.width));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+
+  const ids = useMemo(() => realm.factions.filter(({ eliminated, uprising }) => !eliminated &&
+    (!uprising || uprising.foundedRound !== undefined)).map(({ id }) => id), [realm.factions]);
   const picked = ids.includes(selection) ? selection : ids[0] ?? realm.player;
-  const neighbors = ids.filter((id) => id !== picked).map((id) => {
-    const pair = getDiplomaticPair(realm.diplomacy, picked, id);
-    const relation = vassalageBetween(realm.diplomacy, picked, id);
-    const bond: Bond = relation && pair?.status !== "war" ? "vassalage" : pair ? mainBond(pair) : "peace";
-    const vassalStatus = relation?.independenceSince !== undefined ? "Война за независимость"
-      : bond === "vassalage" ? relation?.suzerain === id ? "Сюзерен" : "Вассал" : undefined;
-    return { id, bond, status: vassalStatus ?? bonds[bond].label, detail: vassalStatus ?? (pair ? describeBond(pair) : "Мир") };
-  }).sort((a, b) => rank.indexOf(a.bond) - rank.indexOf(b.bond) || factionName(a.id).localeCompare(factionName(b.id), "ru"));
-  const links = neighbors.filter(({ bond }) => bond !== "peace");
-  const peaceful = neighbors.filter(({ bond }) => bond === "peace");
+  const columns = Math.min(Math.max(3, Math.floor(chartWidth / 69)), 6, Math.max(1, ids.length));
+  const rows = Math.max(1, Math.ceil(ids.length / columns));
+  const edges = useMemo(() => ids.flatMap((from, fromIndex) => {
+    return ids.slice(fromIndex + 1).flatMap((to, offset) => {
+      const { bond } = relationBetween(realm.diplomacy, from, to);
+      if (bond === "peace") return [];
+      const path = diplomacyGraphPath(fromIndex, fromIndex + 1 + offset, columns, rows);
+      return [{ from, to, bond, path }];
+    });
+  }), [realm.diplomacy, ids, columns, rows]);
+  const neighbors = ids.filter((id) => id !== picked).map((id) => relationBetween(realm.diplomacy, picked, id))
+    .sort((a, b) => rank.indexOf(a.bond) - rank.indexOf(b.bond) || factionName(a.id).localeCompare(factionName(b.id), "ru"));
+  const neighborsById = new Map(neighbors.map((relation) => [relation.id, relation]));
+  const highlights = ({ from, to }: { from: number; to: number }) => from === picked || to === picked;
+  const mutedEdges = edges.filter((edge) => !highlights(edge));
+  const focusedEdges = edges.filter(highlights);
+  const renderEdges = (items: typeof edges, highlighted: boolean) => items.map((edge) =>
+    <path key={`${edge.from}/${edge.to}`} d={edge.path} stroke={bonds[edge.bond].color}
+      data-bond={edge.bond} data-from={edge.from} data-to={edge.to} data-highlighted={highlighted}
+      vectorEffect="non-scaling-stroke" />);
   const reports = history ? dispatches(realm.diplomacy) : [];
   function focus(id: number) {
     setPicked(id);
     setHistory(false);
-    graph.current?.scrollTo({ top: 0 });
   }
 
   return <section className="foreign-relations" aria-label="Связи держав">
-    <div className="fr-map">
+    <div ref={chartPanel} className="fr-map" data-list={list}>
       <header className="fr-chart-bar">
         <span>Державы <strong>{ids.length}</strong></span>
         <div className="fr-chart-tabs" role="group" aria-label="Вид связей">
@@ -113,32 +149,31 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
         {ids.map((id) => <button key={id} type="button" aria-pressed={id === picked} onClick={() => focus(id)}>
           <Crest id={id} /><b>{factionName(id)}</b>
         </button>)}
-      </div> : <div ref={graph} className="fr-chart-scroll" tabIndex={0} role="region" aria-label="Схема связей">
-        <div className="fr-anchor" data-has-links={links.length > 0}>
-          <div className="fr-anchor-card" style={{ "--fr-faction": factionColor(picked) } as CSSProperties}>
-            <EnvoyPortrait id={picked} />
-            <div><small>{picked === realm.player ? "Ваша держава" : "Выбранная держава"}</small><strong>{factionName(picked)}</strong></div>
+      </div> : <>
+        <div className="fr-chart-scroll" tabIndex={0} role="region" aria-label="Схема связей">
+          <div className="fr-diagram" style={{ "--fr-columns": columns, "--fr-rows": rows } as CSSProperties}>
+            <svg className="fr-lines" viewBox={`0 0 ${columns * 100} ${rows * 96}`} preserveAspectRatio="none" aria-hidden="true">
+              <g className="fr-muted-lines">{renderEdges(mutedEdges, false)}</g>
+              <g>{renderEdges(focusedEdges, true)}</g>
+            </svg>
+            {ids.map((id) => {
+              const { bond, detail } = neighborsById.get(id) ?? { bond: "peace", detail: "" };
+              return <div key={id} className="fr-node-cell">
+                <button type="button" className="fr-node" aria-pressed={id === picked} data-faction={id} data-related={bond !== "peace"}
+                  onClick={() => focus(id)} aria-label={detail ? `${factionName(id)} · ${detail}` : factionName(id)}
+                  title={detail ? `${factionName(id)} · ${detail}` : factionName(id)}
+                  style={{ "--fr-faction": factionColor(id), "--fr-bond": bonds[bond].color } as CSSProperties}>
+                  <EnvoyPortrait id={id} />
+                  <strong>{factionName(id)}</strong>
+                </button>
+              </div>;
+            })}
           </div>
         </div>
-        {links.length > 0 && <ol className="fr-route-list" aria-label="Действующие связи">
-          {links.map(({ id, bond, status, detail }) => <li key={id} data-bond={bond} style={{ "--fr-bond": bonds[bond].color } as CSSProperties}>
-            <span className="fr-branch-track" aria-hidden="true" />
-            <button type="button" className="fr-peer" onClick={() => focus(id)}
-              aria-label={`Связи державы «${factionName(id)}», ${detail.toLowerCase()}`} title={`${factionName(id)} · ${detail}`}>
-              <EnvoyPortrait id={id} />
-              <span><strong>{factionName(id)}</strong><small>{status}</small></span>
-              <Icon name={bonds[bond].icon} />
-            </button>
-          </li>)}
-        </ol>}
-        {peaceful.length > 0 && <section className="fr-peace" aria-label="Державы без соглашений">
-          <h4>Мир без соглашений <small>{peaceful.length}</small></h4>
-          <div className="fr-peace-list">{peaceful.map(({ id }) => <button key={id} type="button" onClick={() => focus(id)}
-            aria-label={`Связи державы «${factionName(id)}», мир без соглашений`} title={factionName(id)}>
-            <Crest id={id} /><span>{factionName(id)}</span>
-          </button>)}</div>
-        </section>}
-      </div>}
+        <ul className="fr-legend" aria-label="Условные обозначения">
+          {chartLegend.map(({ bond, label }) => <li key={bond} data-bond={bond} style={{ color: bonds[bond].color }}>{label}</li>)}
+        </ul>
+      </>}
     </div>
     <div className="fr-dossier">
       <header>
