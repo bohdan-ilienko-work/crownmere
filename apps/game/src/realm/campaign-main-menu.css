@@ -1,0 +1,118 @@
+.realm-root .start-screen[data-main-menu] .start-shade {
+  justify-items: center;
+  padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: linear-gradient(104deg, #171711f7 0%, #211913ed 50%, #1c1a14a1 100%);
+}
+.start-screen[data-main-menu] .start-card {
+  width: min(100%, 990px);
+  max-width: none;
+  padding: 0;
+}
+.campaign-main-menu {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .88fr);
+  align-items: center;
+  gap: clamp(16px, 4vw, 48px);
+}
+.campaign-main-menu .campaign-main-actions { min-width: 0; }
+.campaign-main-menu .start-brand { margin: 0 0 clamp(6px, 2vh, 15px); }
+.campaign-main-menu .start-brand > strong {
+  font-size: clamp(17px, 2.45vw, 29px);
+  letter-spacing: -.025em;
+}
+.campaign-main-mark {
+  display: block;
+  width: clamp(52px, 8vw, 88px);
+  height: clamp(52px, 8vw, 88px);
+  flex: 0 0 auto;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 7px #12100caa);
+}
+.start-atlas-brand { display: flex; align-items: center; gap: 5px; }
+.start-atlas-brand img { width: 27px; height: 27px; object-fit: contain; }
+.start-screen .campaign-main-actions h1 {
+  margin: 0;
+  padding-bottom: clamp(7px, 2.4vh, 17px);
+  font-size: clamp(32px, 5.2vw, 67px);
+  line-height: 1.04;
+}
+.campaign-main-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  border-top: 1px solid #aa8c5e;
+  padding-top: 8px;
+}
+.realm-root .campaign-main-links .realm-button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px clamp(6px, 1.15vw, 13px);
+  gap: clamp(5px, 1vw, 10px);
+  font-size: clamp(12px, 1.7vw, 16px);
+  line-height: 1.15;
+  text-align: left;
+}
+.campaign-main-links .realm-button > svg { flex: 0 0 18px; width: 18px; height: 18px; }
+.realm-root .campaign-main-links .campaign-main-continue { grid-column: 1 / -1; min-height: 50px; font-size: clamp(15px, 1.9vw, 19px); }
+.campaign-main-continue > svg:last-child { margin-inline-start: auto; }
+.campaign-main-illustration {
+  min-width: 0;
+  border: 1px solid #a68b62;
+  background: #261e14;
+  box-shadow: 0 10px 24px #100d0b75;
+}
+.campaign-main-illustration > img {
+  display: block;
+  width: 100%;
+  max-height: min(46dvh, 420px);
+  object-fit: contain;
+  background: #181711;
+}
+.campaign-main-last {
+  display: grid;
+  grid-template-columns: 41px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-top: 1px solid #90764e;
+}
+.campaign-main-last > div { min-width: 0; }
+.campaign-main-portrait {
+  width: 41px;
+  height: 41px;
+  border: 1px solid #ad8d58;
+  border-radius: 2px;
+}
+.campaign-main-last h2 {
+  margin: 0;
+  color: #f0d7a8;
+  font: 650 clamp(14px, 2vw, 23px)/1.12 Literata, Georgia, serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.campaign-main-last p, .campaign-main-last small { margin: 3px 0 0; color: #d3bb94; font-size: 11px; }
+.opening-campaign-name input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--target);
+  padding: 4px 6px;
+  border: 1px solid #79664c;
+  border-radius: 2px;
+  background: #29241c;
+  color: #f3e7d2;
+  font: inherit;
+  font-size: 16px;
+}
+.opening-campaign-name input::placeholder { color: #b7a485; }
+.opening-campaign-name input:focus-visible { outline: 2px solid #e8ba70; outline-offset: 1px; }
+
+@media (orientation: portrait), (max-width: 570px) {
+  .campaign-main-menu { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .start-screen[data-main-menu] .start-card { width: min(100%, 495px); }
+  .campaign-main-illustration > img { max-height: min(28dvh, 240px); }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  .start-screen .campaign-main-actions h1 { font-size: clamp(28px, 4.35vw, 40px); }
+  .campaign-main-mark { width: 54px; height: 54px; }
+}

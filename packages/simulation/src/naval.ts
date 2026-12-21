@@ -25,20 +25,27 @@ export interface NavalEncounterOptions {
   approach?: Point;
   attackerShield?: number | ((ship: Ship) => number);
   defenderShield?: number | ((ship: Ship) => number);
+  broadFormation?: boolean;
 }
 
-function placeShips(spec: NavalBattleSpec, fleet: Fleet, opponentSide: boolean, getShield: number | ((ship: Ship) => number) = 0): boolean {
+function placeShips(spec: NavalBattleSpec, fleet: Fleet, opponentSide: boolean, getShield: number | ((ship: Ship) => number) = 0,
+  broadFormation = false): boolean {
   const side = opponentSide ? 'defender' : 'attacker';
   const axis = scale(spec.approach, opponentSide ? 1 : -1);
   const across = tangent(spec.approach);
   const fieldAnchor = tacticalToWorld(spec.meeting, spec.field);
   const terrain = navalTerrain(spec);
   const fleetShips = fleet.ships.filter(({ condition }) => condition > 0);
+  const depths = [80, 72, 88, 64, 96, 60, 100, 54, 46, 38, 30, 22, 14, 8, 4];
+  const columns = broadFormation ? Math.min(fleetShips.length, 9) : fleetShips.length;
   for (let index = 0; index < fleetShips.length; index++) {
     const ship = fleetShips[index];
-    const preferred = (index - (fleetShips.length - 1) / 2) * 13;
+    const rank = Math.floor(index / columns);
+    const rankSize = Math.min(columns, fleetShips.length - rank * columns);
+    const preferred = (index % columns - (rankSize - 1) / 2) * 13;
+    const rankDepth = 80 + rank * 16;
     const candidates: Point[] = [];
-    for (const depth of [80, 72, 88, 64, 96, 60, 100, 54, 46, 38, 30, 22, 14, 8, 4]) {
+    for (const depth of rank > 0 ? [rankDepth, ...depths] : depths) {
       for (let walk = 0; walk <= 60; walk += 6) {
         for (const offset of walk ? [preferred + walk, preferred - walk] : [preferred]) {
           if (Math.abs(offset) <= 60) candidates.push(add(spec.meeting, add(scale(axis, depth), scale(across, offset))));
@@ -77,7 +84,8 @@ export function prepareNavalEncounter(
       id, field, approach, meeting: worldToTactical(center, field), ships: [],
       size: scale(field.size, atlas.coordinates.tacticalUnitsPerStep),
     };
-    if (!placeShips(spec, attacker, false, options.attackerShield) || !placeShips(spec, defender, true, options.defenderShield)) continue;
+    if (!placeShips(spec, attacker, false, options.attackerShield, options.broadFormation)
+      || !placeShips(spec, defender, true, options.defenderShield, options.broadFormation)) continue;
     return {
       attackerId: attacker.id, defenderId: defender.id, attackerPosition: attacker.position, defenderPosition: defender.position,
       ...(options.portId ? { portId: options.portId } : {}), spec,

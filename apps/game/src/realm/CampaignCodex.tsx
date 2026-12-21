@@ -80,8 +80,8 @@ function CodexEntry({ article, articles, player, province, open }: {
   </article>;
 }
 
-export function CampaignCodex({ atlas, realm, close, initialArticle }: {
-  atlas: Atlas; realm: RealmState; close: () => void; initialArticle?: string;
+export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close, initialArticle }: {
+  atlas: Atlas; realm?: Pick<RealmState, "factions" | "player">; player?: number; close: () => void; initialArticle?: string;
 }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(initialArticle);
@@ -91,8 +91,8 @@ export function CampaignCodex({ atlas, realm, close, initialArticle }: {
   const articlePanel = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const contentsId = useId();
-  const { factions } = realm;
-  const articles = useMemo(() => campaignCodexArticles(atlas, { factions }), [atlas, factions]);
+  const factions = realm?.factions;
+  const articles = useMemo(() => campaignCodexArticles(atlas, factions ? { factions } : undefined), [atlas, factions]);
   const byId = useMemo(() => new Map(articles.map((article) => [article.id, article])), [articles]);
   const indexed = useMemo(() => articles.map((article) => ({ article, text: searchText(article) })), [articles]);
   const current = selected ? byId.get(selected) : undefined;
@@ -182,12 +182,12 @@ export function CampaignCodex({ atlas, realm, close, initialArticle }: {
             <Button onClick={back}><Icon name="back" />{trail.length ? "Назад" : "К оглавлению"}</Button>
             {trail.length > 0 && <Button onClick={showIndex}>Оглавление</Button>}
           </div>
-          <CodexEntry key={current.id} article={current} articles={byId} player={realm.player} province={province} open={(id) => {
+          <CodexEntry key={current.id} article={current} articles={byId} player={player} province={province} open={(id) => {
             setTrail([...trail, current.id]);
             showArticle(id);
           }} />
         </> : <div className="codex-intro">
-          <CampaignArtwork scene="kingdom" faction={realm.player} variant="full" />
+          <CampaignArtwork scene="kingdom" faction={player} variant="full" />
           <h3>Содержание</h3>
           <p>Откройте статью в оглавлении. Поиск ищет по названиям и описаниям всех разделов.</p>
         </div>}

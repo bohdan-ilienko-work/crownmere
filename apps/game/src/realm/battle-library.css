@@ -1,0 +1,75 @@
+.battle-library {
+  display: grid;
+  grid-template-columns: minmax(0, .92fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  height: min(490px, calc(100dvh - 156px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  min-height: 120px;
+}
+.battle-library-filters {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+  overflow: auto hidden;
+}
+.battle-library-filters > .realm-button {
+  flex: 1 0 auto;
+  width: auto;
+  min-height: 44px;
+  padding: 3px 8px;
+}
+.battle-library-list, .battle-library-brief {
+  margin: 0;
+  padding: 3px;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #9c7d52 #291f16;
+}
+.battle-library-list { list-style: none; background: #231d16; border: 1px solid #806746; }
+.battle-library-list > li + li { margin-top: 3px; }
+.battle-library-list > li > .realm-button { display: flex; width: 100%; justify-content: flex-start; text-align: left; }
+.battle-library-list button span { flex: 1; }
+.battle-library-list button svg { flex: 0 0 16px; }
+.battle-library-brief { display: grid; align-content: start; gap: 7px; color: #efdfbf; }
+.battle-library-brief > img {
+  display: block;
+  width: 100%;
+  height: clamp(72px, 26dvh, 156px);
+  object-fit: contain;
+  background: #171510;
+  border: 1px solid #886d47;
+}
+.realm-dialog .battle-library-brief h3 { margin: 0 0 4px; font: 650 20px/1.12 Literata, Georgia, serif; }
+.battle-library-brief p { margin: 0; line-height: 1.4; }
+.battle-library-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.battle-library-sides > .realm-button { display: flex; gap: 6px; justify-content: flex-start; padding-inline: 5px; text-align: left; }
+.battle-library-sides .envoy-portrait { flex: 0 0 30px; width: 30px; border: 1px solid #b99a69; border-radius: 2px; }
+.battle-library-sides span > :is(b, small) { display: block; overflow-wrap: anywhere; }
+.battle-library-sides small { font-size: .79em; }
+.battle-library-roster { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.battle-library-roster > li {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 46px;
+  padding: 2px 3px;
+  border: 1px solid #806746;
+  background: #302719;
+  font-size: .82em;
+}
+.realm-dialog .battle-library-roster .tactical-unit-avatar { width: 23px; height: 23px; }
+.battle-library-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.battle-library-footer > .realm-button { flex: 0 0 auto; width: auto; }
+.battle-library-footer [role=alert] { color: #ffc399; }
+@media (max-width: 560px) and (orientation: portrait) {
+  .battle-library { grid-template: auto minmax(0, .85fr) minmax(0, 1.15fr) / minmax(0, 1fr); gap: 6px; }
+  .battle-library-footer { flex-wrap: wrap; }
+  .battle-library-sides, .battle-library-footer > .realm-button { width: 100%; }
+}
+@media (orientation: landscape) and (max-height: 440px) {
+  .battle-library-brief > img { height: min(74px, 18dvh); }
+}

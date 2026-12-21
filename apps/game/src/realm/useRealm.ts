@@ -1,14 +1,15 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, battleConstructionQuote, BATTLE_TICK_MS, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
+  actRealm, advanceRealmBot, battleConstructionQuote, BATTLE_TICK_MS, cityCount, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
   deployNavalShip, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain, realmBattleTerrain,
-  realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
+  realmFactionIdentity, realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Combat, CombatControls } from "./CombatView";
 import { createCheckpointStore } from "./checkpoints";
+import type { CampaignIdentity, CampaignSaveSummary } from "./checkpoints";
 import { migrateCampaignRealm } from "./migrate";
 import { cue } from "./audio";
 import { observedMarches } from "./observed-marches";
@@ -20,15 +21,26 @@ const quickMarchMs = 165;
 const frameAllowanceMs = 45;
 const marchGapMs = 60;
 const marchBudgetMs = 2200;
+const recentSaveKey = "crownmere.recent-campaign-save";
 
 interface RealmSnapshot {
   campaignId?: string;
+  campaign?: CampaignIdentity;
+  tactical?: { id: string; title: string };
   realm: RealmState;
   combat: Combat | null;
   opening: Combat | null;
   lastBattle: { opening: Combat; ending: Combat; encounter: NonNullable<RealmState["pending"]> } | null;
   hints: boolean;
   tutorialMarks: string[];
+}
+
+export type CampaignResumeResult = "loaded" | "recovered" | "damaged" | "incompatible" | "missing" | "error";
+
+function defaultCampaignName({ realm }: RealmSnapshot): string {
+  if (realm.tutorial) return "Первый колокол";
+  const name = realmFactionIdentity(realm.player)?.name ?? "Кампания";
+  return `${name} · ${realm.campaignStart?.mode === "random" ? "Случайный старт" : "Сценарная кампания"}`;
 }
 
 function isSnapshot(raw: unknown): raw is RealmSnapshot {
@@ -41,12 +53,20 @@ const store = createCheckpointStore<RealmSnapshot>({
   validate: isSnapshot,
   encounter: (state) => state.realm.pending?.id,
   campaignId: (state) => state.campaignId,
+  identify: (state) => state.campaign,
+  adopt: (state, campaign) => ({ ...state, campaign, campaignId: campaign.id }),
+  describe: ({ realm }) => ({ player: realm.player, round: realm.round, cities: cityCount(realm, realm.player) }),
+  defaultName: defaultCampaignName,
   migrate(state, previous) {
     const realm = migrateCampaignRealm(state.realm, previous.map, previous.rules);
     return realm ? { ...state, realm, lastBattle: null } : null;
   },
 });
 const newCampaignId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+function storedRecentSave() {
+  try { return localStorage.getItem(recentSaveKey); }
+  catch { return null; }
+}
 const copyCombat = (combat: Combat) => JSON.parse(JSON.stringify(combat)) as Combat;
 const opposite = (side: BattleSide) => side === "attacker" ? "defender" : "attacker";
 
@@ -65,6 +85,12 @@ function cloneView(snapshot: RealmSnapshot): RealmSnapshot {
 
 export function useRealm(reducedMotion = false) {
   const current = useRef<RealmSnapshot | null>(null);
+  const active = useRef(false);
+  const switching = useRef(false);
+  const library = useRef<CampaignSaveSummary[]>([]);
+  const recent = useRef<string | null>(null);
+  const revision = useRef(0);
+  const savedRevision = useRef(0);
   const marchViewport = useRef<((path: readonly Point[]) => boolean) | undefined>(undefined);
   const stationary = useRef(reducedMotion);
   stationary.current = reducedMotion;
@@ -80,26 +106,52 @@ export function useRealm(reducedMotion = false) {
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [save, setSave] = useState<{ time: number | null; error: boolean }>({ time: null, error: false });
-  const [loadIssue, setLoadIssue] = useState<"incompatible" | "damaged" | "recovery" | null>(null);
+  const [saves, setSaves] = useState<CampaignSaveSummary[]>([]);
+  const [recentSave, setRecentSave] = useState<string | null>(storedRecentSave);
+  const [loadIssue, setLoadIssue] = useState<"incompatible" | "damaged" | null>(null);
 
-  function checkpoint(state = current.current) {
-    if (!state) return;
-    void store.write(state).then(
-      (time) => setSave({ time, error: false }),
-      () => setSave((previous) => ({ ...previous, error: true })),
-    );
+  function remember(saved: CampaignSaveSummary) {
+    library.current = [saved, ...library.current.filter(({ id }) => id !== saved.id)].sort((a, b) => b.time - a.time);
+    setSaves(library.current);
+    if (current.current?.campaign?.id === saved.campaignId) {
+      rememberRecent(saved.id);
+      setSave({ time: saved.time, error: false });
+    }
+  }
+
+  function rememberRecent(id: string) {
+    if (recent.current === id) return;
+    recent.current = id;
+    setRecentSave(id);
+    try { localStorage.setItem(recentSaveKey, id); }
+    catch { /* The library remains usable if preferences cannot be stored. */ }
+  }
+
+  async function checkpoint(state = current.current, manual = false, label?: string): Promise<boolean> {
+    if (!state?.campaign) return false;
+    const at = revision.current;
+    if (!manual && at === savedRevision.current) return true;
+    try {
+      remember(await (manual ? store.writeManual(state, label) : store.write(state)));
+      if (!manual && current.current?.campaign?.id === state.campaign.id) savedRevision.current = at;
+      return true;
+    } catch {
+      if (current.current?.campaign?.id === state.campaign.id) setSave((previous) => ({ ...previous, error: true }));
+      return false;
+    }
   }
 
   function publish(state: RealmSnapshot, persist = true) {
     const previous = current.current;
     const encounter = state.realm.pending?.id;
-    if (persist && encounter && previous && !previous.realm.pending
-      && previous.campaignId === state.campaignId) {
+    if (persist && state.campaign && encounter && previous && !previous.realm.pending
+      && previous.campaign?.id === state.campaign.id) {
       void store.beforeEncounter(previous, encounter).catch(() => undefined);
     }
     current.current = state;
+    if (state.campaign) revision.current++;
     render(cloneView(state));
-    if (persist) checkpoint(state);
+    if (persist && state.campaign) void checkpoint(state);
   }
 
   function message(value: string, ok?: boolean) {
@@ -147,18 +199,14 @@ export function useRealm(reducedMotion = false) {
 
   useEffect(() => {
     let closed = false;
-    void store.read().then((result) => {
+    void store.list().then((result) => {
       if (closed) return;
-      if (result.kind === "loaded") {
-        const { value, time, recovered } = result.checkpoint;
-        publish({ ...value, campaignId: value.campaignId ?? newCampaignId() }, false);
-        setLoadIssue(recovered ? "recovery" : null);
-        setSave({ time, error: false });
-      } else if (result.kind !== "empty") {
-        setLoadIssue(result.kind);
-      }
+      library.current = result.saves;
+      recent.current = storedRecentSave();
+      setSaves(result.saves);
+      setLoadIssue(result.issue);
     }).catch(() => {
-      if (!closed) setSave({ time: null, error: true });
+      if (!closed) setLoadIssue("damaged");
     }).finally(() => {
       if (!closed) setReady(true);
     });
@@ -167,8 +215,9 @@ export function useRealm(reducedMotion = false) {
 
   useEffect(() => {
     function pause() {
+      if (!active.current) return;
       setPlaying(false);
-      checkpoint();
+      void checkpoint();
     }
     function onVisibility() {
       if (document.visibilityState === "hidden") pause();
@@ -217,7 +266,7 @@ export function useRealm(reducedMotion = false) {
 
     function accept(progressed: RealmState) {
       const currentGame = current.current;
-      if (closed || !currentGame || currentGame.realm !== latest || !acceptsMoves(latest)) return false;
+      if (closed || !active.current || !currentGame || currentGame.realm !== latest || !acceptsMoves(latest)) return false;
       latest = progressed;
       publish({ ...currentGame, realm: progressed });
       return true;
@@ -342,7 +391,7 @@ export function useRealm(reducedMotion = false) {
     function tick(now: number) {
       const state = current.current;
       const battle = state?.combat;
-      if (!state || !battle || state.realm.pending !== match) return;
+      if (!active.current || !state || !battle || state.realm.pending !== match) return;
       elapsed += Math.min(120, now - previous) * speed;
       previous = now;
       const before = battle.state.tick;
@@ -387,14 +436,76 @@ export function useRealm(reducedMotion = false) {
   }
 
   function goToMenu() {
+    if (switching.current) return;
+    const state = current.current;
     setPlaying(false);
-    setOpen(false);
-    checkpoint();
+    if (!state?.campaign) {
+      active.current = false;
+      current.current = null;
+      render(null);
+      setOpen(false);
+      return;
+    }
+    switching.current = true;
+    void checkpoint(state).then((saved) => {
+      switching.current = false;
+      if (!saved) {
+        message("Не удалось сохранить кампанию перед выходом.", false);
+        return;
+      }
+      active.current = false;
+      setOpen(false);
+    });
+  }
+
+  function activate(state: RealmSnapshot, time: number | null) {
+    active.current = true;
+    setOpen(true);
+    setPlaying(false);
+    setSpeed(1);
+    setNotice("");
+    setTrainingDecision(null);
+    setSave({ time, error: false });
+    current.current = state;
+    savedRevision.current = time === null ? -1 : revision.current;
+    render(cloneView(state));
+  }
+
+  async function continueGame(id?: string, recover = false): Promise<CampaignResumeResult> {
+    const saveId = id ?? (library.current.find((entry) => entry.id === recent.current) ?? library.current[0])?.id;
+    if (!saveId) return "missing";
+    if (switching.current) return "error";
+    switching.current = true;
+    try {
+      const result = await store.read(saveId);
+      if (result.kind === "loaded") {
+        const { value, time, recovered } = result.checkpoint;
+        if (recovered && !recover) return "recovered";
+        activate(value, time);
+        rememberRecent(saveId);
+        if (recovered) {
+          revision.current++;
+          void checkpoint(value);
+        }
+        return "loaded";
+      }
+      return result.kind === "empty" ? "missing" : result.kind;
+    } catch {
+      return "error";
+    } finally {
+      switching.current = false;
+    }
+  }
+
+  function saveManual(label?: string): Promise<boolean> {
+    if (!active.current || switching.current) return Promise.resolve(false);
+    setPlaying(false);
+    return checkpoint(current.current, true, label);
   }
 
   const controls: CombatControls = {
     playing, speed, message, leave: goToMenu,
-    pause: () => { if (playing) checkpoint(); setPlaying(!playing); },
+    pause: () => { if (playing) void checkpoint(); setPlaying(!playing); },
     tempo: () => setSpeed(speed === 1 ? 2 : 1),
     start() {
       const state = current.current;
@@ -462,23 +573,23 @@ export function useRealm(reducedMotion = false) {
   return {
     snapshot, realm, ready, open, playing, save, loadIssue, notice, controls, message, send, finish, trainingDecision,
     botMarch, registerMarchViewport, canSkipBotMarches: Boolean(botTurn && !reducedMotion && botTurn !== skipRound), skipBotMarches,
-    goToMenu,
-    continueGame() {
-      if (loadIssue === "recovery") checkpoint();
-      setLoadIssue(null);
-      setOpen(true);
-      setPlaying(false);
-      message("");
+    goToMenu, continueGame, saveManual, saves, latest: saves.find(({ id }) => id === recentSave) ?? saves[0],
+    startGame(config: RealmConfig, name?: string) {
+      if (switching.current) return;
+      const realm = createRealm(config);
+      if (!config.tutorial) realm.eventSeed = Math.floor(Math.random() * 0x100000000);
+      const campaignId = newCampaignId();
+      const start = { campaignId, realm, combat: null, opening: null, lastBattle: null, hints: Boolean(config.tutorial), tutorialMarks: [] };
+      const campaign = { id: campaignId, name: name?.trim().slice(0, 60) || defaultCampaignName(start), startedAt: Date.now() };
+      const state = { ...start, campaign };
+      activate(state, null);
+      void checkpoint(state);
     },
-    startGame(config: RealmConfig) {
-      setOpen(true);
-      setPlaying(false);
-      setSpeed(1);
-      message("");
-      setLoadIssue(null);
-      const campaign = createRealm(config);
-      if (!config.tutorial) campaign.eventSeed = Math.floor(Math.random() * 0x100000000);
-      publish({ campaignId: newCampaignId(), realm: campaign, combat: null, opening: null, lastBattle: null, hints: Boolean(config.tutorial), tutorialMarks: [] });
+    startTactical(realm: RealmState, id: string, title: string) {
+      const combat = setupCombat(realm);
+      if (!combat || switching.current) return false;
+      activate({ tactical: { id: `${id}/${newCampaignId()}`, title }, realm, combat, opening: copyCombat(combat), lastBattle: null, hints: false, tutorialMarks: [] }, null);
+      return true;
     },
     repeat() {
       const state = current.current;

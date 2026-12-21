@@ -42,6 +42,7 @@ import { IntelCrest, intelOwnerName, intelSourceName } from "./Intel";
 import { AgentsPanel, agentSigns, agentStatus, agentSupport } from "./Agents";
 import { PortSecurity, portBlockadeLabel } from "./PortSecurity";
 import { cue } from "./audio";
+import { ManualSaveAction } from "./ManualSaveAction";
 import "./campaign-hud.css";
 import "./campaign-context.css";
 
@@ -116,7 +117,7 @@ function outcome(combat: Combat, location: CombatLocation) {
     id: ship.id, name: NAVAL_SHIPS[ship.kind].name, side: ship.side, before: ship.condition,
     faction: battleFaction(ship.side, location), allied: false,
   }));
-  const title = result.winner === null ? "Обе стороны потеряли флот" : location.reliefOnly
+  const title = result.winner === null ? combat.kind === "naval" ? "Обе стороны потеряли флот" : "Ничья" : location.reliefOnly
     ? won ? "Союзник победил" : "Союзник уступил поле" : won ? "Победа" : "Поле осталось за противником";
   return {
     won, title,
@@ -283,7 +284,9 @@ export function RealmView({ realm, session, settings, toggle }: {
   }), [realm, activeGroups, match]);
   const marchLegs = useMemo(() => plans.filter(p => !selected || p.id === selected.id).flatMap(p => p.legs), [plans, selected]);
   const combat = session.snapshot?.combat;
+  const tactical = session.snapshot?.tactical;
   const location = match ? locationFor(match, realm.player) : undefined;
+  if (location && tactical) location.label = tactical.title;
   const combatOutcome = combat && location ? outcome(combat, location) : null;
   const lastBattle = session.snapshot?.lastBattle;
   const tutorialActive = realm.tutorial && session.snapshot?.hints;
@@ -528,8 +531,9 @@ export function RealmView({ realm, session, settings, toggle }: {
     const usedTutorialReplay = realm.tutorial && !session.snapshot?.tutorialMarks.includes("battle-accepted");
     return <>
       <CombatView key={`${combat.state.id}-${Boolean(combat.state.result)}`} combat={combat} location={location} controls={session.controls}
+        saveManual={tactical ? undefined : session.saveManual}
         notice={session.notice} reducedMotion={settings.reducedMotion} highQuality={settings.highQuality} player={realm.player}
-        campaignId={session.snapshot?.campaignId}
+        campaignId={session.snapshot?.campaignId ?? tactical?.id}
         tutorialHint={tutorialActive && !session.snapshot?.tutorialMarks.includes("battle") && !combat.auto && !combatOutcome ? {
           text: tutorialHints.battle,
           dismiss: () => session.markHint("battle"),
@@ -554,9 +558,10 @@ export function RealmView({ realm, session, settings, toggle }: {
           </section>;
         })}</div>
         <div className="action-stack">
-          <Button primary onClick={() => { session.finish(); if (usedTutorialReplay) session.markHint("battle-accepted"); }}>Принять итог</Button>
-          {usedTutorialReplay && <Button onClick={session.repeat}>Повторить с расстановки</Button>}
-          {match.kind === "naval" && combatOutcome.won && match.portId && match.attackerFaction === realm.player
+          {tactical ? <Button primary onClick={session.goToMenu}>В главное меню</Button>
+            : <Button primary onClick={() => { session.finish(); if (usedTutorialReplay) session.markHint("battle-accepted"); }}>Принять итог</Button>}
+          {(tactical || usedTutorialReplay) && <Button onClick={session.repeat}>Повторить с расстановки</Button>}
+          {!tactical && match.kind === "naval" && combatOutcome.won && match.portId && match.attackerFaction === realm.player
             && <Button onClick={() => session.finish(true)}>Остаться у причала и перекрыть рейс</Button>}
         </div>
       </Dialog>}
@@ -616,7 +621,7 @@ export function RealmView({ realm, session, settings, toggle }: {
 
     <div className="realm-theater">
       <section className="realm-campaign-map" aria-label="Карта кампании">
-        <Board mode="campaign" viewKey={`realm/map/${worldTerrainVersion}/${realm.player}`} center={viewCenter} cameraKey={cameraKey} overview={overview} showZoomControls
+        <Board mode="campaign" viewKey={`realm/map/${worldTerrainVersion}/${session.snapshot?.campaignId ?? realm.player}`} center={viewCenter} cameraKey={cameraKey} overview={overview} showZoomControls
           pickMode={inspecting ? "none" : selected ? "direct" : "markers"}
           registerMarchViewport={activeOverlay ? undefined : session.registerMarchViewport}
           battleApproach={approach}
@@ -1119,13 +1124,18 @@ export function RealmView({ realm, session, settings, toggle }: {
     </Dialog>}
     {activeOverlay?.kind === "journal" && <Chronicle realm={realm} session={session} close={() => setOverlay(null)}
       replay={lastBattle ? () => { setOverlay(null); setReplayOpen(true); } : undefined} />}
-    {activeOverlay?.kind === "menu" && <Dialog title="Коронный плёс" onClose={() => setOverlay(null)}>
+    {activeOverlay?.kind === "menu" && <Dialog title="Пауза кампании" onClose={() => setOverlay(null)}>
       <CampaignArtwork scene="kingdom" faction={realm.player} />
-      <div className="campaign-menu-actions"><Button primary onClick={() => setOverlay(null)}>Продолжить</Button>
-      <Button onClick={() => toggleForces("army", menuButton.current)}>Ваши войска</Button>
-      {!realm.tutorial && <Button onClick={() => setOverlay({ kind: "agents" })}>Агентура</Button>}
-      <Button onClick={() => setOverlay({ kind: "settings" })}>Настройки</Button><Button onClick={() => setOverlay({ kind: "help" })}>Справочник</Button>
-      <Button onClick={session.goToMenu}>В главное меню</Button></div>
+      {session.save.error && session.notice && <p role="status">{session.notice}</p>}
+      <div className="campaign-menu-actions">
+        <Button primary onClick={() => setOverlay(null)}>Продолжить</Button>
+        <ManualSaveAction save={session.saveManual} />
+        <Button onClick={() => toggleForces("army", menuButton.current)}>Ваши войска</Button>
+        {!realm.tutorial && <Button onClick={() => setOverlay({ kind: "agents" })}>Агентура</Button>}
+        <Button onClick={() => setOverlay({ kind: "settings" })}>Настройки</Button>
+        <Button onClick={() => setOverlay({ kind: "help" })}>Справочник</Button>
+        <Button className="campaign-menu-exit" onClick={session.goToMenu}>В главное меню</Button>
+      </div>
     </Dialog>}
     {activeOverlay?.kind === "settings" && <Dialog title="Настройки" onClose={() => setOverlay(null)}><Preferences settings={settings} toggle={toggle} /></Dialog>}
     {activeOverlay?.kind === "help" && <CampaignCodex atlas={atlas} realm={realm} close={() => setOverlay(null)} /> }

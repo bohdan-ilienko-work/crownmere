@@ -20,6 +20,7 @@ import { battleSiegeSites, battleUnitWallView, canDefendWall, nearestBattleWallP
   siegeSiteMarkers, wallRepulseNotice } from "./battleSiege";
 import type { SiegeSite, WallPost } from "./battleSiege";
 import { cue } from "./audio";
+import { ManualSaveAction } from "./ManualSaveAction";
 
 export type Combat =
   | { kind: "land"; state: BattleState; stage: "deployment" | "active"; auto: boolean }
@@ -276,10 +277,11 @@ function readSelection(key: string) {
   }
 }
 
-export function CombatView({ combat, location, controls, notice, reducedMotion, highQuality, player, campaignId, tutorialHint }: {
+export function CombatView({ combat, location, controls, saveManual, notice, reducedMotion, highQuality, player, campaignId, tutorialHint }: {
   combat: Combat;
   location: CombatLocation;
   controls: CombatControls;
+  saveManual?: () => Promise<boolean>;
   notice: string;
   reducedMotion: boolean;
   highQuality: boolean;
@@ -294,10 +296,12 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const [tool, setTool] = useState<OrderTool | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [wallAssignment, setWallAssignment] = useState<{ unitId: string; text: string }>();
+  const cardRail = useRef<HTMLDivElement>(null);
   const cardGesture = useRef<{ pointer: number; x: number; y: number; ids: Set<string>; moved: boolean } | null>(null);
   const suppressCardClick = useRef(false);
   const units = unitList(combat, location);
   const friendly = units.filter((unit) => unit.side === location.playerSide && !unit.allied);
+  const largeRoster = friendly.length > 10;
   const living = friendly.filter(({ canAct }) => canAct);
   const selection = picked?.filter((id) => living.some((unit) => unit.id === id)) ?? living.slice(0, 1).map(({ id }) => id);
   const selected = friendly.find((unit) => selection.includes(unit.id));
@@ -323,6 +327,10 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
   const engineer = deploying ? undefined : landBattle?.units.find((unit) => unit.kind === "ENG" && selection.includes(unit.id));
   const supplies = engineer?.supplies ?? BATTLE_ENGINEER_SUPPLIES;
   const buildTool = tool === "stakes" || tool === "earthwork" ? tool : undefined;
+  function pageRoster(direction: -1 | 1) {
+    const rail = cardRail.current;
+    if (rail) rail.scrollBy({ left: direction * rail.clientWidth * .85, behavior: reducedMotion ? "instant" : "smooth" });
+  }
   const buildOrder = engineer && landBattle?.pending.find(({ unitId }) => unitId === engineer.id)?.order;
   const construction = engineer?.construction;
   const duration = water ? 3000 : combat.state.spec.kind === "assault" ? 4800 : 3600;
@@ -617,7 +625,9 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
       {selected?.battles !== undefined && selection.length === 1 && <span className="combat-message">
         {unitExperienceLabel(selected.battles).detail}
       </span>}
-      <div className="unit-cards combat-cards" data-grouping={grouping || undefined} aria-label={water ? "Ваши суда" : "Ваши отряды"}
+      <div className="combat-roster-rail" data-large={largeRoster || undefined}>
+        {largeRoster && <Button className="combat-roster-page" aria-label="Предыдущие отряды" onClick={() => pageRoster(-1)}><Icon name="arrow" /></Button>}
+        <div ref={cardRail} className="unit-cards combat-cards" data-grouping={grouping || undefined} aria-label={water ? "Ваши суда" : "Ваши отряды"}
         onPointerDown={startCardGesture} onPointerMove={extendCardGesture} onPointerUp={finishCardGesture}
         onPointerCancel={finishCardGesture} onPointerLeave={finishCardGesture}>
         {friendly.map((unit) => {
@@ -641,14 +651,18 @@ export function CombatView({ combat, location, controls, notice, reducedMotion, 
             </span>
           </button>;
         })}
+        </div>
+        {largeRoster && <Button className="combat-roster-page" aria-label="Следующие отряды" onClick={() => pageRoster(1)}><Icon name="arrow" /></Button>}
       </div>
       {grouping && <span className="combat-selection" role="status">Выбрано: {selection.length}</span>}
     </div>}
     {confirm && <Dialog title="Пауза" onClose={() => setConfirm(false)}>
       <p><Crest id={location.attacker} /> {factionName(location.attacker)} <span> — </span> <Crest id={location.defender} /> {factionName(location.defender)}</p>
+      {saveManual && notice && <p role="status">{notice}</p>}
       <div className="action-stack">
         <Button primary onClick={() => setConfirm(false)}>Остаться на поле</Button>
-        <Button onClick={controls.leave}>Сохранить бой и выйти в меню</Button>
+        {saveManual && <ManualSaveAction save={saveManual} />}
+        <Button onClick={controls.leave}>{saveManual ? "Сохранить бой и выйти в меню" : "В главное меню"}</Button>
         <Button onClick={() => { setConfirm(false); controls.withdraw(); }}>Уступить поле и отступить</Button>
       </div>
     </Dialog>}

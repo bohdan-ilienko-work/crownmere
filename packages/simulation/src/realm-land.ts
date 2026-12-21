@@ -290,7 +290,7 @@ function fallbackDeploymentPoint(encounter: RealmLandEncounter, deployed: Battle
 }
 
 function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own: RealmArmy | undefined,
-  units: RealmUnit[], attacker: boolean, city?: RealmCity): BattleUnitSpec[] | null {
+  units: RealmUnit[], attacker: boolean, city?: RealmCity, broadRanks = false): BattleUnitSpec[] | null {
   const { battle } = encounter;
   const { approach } = battle;
   const side = attacker ? 'attacker' : 'defender';
@@ -319,9 +319,11 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
   const defendingHome = !attacker && encounter.mode === 'assault' && city?.owner === encounter.defenderFaction;
   const shieldId = city?.owner === 3 && !attacker ? city.garrison.find(({ strength }) => strength > 0)?.id : undefined;
   // Leave room for complete ranks. Narrow courts form additional files in depth.
-  const columns = inside && walls?.length ? Math.min(4, Math.max(2, Math.floor((gate!.wallWidth ?? 44) / 18))) : 4;
+  const columns = inside && walls?.length
+    ? Math.min(broadRanks ? 6 : 4, Math.max(2, Math.floor((gate!.wallWidth ?? 44) / (broadRanks ? 13 : 18))))
+    : broadRanks ? 7 : 4;
   const interval = !walls?.length ? (inside ? 8 : 13) : inside ? Math.min(21, (gate!.wallWidth ?? 44) / columns) : 27;
-  const spacing = !walls?.length ? (inside ? 11 : 12) : inside ? 17 : 23;
+  const spacing = !walls?.length ? (inside ? 11 : 12) : inside ? (broadRanks ? 13 : 17) : 23;
   for (const [index, unit] of units.entries()) {
     const column = index % columns;
     const file = Math.floor(index / columns);
@@ -484,7 +486,7 @@ function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter):
 }
 
 export function prepareRealmLandBattle(state: RealmState, id: string, attacker: RealmArmy,
-  mode: RealmLandEncounter['mode'], defender?: RealmArmy, city?: RealmCity): RealmLandEncounter | null {
+  mode: RealmLandEncounter['mode'], defender?: RealmArmy, city?: RealmCity, broadRanks = false): RealmLandEncounter | null {
   if (!realmArmyOnLand(attacker) || (defender && !realmArmyOnLand(defender))) return null;
   const exit = mode === 'sortie' && city ? province(city.id).gate : undefined;
   const attackerPosition = exit ?? attacker.position;
@@ -546,9 +548,9 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
       cityId: city?.id, point, field, battle, attackerPosition, defenderPosition,
       canRetreat: mode === 'field' && defender && !defender.retreated ? landRetreatOptions(state, defender, attacker.position, attacker.id, axis) : [],
     };
-    const attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city);
+    const attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city, broadRanks);
     const defending = [...(defender?.units ?? []), ...(mode === 'assault' ? city?.garrison.filter(({ strength }) => strength > 0) ?? [] : [])];
-    const defenders = deployRealmUnits(state, encounter, defender, defending, false, city);
+    const defenders = deployRealmUnits(state, encounter, defender, defending, false, city, broadRanks);
     if (attackers && defenders) {
       encounter.battle.units = [...attackers, ...defenders];
       if (!state.tutorial) {

@@ -177,7 +177,17 @@
 .combat-tools .realm-button { min-width: 44px; width: auto; padding-inline: 7px; }
 .battle-clock-digits { padding: 4px 7px; color: var(--gold); font-variant-numeric: tabular-nums; font-size: clamp(12px, 2vw, 20px); font-weight: 700; }
 .combat-touch { position: absolute; z-index: 2; bottom: max(4px, env(safe-area-inset-bottom)); left: max(7px, env(safe-area-inset-left)); right: max(7px, env(safe-area-inset-right)); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
-.combat-touch > .combat-order-rail, .combat-touch > .unit-cards { pointer-events: auto; }
+.combat-touch > .combat-order-rail, .combat-touch > .combat-roster-rail { pointer-events: auto; }
+.combat-roster-rail { max-width: 100%; }
+.combat-roster-rail[data-large] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: 100%;
+  align-items: center;
+  gap: 3px;
+}
+.combat-roster-rail .combat-roster-page { width: 44px; padding: 0; justify-content: center; }
+.combat-roster-page:first-child svg { transform: rotate(180deg); }
 .combat-order-rail { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; }
 .combat-orders, .combat-cards { max-width: 100%; }
 .combat-order-rail > .combat-engineering { flex-wrap: wrap; align-items: center; padding: 3px; }

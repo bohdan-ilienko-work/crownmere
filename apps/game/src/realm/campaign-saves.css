@@ -1,0 +1,56 @@
+.campaign-save-library {
+  display: grid;
+  gap: 7px;
+  color: #eadcc0;
+  min-width: 0;
+}
+.campaign-save-group {
+  border: 1px solid #806c50;
+  border-inline-start: 3px solid var(--save-accent, #c49a60);
+  background: #30271d;
+}
+.realm-dialog .campaign-save-group summary {
+  display: grid;
+  grid-template-columns: 39px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 9px;
+  min-height: 53px;
+  padding: 6px 11px 6px 7px;
+  cursor: pointer;
+  list-style: none;
+}
+.campaign-save-group summary::-webkit-details-marker { display: none; }
+.campaign-save-group summary:focus-visible { outline: 2px solid #e8ba70; outline-offset: -2px; }
+.campaign-save-portrait {
+  width: 39px;
+  height: 39px;
+  border: 1px solid var(--save-accent, #c49a60);
+  border-radius: 2px;
+}
+.campaign-save-group-title { display: grid; min-width: 0; gap: 3px; }
+.campaign-save-group-title > strong { color: #f0dbae; font: 650 16px/1.1 Literata, Georgia, serif; overflow-wrap: anywhere; }
+.campaign-save-group-title > small, .campaign-save-record small { font-size: 11px; color: #d3bb94; line-height: 1.25; }
+.campaign-save-expander { width: 17px; color: #e7c388; }
+.campaign-save-group[open] .campaign-save-expander { transform: rotate(90deg); }
+.campaign-save-group > ul { display: grid; gap: 3px; margin: 0; padding: 5px; list-style: none; border-top: 1px solid #68583f; }
+.campaign-save-group .campaign-save-record {
+  display: grid;
+  width: 100%;
+  min-height: 46px;
+  grid-template-columns: 18px minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
+  text-align: left;
+}
+.campaign-save-record > svg { width: 16px; height: 16px; color: #d9b474; }
+.campaign-save-record > span { display: grid; min-width: 0; gap: 2px; }
+.campaign-save-record strong { font-size: 13px; overflow-wrap: anywhere; }
+.campaign-save-record > time { font-size: 11px; font-variant-numeric: tabular-nums; color: #d3bb94; text-align: right; }
+.campaign-save-empty, .campaign-save-message { margin: 0; padding: 10px; line-height: 1.35; border: 1px solid #68583f; background: #30271d; }
+.campaign-save-message { color: #f1ce96; }
+@media (max-width: 420px) {
+  .campaign-save-group .campaign-save-record { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .campaign-save-record > time { max-width: 85px; }
+  .campaign-save-record > .campaign-save-record-arrow { display: none; }
+}

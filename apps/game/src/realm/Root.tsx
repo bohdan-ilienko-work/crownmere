@@ -1,8 +1,8 @@
-import { useEffect } from "react";
-import { cityCount } from "@crownmere/simulation";
-import { clearBoardViews } from "../view/Board";
+import { useEffect, useState } from "react";
+import { createTacticalScenario } from "@crownmere/simulation";
 import { unlockAudio, updateAudio } from "./audio";
 import { Button, Dialog } from "./ui";
+import { BattleLibrary } from "./BattleLibrary";
 import { RealmView } from "./RealmView";
 import { StartScreen } from "./StartScreen";
 import { useRealm } from "./useRealm";
@@ -14,6 +14,7 @@ export function Root() {
   const preferences = useSettings();
   const { settings } = preferences;
   const session = useRealm(settings.reducedMotion);
+  const [chooseBattle, setChooseBattle] = useState(false);
   const realm = session.realm;
   const battle = session.open ? session.snapshot?.combat : null;
   const tune = battle?.kind === "naval" ? "water" : battle ? "land" : "map";
@@ -33,19 +34,18 @@ export function Root() {
     };
   }, [settings, tune]);
 
-  const existing = realm && {
-    player: realm.player,
-    round: realm.round,
-    cities: cityCount(realm, realm.player),
-    time: session.save.time,
-  };
   return <div className={`realm-root ${settings.largeText ? "realm-large" : ""} ${settings.reducedMotion ? "realm-reduced" : ""}`}>
     {session.open && realm
-      ? <RealmView key={`${realm.player}-${Number(realm.tutorial)}`} realm={realm} session={session} {...preferences} />
-      : <StartScreen save={existing ?? null} ready={session.ready} loadIssue={session.loadIssue} onContinue={session.continueGame} onStart={(config) => {
-        clearBoardViews("realm/");
-        session.startGame(config);
-      }} {...preferences} />}
+      ? <RealmView key={session.snapshot?.campaignId ?? session.snapshot?.tactical?.id} realm={realm} session={session} {...preferences} />
+      : <StartScreen saves={session.saves} latest={session.latest} ready={session.ready} loadIssue={session.loadIssue}
+        onBattles={() => setChooseBattle(true)}
+        onContinue={session.continueGame} onStart={session.startGame} {...preferences} />}
+    {chooseBattle && !session.open && <BattleLibrary close={() => setChooseBattle(false)} start={(scenario, side) => {
+      const battle = createTacticalScenario(scenario.id, side);
+      if (!battle || !session.startTactical(battle, scenario.id, scenario.title)) return false;
+      setChooseBattle(false);
+      return true;
+    }} />}
     {session.trainingDecision && <Dialog title="Прервать переобучение?" onClose={session.trainingDecision.cancel}>
       <p>Отряды сохранят свой класс, опыт и численность. Вернётся {session.trainingDecision.gold} золота и {session.trainingDecision.reserves} рез.</p>
       <div className="action-stack">

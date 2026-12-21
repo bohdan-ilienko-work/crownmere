@@ -1,0 +1,8 @@
+.manual-save-action { align-self: start; min-width: 0; }
+.manual-save-action > .realm-button { width: 100%; }
+.manual-save-status { display: block; margin-top: 4px; font-size: .82em; line-height: 1.3; color: #e6cca2; }
+.manual-save-status:empty { margin: 0; }
+.manual-save-status[data-status=saved] { color: #cedba2; }
+.manual-save-status[data-status=error] { color: #ffbe9f; }
+.campaign-menu-actions { align-items: start; }
+.campaign-menu-actions > .campaign-menu-exit { grid-column: 1 / -1; }
