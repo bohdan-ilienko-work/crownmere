@@ -2,7 +2,7 @@ import { atlas, battleWindow, cityCourtyard, findTerrainRoute, imperialCapitalId
 import { createTacticalRelief } from './tactical-relief';
 import { planTacticalCamp, tacticalCampBlocksSight, tacticalCampObstructs, whiteBraidCampCity } from './tactical-camp';
 import type { BattleWindow, Point, Province } from './atlas';
-import type { BattleTerrain } from './battle';
+import type { BattleSpec, BattleTerrain } from './battle';
 import { cityDevelopment, cityMarketLevel, cityProjectName, cityUniqueDistrict, districtTypes, provinceSpecialty } from './realm-development';
 import type { DistrictType, ProvinceCommodity } from './realm-development';
 import type { RealmCity } from './realm-model';
@@ -1115,14 +1115,14 @@ export function settlementElevationBounds(plan: SettlementPlan): Box {
 
 export function tacticalSettlementTerrain(field: BattleWindow,
   { cityId, gateOpen, settlement, naturalRelief, fieldCamp }: {
-    cityId?: string; gateOpen?: boolean; settlement?: SettlementPlan; naturalRelief?: boolean; fieldCamp?: boolean;
+    cityId?: string; gateOpen?: boolean; settlement?: SettlementPlan; naturalRelief?: boolean; fieldCamp?: BattleSpec['fieldCamp'];
   } = {}): BattleTerrain {
   const world = (point: Point) => tacticalToWorld(point, field);
   const [minX, minY] = field.origin;
   const relief = naturalRelief ? createTacticalRelief({
     minX, minY, maxX: minX + field.size[0], maxY: minY + field.size[1],
   }, settlement && settlementElevationBounds(settlement), true) : undefined;
-  const camp = fieldCamp ? planTacticalCamp(field, whiteBraidCampCity) : undefined;
+  const camp = fieldCamp ? planTacticalCamp(field, whiteBraidCampCity, fieldCamp === true ? 'original' : 'populated') : undefined;
   const landOptions = { window: field, cityId, gateOpen, bypassCourtyard: camp?.cityId };
   const elevationAt = (point: Point) => {
     const place = world(point);

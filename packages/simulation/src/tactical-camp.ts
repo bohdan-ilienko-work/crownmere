@@ -12,9 +12,13 @@ export const CAMP_PROP_FOOTPRINTS = {
   banner: [1, 0.8],
   hearth: [2, 2],
   bench: [1.8, 0.7],
+  wagon: [3.2, 5.2],
+  cart: [2.4, 3.4],
+  workbench: [2.2, 1.35],
 } as const;
 
 export type TacticalCampPropKind = keyof typeof CAMP_PROP_FOOTPRINTS;
+export type TacticalCampLayout = 'original' | 'populated';
 export interface TacticalCampProp {
   kind: TacticalCampPropKind;
   center: Point;
@@ -192,7 +196,9 @@ function roadWalk(gates: readonly TacticalCampGate[], outline: readonly Point[],
   return best;
 }
 
-const propLayout: readonly [TacticalCampPropKind, Point, number, number, TacticalCampProp['accent']][] = [
+type CampPropSlot = readonly [TacticalCampPropKind, Point, number, number, NonNullable<TacticalCampProp['accent']>];
+
+const originalLayout: readonly CampPropSlot[] = [
   ['pavilion', [5.15, -4.7], 0.12, 0.9, 'navy'],
   ['tent', [6.35, 1.75], -0.18, 0.88, 'rust'],
   ['tent', [-7.7, 2.5], 0.25, 0.82, 'navy'],
@@ -204,7 +210,45 @@ const propLayout: readonly [TacticalCampPropKind, Point, number, number, Tactica
   ['banner', [2.3, -7.1], 0, 0.88, 'navy'],
 ];
 
-function buildCamp(cityId: string, center: Point, angle: number, outline: readonly Point[], roads: readonly RoadSpan[]): TacticalCampPlan {
+const populatedLayout: readonly CampPropSlot[] = [
+  // The western tent line opens onto the road through camp. Its supply awning sits near the north gate.
+  ['tent', [-7.55, -0.85], 1.48, 0.68, 'navy'],
+  ['tent', [-7.55, 2.6], 1.68, 0.79, 'olive'],
+  ['tent', [-6.48, 5.82], 1.54, 0.61, 'navy'],
+  ['canopy', [-7.0, -4.74], 0.17, 0.75, 'olive'],
+  ['cart', [-6.53, -7.20], 1.56, 0.64, 'olive'],
+  ['workbench', [-5.91, -2.82], 0.08, 0.60, 'navy'],
+  ['supplies', [-9.55, -2.72], -0.21, 0.58, 'rust'],
+  ['supplies', [-9.7, 0.96], 0.14, 0.50, 'olive'],
+  // The command tents leave space for the eastern wagon and its unloading shelter.
+  ['pavilion', [4.45, -5.10], -0.06, 0.89, 'navy'],
+  ['tent', [8.02, -1.02], -1.47, 0.60, 'rust'],
+  ['tent', [4.00, 0.95], -1.5, 0.76, 'navy'],
+  ['tent', [7.46, 2.14], -1.74, 0.55, 'rust'],
+  ['canopy', [6.92, 4.90], -0.26, 0.61, 'rust'],
+  ['wagon', [3.63, 5.78], 1.55, 0.68, 'rust'],
+  ['bench', [2.45, 3.09], 0.27, 0.68, 'navy'],
+  ['hearth', [7.78, -4.98], 0.16, 0.61, 'rust'],
+  ['supplies', [2.46, 7.72], -0.2, 0.42, 'olive'],
+  ['banner', [1.89, -7.93], 0.01, 0.78, 'navy'],
+];
+
+function ringClearance(a: readonly Point[], b: readonly Point[], clearance: number) {
+  return !contains(a, b[0]) && !contains(b, a[0])
+    && a.every((from, i) => b.every((to, j) =>
+      segmentsDistance(from, a[(i + 1) % a.length], to, b[(j + 1) % b.length]) >= clearance));
+}
+
+function laneClearance(ring: readonly Point[], lane: readonly Point[], clearance: number) {
+  return lane.every((from, index) => {
+    const to = lane[index + 1];
+    return !contains(ring, from) && (!to || ring.every((a, i) =>
+      segmentsDistance(a, ring[(i + 1) % ring.length], from, to) >= clearance));
+  });
+}
+
+function buildCamp(cityId: string, center: Point, angle: number, outline: readonly Point[], roads: readonly RoadSpan[],
+  layout: TacticalCampLayout): TacticalCampPlan {
   const walls: TacticalCampWall[] = [];
   const gates: TacticalCampGate[] = [];
   for (let index = 0; index < outline.length; index += 1) {
@@ -236,11 +280,13 @@ function buildCamp(cityId: string, center: Point, angle: number, outline: readon
   const props: TacticalCampProp[] = [];
   const obstacles = [...wallFootprints];
   const sightObstacles = wallFootprints.filter((_, index) => walls[index].style === 'palisade');
-  for (const [kind, local, rotation, scale, accent] of propLayout) {
+  for (const [kind, local, rotation, scale, accent] of layout === 'original' ? originalLayout : populatedLayout) {
     const prop = { kind, center: at(local), angle: angle + rotation, seed: props.length * 971 + 1381, scale, accent };
     const [width, depth] = CAMP_PROP_FOOTPRINTS[kind];
     const ring = footprint(prop.center, width * scale, depth * scale, prop.angle);
     if (!ring.every((point) => contains(outline, point))) continue;
+    if (layout === 'populated' && (!laneClearance(ring, mainLane, 3.04)
+      || obstacles.some((occupied) => !ringClearance(ring, occupied, 0.11)))) continue;
     props.push(prop);
     if (kind !== 'banner') obstacles.push(ring);
     if (kind === 'tent' || kind === 'pavilion' || kind === 'canopy') sightObstacles.push(ring);
@@ -248,7 +294,7 @@ function buildCamp(cityId: string, center: Point, angle: number, outline: readon
   return { cityId, center, bounds, outline, lanes, walls, gates, props, obstacles, sightObstacles };
 }
 
-function chooseCamp(cityId: string): TacticalCampPlan | undefined {
+function chooseCamp(cityId: string, layout: TacticalCampLayout): TacticalCampPlan | undefined {
   const city = atlas.provinces.find(({ id }) => id === cityId);
   if (!city) return;
   const roads = roadsNear(city.gate);
@@ -262,16 +308,17 @@ function chooseCamp(cityId: string): TacticalCampPlan | undefined {
       for (const turn of [0.11, -0.25, 0.41]) {
         const facing = angle + turn;
         const outline = campOutline.map((point) => rotateAt(center, point, facing));
-        if (usableSite(center, facing, outline, roads)) return buildCamp(city.id, center, facing, outline, roads);
+        if (usableSite(center, facing, outline, roads)) return buildCamp(city.id, center, facing, outline, roads, layout);
       }
     }
   }
 }
 
 const camps = new Map<string, TacticalCampPlan | undefined>();
-export function planTacticalCamp(field: BattleWindow, cityId: string): TacticalCampPlan | undefined {
-  if (!camps.has(cityId)) camps.set(cityId, chooseCamp(cityId));
-  const camp = camps.get(cityId);
+export function planTacticalCamp(field: BattleWindow, cityId: string, layout: TacticalCampLayout = 'populated'): TacticalCampPlan | undefined {
+  const key = `${cityId}/${layout}`;
+  if (!camps.has(key)) camps.set(key, chooseCamp(cityId, layout));
+  const camp = camps.get(key);
   if (!camp) return;
   const [x, y] = field.origin;
   const [width, depth] = field.size;

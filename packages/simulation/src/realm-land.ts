@@ -291,15 +291,62 @@ function fallbackDeploymentPoint(encounter: RealmLandEncounter, deployed: Battle
   }
 }
 
+interface CampBattleRanks {
+  columns: number;
+  interval: number;
+  lateral: number;
+  firstLine: number;
+  rowStep: number;
+  direction: number;
+  minimum: number;
+}
+
+function campBattleRanks(encounter: RealmLandEncounter, attackers: number, defenders: number,
+  broadRanks: boolean): readonly [CampBattleRanks, CampBattleRanks] | undefined {
+  if (encounter.mode !== 'field' || encounter.battle.fieldCamp !== 'populated') return;
+  const { field, battle } = encounter;
+  const camp = planTacticalCamp(field, whiteBraidCampCity, 'populated');
+  if (!camp || !battle.meeting) return;
+  const meeting = battle.meeting;
+  const [east, south] = battle.approach;
+  const depth = (point: Point) => (point[0] - meeting[0]) * east + (point[1] - meeting[1]) * south;
+  const center = worldToTactical(camp.center, field);
+  const across = (center[1] - meeting[1]) * east - (center[0] - meeting[0]) * south;
+  const campDepth = depth(center);
+  // Use the camp only when it is on one army's side, near the actual point of contact.
+  if (Math.abs(campDepth) < 24 || Math.hypot(campDepth, across) > 160) return;
+  const forward = campDepth < 0 ? 1 : -1;
+  const columns = broadRanks ? 12 : 5;
+  const step = 13;
+  const minimum = 17 + Math.max(...camp.outline.map((point) => forward * depth(worldToTactical(point, field))));
+  const files = Math.floor((forward === 1 ? attackers : defenders) / columns);
+  const first = minimum + files * step;
+  const lateral = Math.max(-34, Math.min(34, across));
+  const home = { columns, interval: 17, lateral, firstLine: forward * first, rowStep: -forward * step,
+    direction: forward, minimum };
+  const farLine = Math.max(64, first + 56);
+  const rival = { columns: broadRanks ? 9 : 5, interval: 15, lateral, firstLine: forward * farLine, rowStep: forward * 16,
+    direction: forward, minimum: farLine - 8 };
+  return forward === 1 ? [home, rival] : [rival, home];
+}
+
 function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own: RealmArmy | undefined,
-  units: RealmUnit[], attacker: boolean, city?: RealmCity, broadRanks = false): BattleUnitSpec[] | null {
+  units: RealmUnit[], attacker: boolean, city?: RealmCity, broadRanks = false, ranks?: CampBattleRanks): BattleUnitSpec[] | null {
   const { battle } = encounter;
   const { approach } = battle;
   const side = attacker ? 'attacker' : 'defender';
   const across: Point = [-approach[1], approach[0]];
   const terrain = realmBattleTerrain(encounter);
-  const camp = battle.fieldCamp ? planTacticalCamp(encounter.field, whiteBraidCampCity) : undefined;
-  const deployClear = camp && ((point: Point) => !tacticalCampContains(camp, tacticalToWorld(point, encounter.field), 4.1));
+  const camp = battle.fieldCamp ? planTacticalCamp(encounter.field, whiteBraidCampCity,
+    battle.fieldCamp === true ? 'original' : 'populated') : undefined;
+  const deployClear = (point: Point) => {
+    if (ranks) {
+      const [x, y] = battle.meeting!;
+      const depth = (point[0] - x) * approach[0] + (point[1] - y) * approach[1];
+      if (depth * ranks.direction < ranks.minimum - EPSILON) return false;
+    }
+    return !camp || !tacticalCampContains(camp, tacticalToWorld(point, encounter.field), 4.1);
+  };
   const sign = attacker ? -1 : 1;
   const deployed: BattleUnitSpec[] = [];
   const gate = battle.gate;
@@ -323,33 +370,37 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
   const defendingHome = !attacker && encounter.mode === 'assault' && city?.owner === encounter.defenderFaction;
   const shieldId = city?.owner === 3 && !attacker ? city.garrison.find(({ strength }) => strength > 0)?.id : undefined;
   // Leave room for complete ranks. Narrow courts form additional files in depth.
-  const columns = inside && walls?.length
+  const columns = ranks?.columns ?? (inside && walls?.length
     ? Math.min(broadRanks ? 6 : 4, Math.max(2, Math.floor((gate!.wallWidth ?? 44) / (broadRanks ? 13 : 18))))
-    : broadRanks ? 7 : 4;
-  const interval = !walls?.length ? (inside ? 8 : 13) : inside ? Math.min(21, (gate!.wallWidth ?? 44) / columns) : 27;
+    : broadRanks ? 7 : 4);
+  const interval = ranks?.interval ?? (!walls?.length ? (inside ? 8 : 13) : inside ? Math.min(21, (gate!.wallWidth ?? 44) / columns) : 27);
   const spacing = !walls?.length ? (inside ? 11 : 12) : inside ? (broadRanks ? 13 : 17) : 23;
+  const rowCenter = (file: number, depth: number) => ranks
+    ? add(add(battle.meeting!, approach, ranks.firstLine + file * ranks.rowStep), across, ranks.lateral)
+    : add(battle.meeting!, approach, sign * depth);
+  const rankSpacing = ranks ? 12 : walls?.length ? spacing - 2 : 5;
+  const fits = (point: Point) => deployClear(point) && (battle.settlement || ranks ? footprintFits(point, 2, legal) : legal(point));
   for (const [index, unit] of units.entries()) {
     const column = index % columns;
     const file = Math.floor(index / columns);
     const depth = gate ? (attacker ? 42 : 14) + file * spacing : 64 + file * 17;
-    const center = add(battle.meeting!, approach, sign * depth);
+    const center = rowCenter(file, depth);
     const offset = (column - (columns - 1) / 2) * interval;
     const base = add(center, across, offset);
     let point: Point | undefined;
     for (let ring = 0; ring <= (inside ? 2 : 18) && !point; ring++) {
-      const shifted = add(base, approach, sign * ring * 3);
+      const shifted = add(base, approach, sign * (ranks ? ring % 4 : ring) * 3);
       for (const shift of ring ? [0, ring * 3, -ring * 3] : [0]) {
         const candidate = add(shifted, across, shift);
-        if (deployed.every(({ position }) => distance(position, candidate) >= (walls?.length ? spacing - 2 : 5))
-          && deployClear?.(candidate) !== false
-          && (battle.settlement ? footprintFits(candidate, 2, legal) : legal(candidate))
+        if (deployed.every(({ position }) => distance(position, candidate) >= rankSpacing)
+          && fits(candidate)
           && (!connected || connected(candidate))) {
           point = candidate;
           break;
         }
       }
     }
-    point ??= fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected, deployClear);
+    if (!ranks) point ??= fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected, deployClear);
     if (!point) return null;
     const faction = attacker ? encounter.attackerFaction : encounter.defenderFaction;
     const fortShield = !attacker && city?.garrison.some(({ id }) => id === unit.id) ? cityFortification(city).garrisonShield : 0;
@@ -366,11 +417,13 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
   if (battle.moraleRules && hero?.profession === 'general' && own?.units.length) {
     const secondLine = Math.ceil(own.units.length / columns) - 1;
     const depth = inside ? (gate!.depth ?? 36) - 6 : gate ? 62 + secondLine * spacing : 84 + secondLine * 17;
-    const base = add(battle.meeting!, approach, sign * depth);
-    const positions = [0, -10, 10, -16, 16].filter((offset) => !inside || Math.abs(offset) <= (gate!.wallWidth ?? 44) / 2 - 3);
-    const position = positions.map((offset) => add(base, across, offset)).find((point) => deployClear?.(point) !== false && footprintFits(point, 2, legal)
-      && deployed.every((unit) => distance(unit.position, point) >= (walls?.length ? 15 : 8)) && (!connected || connected(point)))
-      ?? fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected, deployClear);
+    const base = rowCenter(ranks ? Math.floor(units.length / columns) : secondLine, depth);
+    const offsets = ranks ? Array.from({ length: columns * 2 - 1 }, (_, slot) => Math.ceil(slot / 2) * (slot % 2 ? -1 : 1) * interval / 2)
+      : [0, -10, 10, -16, 16];
+    const positions = offsets.filter((offset) => !inside || Math.abs(offset) <= (gate!.wallWidth ?? 44) / 2 - 3);
+    let position = positions.map((offset) => add(base, across, offset)).find((point) => deployClear(point) && footprintFits(point, 2, legal)
+      && deployed.every((unit) => distance(unit.position, point) >= (ranks ? rankSpacing : walls?.length ? 15 : 8)) && (!connected || connected(point)));
+    if (!ranks) position ??= fallbackDeploymentPoint(encounter, deployed, attacker, legal, connected, deployClear);
     if (!position) return null;
     const strength = 100;
     deployed.push({ id: `commander-${hero.id}`, kind: 'R', side, position, strength, commander: { id: hero.id, name: hero.name },
@@ -516,7 +569,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
       id, kind: mode === 'assault' ? 'assault' : 'field', size: [field.size[0] * 4, field.size[1] * 4],
       approach: courtAxis, meeting, units: [],
       ...(state.tutorial ? {} : { moraleRules: 'witness', naturalRelief: true }),
-      ...(!state.tutorial && mode !== 'assault' ? { fieldCamp: true } : {}),
+      ...(!state.tutorial && mode !== 'assault' ? { fieldCamp: 'populated' } : {}),
       ...(settlement ? { settlement } : {}),
     };
     if (mode === 'assault' && city) {
@@ -554,9 +607,14 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
       cityId: city?.id, point, field, battle, attackerPosition, defenderPosition,
       canRetreat: mode === 'field' && defender && !defender.retreated ? landRetreatOptions(state, defender, attacker.position, attacker.id, axis) : [],
     };
-    const attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city, broadRanks);
     const defending = [...(defender?.units ?? []), ...(mode === 'assault' ? city?.garrison.filter(({ strength }) => strength > 0) ?? [] : [])];
-    const defenders = deployRealmUnits(state, encounter, defender, defending, false, city, broadRanks);
+    const ranks = campBattleRanks(encounter, attacker.units.length, defending.length, broadRanks);
+    let attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city, broadRanks, ranks?.[0]);
+    let defenders = deployRealmUnits(state, encounter, defender, defending, false, city, broadRanks, ranks?.[1]);
+    if (ranks && (!attackers || !defenders)) {
+      attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, city, broadRanks);
+      defenders = deployRealmUnits(state, encounter, defender, defending, false, city, broadRanks);
+    }
     if (attackers && defenders) {
       encounter.battle.units = [...attackers, ...defenders];
       if (!state.tutorial) {

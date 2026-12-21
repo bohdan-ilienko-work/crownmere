@@ -17,6 +17,39 @@ function along(from: Point, to: Point, step: number) {
 }
 
 describe('White Braid camp', () => {
+  it('groups the tents on both sides of the lane and equips the awnings for loading and repair', () => {
+    const plan = camp();
+    const tents = plan.props.filter(({ kind }) => kind === 'tent');
+    const [front, back] = plan.gates;
+    const side = ([x, y]: Point) => (back.position[0] - front.position[0]) * (y - front.position[1])
+      - (back.position[1] - front.position[1]) * (x - front.position[0]);
+    expect(tents).toHaveLength(6);
+    expect(tents.filter(({ center }) => side(center) < 0)).toHaveLength(3);
+    expect(tents.filter(({ center }) => side(center) > 0)).toHaveLength(3);
+
+    const awnings = plan.props.filter(({ kind }) => kind === 'canopy');
+    expect(awnings).toHaveLength(2);
+    for (const kind of ['wagon', 'cart', 'workbench'] as const) {
+      const prop = plan.props.find(({ kind: other }) => other === kind)!;
+      expect(prop, kind).toBeDefined();
+      expect(awnings.some(({ center }) => Math.hypot(center[0] - prop.center[0], center[1] - prop.center[1]) < 4.25)).toBe(true);
+      expect(tacticalCampObstructs(plan, prop.center)).toBe(true);
+    }
+    expect(plan.props.filter(({ kind }) => kind === 'supplies')).toHaveLength(3);
+  });
+
+  it('keeps the previous camp plan for battles saved with the original layout', () => {
+    const populated = camp();
+    const original = planTacticalCamp(field, whiteBraidCampCity, 'original')!;
+    expect(original.center).toEqual(populated.center);
+    expect(original.outline).toEqual(populated.outline);
+    expect(original.gates).toEqual(populated.gates);
+    expect(original.lanes).toEqual(populated.lanes);
+    expect(original.props.map(({ kind }) => kind)).toEqual([
+      'pavilion', 'tent', 'tent', 'canopy', 'supplies', 'rack', 'hearth', 'bench', 'banner',
+    ]);
+  });
+
   it('uses the same nearby site in adjacent battle windows and leaves the atlas roads open', () => {
     const plan = camp();
     expect(plan).toBeDefined();

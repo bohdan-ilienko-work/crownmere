@@ -76,23 +76,23 @@ function crate(model: Model, x: number, y: number, size: number, turn = 0, base 
   }
 }
 
-function barrel(model: Model, x: number, y: number, radius: number, height: number) {
-  model.post(x, y, 0, height, radius, '#906741');
+function barrel(model: Model, x: number, y: number, radius: number, height: number, base = 0) {
+  model.post(x, y, base, base + height, radius, '#906741');
   for (const position of [.26, .73]) {
-    model.post(x, y, height * position, height * (position + .08),
+    model.post(x, y, base + height * position, base + height * (position + .08),
       radius * (1.01 - position * .18), '#5C594A');
   }
-  model.disc(x, y, radius * .75, height + .003, '#AA8153', 5);
+  model.disc(x, y, radius * .75, base + height + .003, '#AA8153', 5);
 }
 
-function bundles(model: Model, x: number, y: number, width: number, turn: number) {
+function bundles(model: Model, x: number, y: number, width: number, turn: number, base = 0) {
   const at = (u: number, v: number) => offset([x, y], u, v, turn);
   const first = at(.09, -.12);
   const second = at(-.21, .19);
-  model.disc(first[0], first[1], width * .50, .23, '#AA956B', 5, .76);
-  model.disc(second[0], second[1], width * .44, .175, '#B39D70', 6, .64);
-  model.post(first[0], first[1], .01, .225, width * .49, '#A99162');
-  model.post(second[0], second[1], .01, .17, width * .45, '#9C875D');
+  model.disc(first[0], first[1], width * .50, base + .23, '#AA956B', 5, .76);
+  model.disc(second[0], second[1], width * .44, base + .175, '#B39D70', 6, .64);
+  model.post(first[0], first[1], base + .01, base + .225, width * .49, '#A99162');
+  model.post(second[0], second[1], base + .01, base + .17, width * .45, '#9C875D');
 }
 
 function entryMats(model: Model, width: number, length: number, y: number) {
@@ -281,6 +281,140 @@ function bench(model: Model) {
   model.post(-.41, -.096, .43, .56, .12, '#7C744F');
 }
 
+function wheel(model: Model, x: number, y: number, radius: number, phase: number) {
+  const sides = 9;
+  const rimWidth = .094;
+  const tireWidth = radius * .16;
+  const side = Math.sign(x);
+  const axle = radius + .032;
+  const circle = (index: number, depth: number, size: number): Vertex => {
+    const theta = phase + 2 * Math.PI * index / sides;
+    return [x + side * depth, y + Math.cos(theta) * size, axle + Math.sin(theta) * size];
+  };
+  for (let index = 0; index < sides; index += 1) {
+    const next = index + 1;
+    const shade = .91 + .14 * Math.sin(2 * Math.PI * index / sides);
+    const a = circle(index, rimWidth, radius);
+    const b = circle(next, rimWidth, radius);
+    const inner = radius - tireWidth;
+    const back = circle(index, -rimWidth, radius);
+    const backNext = circle(next, -rimWidth, radius);
+    model.quad(a, b, circle(next, rimWidth, inner), circle(index, rimWidth, inner), tint('#8F6948', shade));
+    model.quad(a, back, backNext, b, tint('#645548', shade));
+    const n = index + .5;
+    const [u, v, w] = circle(n, rimWidth * .74, inner + .009);
+    const theta = phase + 2 * Math.PI * n / sides;
+    const dy = -Math.sin(theta) * .022;
+    const dz = Math.cos(theta) * .022;
+    model.quad([u, y + dy, axle + dz], [u, y - dy, axle - dz], [u, v - dy, w - dz],
+      [u, v + dy, w + dz], tint('#A97F52', shade));
+    model.triangle([x + side * .17, y, axle], circle(index, rimWidth, radius * .24),
+      circle(next, rimWidth, radius * .24), tint('#B58F60', shade));
+  }
+}
+
+function axle(model: Model, y: number, span: number, radius: number, phase: number) {
+  model.box(0, y, span * 2.08, .125, radius - .035, radius + .103, '#67503C');
+  wheel(model, -span, y, radius, phase);
+  wheel(model, span, y, radius, phase + .10);
+}
+
+function timberBed(model: Model, width: number, length: number, floor: number, rim: number) {
+  model.box(0, 0, width, length, floor - .14, floor, dryTimber);
+  for (const sign of [-1, 1]) {
+    const x = sign * width * .49;
+    model.box(x, 0, .13, length + .04, floor - .033, floor + rim, '#875D3D', sign * .008);
+    model.box(x, -.015, .18, length + .12, floor + rim - .042, floor + rim + .041, '#AB8051');
+    cord(model, [x + sign * .075, -length * .40, floor + .04], [x + sign * .075, length * .35, floor + rim * .86], .025, '#795337');
+  }
+  model.box(0, length * .46, width, .13, floor, floor + rim * .84, '#936B48');
+  model.box(0, -length * .48, width, .13, floor, floor + rim * .51, '#99734C');
+  for (let plank = 1; plank < 6; plank += 1) {
+    const y = -length / 2 + plank * length / 6;
+    seam(model, [-width * .44, y, floor + .003], [width * .45, y, floor + .003], .015, '#735437');
+  }
+}
+
+function shafts(model: Model, width: number, bedEnd: number, shaftEnd: number, yHeight: number, toHeight: number,
+  woodenSpan: number, darkGrip: boolean) {
+  for (const side of [-1, 1]) {
+    cord(model, [side * width, bedEnd, yHeight], [side * width * woodenSpan, shaftEnd, toHeight], .063, '#9A754E');
+    const grip = shaftEnd + .31;
+    cord(model, [side * width * (woodenSpan * .87 + .13), grip, toHeight + .024],
+      [side * width * woodenSpan, shaftEnd, toHeight], .069, darkGrip ? '#66523E' : '#816448');
+  }
+}
+
+function wagonCover(model: Model, floor: number) {
+  const fabric = selectCanvas(model);
+  const cross = [[-.90, .12], [-.78, .49], [-.35, .76], [.30, .73], [.79, .45], [.90, .13]] as const;
+  const front: Vertex[] = cross.map(([x, h], i) => [x, -.42 + (i % 2) * .05, floor + h]);
+  const rear: Vertex[] = cross.map(([x, h], i) => [x * .98, 1.05 - (i % 2) * .045, floor + h * .88]);
+  for (let i = 0; i < cross.length - 1; i += 1) {
+    model.quad(front[i], rear[i], rear[i + 1], front[i + 1], stitchedShade(model, fabric, .87 + .21 * (1 - Math.abs(i - 2) / 2), .046));
+    const [x0, y0, h0] = front[i];
+    const [x1, y1, h1] = front[i + 1];
+    model.quad(front[i], front[i + 1], [x1 * .98, y1 + .034, h1 - .092],
+      [x0 * .98, y0 + .034, h0 - .092], model.accent.hem);
+  }
+  model.quad(rear[0], rear[2], rear[3], rear[5], tint(fabric, .86));
+  for (const x of [-.88, .88]) {
+    cord(model, [x, -.18, floor + .12], [x * 1.04, -.30, floor - .09], .018);
+    cord(model, [x, .89, floor + .10], [x * 1.03, .76, floor - .09], .018);
+  }
+}
+
+function wagon(model: Model) {
+  const floor = .83;
+  axle(model, -.76, 1.13, .57, .060);
+  axle(model, .82, 1.13, .59, .17);
+  timberBed(model, 1.89, 2.48, floor, .32);
+  shafts(model, .58, -1.07, -2.49, .68, .47, .77, false);
+  cord(model, [-.47, -1.87, .55], [.47, -1.87, .55], .043, timber);
+  if (model.random() < .58) {
+    wagonCover(model, floor + .31);
+    crate(model, -.48, -.82, .43, .14, floor);
+    bundles(model, .27, -.68, .63, -.32, floor);
+  } else {
+    barrel(model, -.48, .50, .31, .54, floor);
+    barrel(model, .30, .69, .28, .53, floor);
+    crate(model, -.19, -.44, .57, -.17, floor);
+    bundles(model, .46, -.44, .54, -.19, floor);
+  }
+}
+
+function handcart(model: Model) {
+  const floor = .57;
+  axle(model, .12, .83, .465, .12);
+  timberBed(model, 1.22, 1.45, floor, .23);
+  shafts(model, .44, -.62, -1.59, .45, .60, 1.27, true);
+  const x = model.random() < .5 ? -.26 : .27;
+  crate(model, x, .32, .44, -.18, floor);
+  bundles(model, x > 0 ? -.21 : .20, -.13, .47, .15, floor);
+  model.box(.02, -.57, .85, .09, .11, .46, timber);
+}
+
+function workbench(model: Model) {
+  for (const x of [-.71, .72]) {
+    for (const sign of [-1, 1]) {
+      cord(model, [x, sign * .41, .02], [x + .055, sign * .30, .64], .072, timber);
+    }
+    cord(model, [x, -.38, .32], [x, .38, .32], .053, '#A07852');
+  }
+  model.box(0, .29, 1.57, .11, .22, .29, '#9F7750');
+  model.box(0, 0, 2.04, .94, .59, .713, '#99734E');
+  for (const y of [-.39, -.13, .17]) {
+    seam(model, [-.94, y, .718], [.96, y - .018, .718], .025, '#B28C5F');
+  }
+  model.box(-.57, .11, .49, .31, .715, .77, '#BDAB76', -.23);
+  const [rollX, rollY] = offset([-.57, .11], .21, 0, -.23);
+  model.box(rollX, rollY, .12, .34, .755, .845, '#C7B886', -.23);
+  model.box(.35, -.15, .41, .092, .722, .792, '#70503A', -.54);
+  model.box(.53, -.27, .20, .14, .727, .872, '#8C7761', -.54);
+  model.box(.59, .25, .48, .088, .716, .748, '#977547', .14);
+  model.box(.81, .29, .20, .108, .720, .759, '#A99C82', .14);
+}
+
 export function drawCampProp(surface: Surface, prop: CampProp) {
   const model = frame(surface, prop);
   switch (prop.kind) {
@@ -292,5 +426,8 @@ export function drawCampProp(surface: Surface, prop: CampProp) {
     case 'banner': banner(model); break;
     case 'hearth': hearth(model); break;
     case 'bench': bench(model); break;
+    case 'wagon': wagon(model); break;
+    case 'cart': handcart(model); break;
+    case 'workbench': workbench(model); break;
   }
 }

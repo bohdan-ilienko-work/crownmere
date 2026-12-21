@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { crossings } from './atlas';
+import { crossings, worldToTactical, type Point } from './atlas';
 import { createBattle, stepBattle } from './battle';
 import { battleReachability, dot, subtract } from './battle-navigation';
 import { findNavalBattlePath, navalTerrain } from './naval';
 import { realmBattleTerrain } from './realm-land';
+import { planTacticalCamp, whiteBraidCampCity } from './tactical-camp';
 import { createTacticalScenario, tacticalScenarioRoster, tacticalScenarios } from './tactical-scenarios';
 import type { BattleSide } from './battle';
 
@@ -55,6 +56,15 @@ describe('standalone tactical scenarios', () => {
       for (const role of sides) {
         expect(units.filter((unit) => unit.side === role)).toHaveLength(scenario[`${role}Count`]);
         expect(counts(units, role)).toEqual(Object.fromEntries(tacticalScenarioRoster(scenario, role).map(({ kind, count }) => [kind, count])));
+      }
+      if (scenario.id === 'white-braid') {
+        const camp = planTacticalCamp(encounter.field, whiteBraidCampCity)!;
+        const ahead = (point: Point) => dot(point, encounter.battle.approach);
+        const rampart = Math.max(...camp.outline.map((point) => ahead(worldToTactical(point, encounter.field))));
+        const attackerDepth = initial.filter(({ side }) => side === 'attacker').map(({ position }) => ahead(position));
+        const defenderDepth = initial.filter(({ side }) => side === 'defender').map(({ position }) => ahead(position));
+        expect(Math.min(...attackerDepth) - rampart).toBeGreaterThanOrEqual(16);
+        expect(Math.min(...defenderDepth) - Math.max(...attackerDepth)).toBeGreaterThanOrEqual(48);
       }
       if (scenario.category === 'bridge') {
         expect(encounter.point).toEqual(bridges[scenario.crossing].center);

@@ -10,7 +10,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
 import { atlas, clipLineToWindow, districtTypes, LAND_UNITS, NAVAL_SHIPS, landCost, planTacticalCamp, settlementElevation,
   settlementObstructs, waterCost, whiteBraidCampCity,
-  type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
+  type BattleSpec, type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { boardMaterial, distance, isWithin, type BoardBounds } from './geometry';
@@ -43,7 +43,7 @@ export interface BoardProps {
   markers: readonly BoardMarker[];
   settlement?: SettlementPlan;
   naturalRelief?: boolean;
-  fieldCamp?: boolean;
+  fieldCamp?: BattleSpec['fieldCamp'];
   cityProfiles?: readonly CampaignCityProfile[];
   route?: readonly Point[];
   ownership?: readonly ProvinceColor[];
@@ -243,7 +243,7 @@ class BoardView {
     profile: RenderProfile,
     private readonly settlement?: SettlementPlan,
     naturalRelief?: boolean,
-    fieldCamp?: boolean,
+    fieldCamp?: BattleSpec['fieldCamp'],
   ) {
     this.profile = profile;
     this.meter = new RenderMeter(profile, false, performance.now());
@@ -265,7 +265,7 @@ class BoardView {
     const relief = tactical ? tacticalRelief(bounds, settlement, naturalRelief) : undefined;
     const camp = tactical && fieldCamp ? planTacticalCamp({
       origin: [bounds.minX, bounds.minY], size: [bounds.maxX - bounds.minX, bounds.maxY - bounds.minY],
-    }, whiteBraidCampCity) : undefined;
+    }, whiteBraidCampCity, fieldCamp === true ? 'original' : 'populated') : undefined;
     const material = this.terrainMaterial = boardMaterial(this.scene);
     this.groundHeight = relief || settlement
       ? (point) => boardSurfaceHeight(point) + (relief?.height(point) ?? 0) + (settlement ? settlementElevation(settlement, point) : 0)
