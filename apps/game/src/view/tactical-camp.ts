@@ -1,5 +1,5 @@
-import type { Point, TacticalCampPlan } from '@crownmere/simulation';
-import { distance, offset, rng, tint, type Surface } from './geometry';
+import { clipPolygonToWindow, type Point, type TacticalCampPlan } from '@crownmere/simulation';
+import { distance, offset, tint, type Surface } from './geometry';
 import { drawCampProp } from './tactical-camp-props';
 import { pointedPalisade } from './wooden-fortifications';
 
@@ -7,28 +7,15 @@ function between(a: Point, b: Point, fraction: number): Point {
   return [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
 }
 
-function campGround(surface: Surface, { center, outline }: TacticalCampPlan) {
-  const groundHeight = 0.106;
-  const random = rng(Math.round(center[0] * 2857 + center[1] * 4871));
+function campGround(surface: Surface, { bounds, outline }: TacticalCampPlan) {
+  const step = 1.28;
   const dirt = '#A19572';
-  const wornEdge = '#9B926B';
-  const vertex = (point: Point) => [point[0], point[1], groundHeight] as const;
-  for (let side = 0; side < outline.length; side++) {
-    const from = outline[side];
-    const to = outline[(side + 1) % outline.length];
-    const columns = Math.ceil(distance(from, to) / 1.15);
-    for (let column = 0; column < columns; column++) {
-      const a = between(from, to, column / columns);
-      const b = between(from, to, (column + 1) / columns);
-      for (let row = 0; row < 7; row++) {
-        const inner = row / 7;
-        const outer = (row + 1) / 7;
-        const shade = tint(row >= 5 ? wornEdge : dirt, .975 + random() * .045);
-        const left = vertex(between(center, a, outer));
-        const right = vertex(between(center, b, outer));
-        if (row === 0) surface.triangle(vertex(center), left, right, shade);
-        else surface.quad(vertex(between(center, a, inner)), left, right, vertex(between(center, b, inner)), shade);
-      }
+  for (let x = bounds.minX; x < bounds.maxX; x += step) {
+    for (let y = bounds.minY; y < bounds.maxY; y += step) {
+      const tile = clipPolygonToWindow(outline, { origin: [x, y], size: [step, step] });
+      if (tile.length < 3) continue;
+      const light = 1 + .029 * Math.sin(x * .47) * Math.sin(y * .58) + .008 * Math.cos(x * 2.4 + y * 1.9);
+      surface.polygon(tile, .12, tint(dirt, light));
     }
   }
 }
