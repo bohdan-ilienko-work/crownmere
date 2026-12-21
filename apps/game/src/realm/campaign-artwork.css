@@ -63,3 +63,10 @@
   box-shadow: -2px -3px 8px #211b17a0;
 }
 .campaign-artwork-thumb .campaign-artwork-figure { height: 72%; }
+
+.campaign-artwork-clan-portrait .campaign-artwork-figure {
+  width: 40%;
+  height: 40%;
+  box-shadow: -1px -2px 4px #211b1766;
+}
+.campaign-artwork-thumb.campaign-artwork-clan-portrait .campaign-artwork-figure { height: 55%; }

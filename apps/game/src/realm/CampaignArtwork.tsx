@@ -33,13 +33,9 @@ const clanPictures = import.meta.glob<string>("../assets/faction-art/*.webp", {
 type CampaignScene = (typeof eventScenes)[keyof typeof eventScenes] | "kingdom" | "battle" | "council" | "commander";
 
 const neutralScenes: Partial<Record<CampaignScene, string>> = {
-  drought: "drought", rain: "rain", illness: "illness", storm: "storm",
-  fog: "fog", frost: "frost", flood: "flood", tailwind: "tailwind",
-  waterworks: "flood", siege: "siege", battle: "battle", harbor: "harbor",
-  pilot: "harbor", fishing: "harbor", shipwright: "harbor", treasury: "treasury", treasure: "treasury",
-  healer: "illness", fire: "storm", carpenter: "treasury", hearth: "frost",
-  caravan: "harbor", "night-convoy": "fog", builders: "siege", forge: "treasury",
-  "cave-in": "siege", vein: "treasury", timber: "kingdom", migrants: "kingdom", fair: "harbor",
+  pilot: "tailwind", shipwright: "harbor", treasure: "treasury", healer: "illness", carpenter: "builders",
+  vein: "cave-in", migrants: "caravan", council: "treasury",
+  commander: "battle", infantry: "battle", archery: "battle", cavalry: "battle",
 };
 
 const cast: Partial<Record<CampaignScene, string>> = {
@@ -84,11 +80,14 @@ export function CampaignArtwork({ scene, faction, variant = "banner" }: {
   const origin = faction === null ? null : realmUprisingIdentity(faction)?.ancestry ?? faction;
   const themed = origin === null ? undefined : images[`${artworkDirectory}/${origin}/${scene}.webp`];
   // Old entries can be neutral. A missing asset must never borrow another faction's figures.
-  const neutral = images[`${artworkDirectory}/neutral/${neutralScenes[scene] ?? "kingdom"}.webp`];
-  const clanPortrait = origin === null ? undefined : clanPictures[`${clanDirectory}/${origin}-${cast[scene] ?? "resident"}.webp`];
+  const neutral = images[`${artworkDirectory}/neutral/${scene}.webp`]
+    ?? images[`${artworkDirectory}/neutral/${neutralScenes[scene] ?? "kingdom"}.webp`];
+  const eventPortrait = origin === null ? undefined : clanPictures[`${clanDirectory}/${origin}-event.webp`];
+  const clanPortrait = origin === null ? undefined
+    : eventPortrait ?? clanPictures[`${clanDirectory}/${origin}-${cast[scene] ?? "resident"}.webp`];
   const className = `campaign-artwork campaign-artwork-${variant}`;
   const loading = variant === "thumb" ? "lazy" : undefined;
-  if (!themed && clanPortrait) return <span className={`${className} campaign-artwork-composed`}
+  if (!themed && clanPortrait) return <span className={`${className} campaign-artwork-composed${eventPortrait ? " campaign-artwork-clan-portrait" : ""}`}
     data-art-faction={faction} data-art-scene={scene} style={{ borderColor: factionColor(faction) }}>
     <img className="campaign-artwork-scenery" src={neutral} alt="" loading={loading} decoding="async" />
     <img className="campaign-artwork-figure" src={clanPortrait} alt="" loading={loading} decoding="async" />
