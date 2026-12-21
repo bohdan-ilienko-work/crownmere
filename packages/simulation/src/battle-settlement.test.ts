@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { autoResolveBattle, battleGateStrength, createBattle, issueBattleOrder, stepBattle } from './battle';
+import { autoResolveBattle, battleGateStrength, createBattle, deployBattleUnit, issueBattleOrder, stepBattle } from './battle';
 import type { BattlePoint, BattleState, BattleTerrain, BattleUnitSpec } from './battle';
 import { createBattleReplay, stepBattleReplay } from './battle-replay';
 import { add, distance, insideBattleCourt, scale } from './battle-navigation';
@@ -30,6 +30,68 @@ it('gives elevated archers a longer shot and preserves sight obstruction', () =>
   expect(strength()).toBe(100);
   expect(strength(platform)).toBeLessThan(100);
   expect(strength({ ...platform, blocksSight: () => true })).toBe(100);
+});
+
+const hill = (summit: number): BattleTerrain => ({
+  costAt: () => 1,
+  elevationAt: ([x]) => Math.max(0, 3 * (1 - Math.abs(x - summit) / 24)),
+});
+
+it('deploys a ballista on a passable hill and extends its shot beyond flat range', () => {
+  function artillery(enemy: number) {
+    return field([
+      { id: 'ballista', side: 'attacker', kind: 'BAL', strength: 100, position: [36, 70] },
+      { id: 'target', side: 'defender', kind: 'L', strength: 100, position: [enemy, 70] },
+    ]);
+  }
+  const summit: BattlePoint = [65, 70];
+  const longShot = artillery(155);
+  expect(deployBattleUnit(longShot, 'ballista', summit, hill(65))).toBe(true);
+  expect(issueBattleOrder(longShot, 'ballista', { type: 'attack', targetId: 'target' }, hill(65))).toBe(true);
+  advance(longShot, 40, hill(65));
+  expect(longShot.units[0].position).toEqual(summit);
+  expect(longShot.units[1].strength).toBeLessThan(100);
+
+  const flat = artillery(155);
+  const masked = artillery(155);
+  expect(deployBattleUnit(flat, 'ballista', summit)).toBe(true);
+  expect(deployBattleUnit(masked, 'ballista', summit, hill(65))).toBe(true);
+  advance(flat, 40);
+  advance(masked, 40, { ...hill(65), blocksSight: () => true });
+  expect(flat.units[1].strength).toBe(100);
+  expect(masked.units[1].strength).toBe(100);
+
+  const flatShorter = artillery(145);
+  const uphill = artillery(145);
+  expect(deployBattleUnit(flatShorter, 'ballista', summit)).toBe(true);
+  expect(deployBattleUnit(uphill, 'ballista', summit, hill(145))).toBe(true);
+  advance(flatShorter, 40);
+  advance(uphill, 40, hill(145));
+  expect(flatShorter.units[1].strength).toBeLessThan(100);
+  expect(uphill.units[1].strength).toBe(100);
+});
+
+it('uses the same height advantage when firing a ballista at a gate', () => {
+  const spec = {
+    id: 'hill-and-gate', kind: 'assault', size: [220, 140], approach: [1, 0], naturalRelief: true,
+    gate: { position: [140, 70], courtyard: [166, 70], strength: 100, depth: 40, wallWidth: 42, openingWidth: 8 },
+    units: [
+      { id: 'ballista', side: 'attacker', kind: 'BAL', strength: 100, position: [38, 70] },
+      { id: 'guard', side: 'defender', kind: 'P', strength: 100, position: [169, 70] },
+    ],
+  } as const;
+  const live = createBattle({ ...spec, units: [...spec.units] });
+  const flat = createBattle({ ...spec, units: [...spec.units] });
+  const summit: BattlePoint = [60, 70];
+  expect(deployBattleUnit(live, 'ballista', summit, hill(60))).toBe(true);
+  expect(deployBattleUnit(flat, 'ballista', summit)).toBe(true);
+  expect(issueBattleOrder(live, 'ballista', { type: 'gate' }, hill(60))).toBe(true);
+  expect(issueBattleOrder(flat, 'ballista', { type: 'gate' })).toBe(true);
+  expect(live.pending[0].path).toEqual([]);
+  expect(flat.pending[0].path.length).toBeGreaterThan(0);
+  advance(live, 40, hill(60));
+  expect(live.units[0].position).toEqual(summit);
+  expect(live.gateStrength).toBeLessThan(100);
 });
 
 it('slows a formation walking uphill while leaving the ramp passable', () => {

@@ -1,4 +1,5 @@
 import { atlas, battleWindow, cityCourtyard, findTerrainRoute, imperialCapitalId, landscape, landCost, tacticalToWorld, terrainBlocksSight, worldContinentAt, worldForestAt } from './atlas';
+import { createTacticalRelief } from './tactical-relief';
 import type { BattleWindow, Point, Province } from './atlas';
 import type { BattleTerrain } from './battle';
 import { cityDevelopment, cityMarketLevel, cityProjectName, cityUniqueDistrict, districtTypes, provinceSpecialty } from './realm-development';
@@ -1112,8 +1113,18 @@ export function settlementElevationBounds(plan: SettlementPlan): Box {
 }
 
 export function tacticalSettlementTerrain(field: BattleWindow,
-  { cityId, gateOpen, settlement }: { cityId?: string; gateOpen?: boolean; settlement?: SettlementPlan } = {}): BattleTerrain {
+  { cityId, gateOpen, settlement, naturalRelief }: {
+    cityId?: string; gateOpen?: boolean; settlement?: SettlementPlan; naturalRelief?: boolean;
+  } = {}): BattleTerrain {
   const world = (point: Point) => tacticalToWorld(point, field);
+  const [minX, minY] = field.origin;
+  const relief = naturalRelief ? createTacticalRelief({
+    minX, minY, maxX: minX + field.size[0], maxY: minY + field.size[1],
+  }, settlement && settlementElevationBounds(settlement), true) : undefined;
+  const elevationAt = (point: Point) => {
+    const place = world(point);
+    return (relief?.height(place) ?? 0) + (settlement ? settlementElevation(settlement, place) : 0);
+  };
   return {
     costAt: (point) => {
       const place = world(point);
@@ -1130,6 +1141,6 @@ export function tacticalSettlementTerrain(field: BattleWindow,
       const place = world(point);
       return worldForestAt(place) && !(settlement && settlementLaneAt(settlement, place));
     },
-    ...(settlement ? { elevationAt: (point: Point) => settlementElevation(settlement, world(point)) } : {}),
+    ...(settlement || relief ? { elevationAt } : {}),
   };
 }

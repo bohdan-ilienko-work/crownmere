@@ -75,6 +75,19 @@ function canCultivate(field: Cultivation, clear: (point: Point) => boolean, elev
   return true;
 }
 
+function plantedAt(field: Cultivation, point: Point) {
+  if (distance(field.center, point) > field.reach + 1.2) return false;
+  const [along, across] = offset([0, 0], point[0] - field.center[0], point[1] - field.center[1], -field.angle);
+  const index = field.slices.findIndex((slice) => slice.along >= along);
+  if (index < 1) return false;
+  const a = field.slices[index - 1];
+  const b = field.slices[index];
+  const blend = (along - a.along) / (b.along - a.along);
+  const center = a.middle + (b.middle - a.middle) * blend;
+  const width = a.halfWidth + (b.halfWidth - a.halfWidth) * blend;
+  return Math.abs(across - center) <= width + 0.2;
+}
+
 function drawCultivation(surface: Surface, field: Cultivation, noise: () => number) {
   const palette = fieldPalettes[Math.floor(noise() * fieldPalettes.length)];
   const cropRows = noise() > 0.25;
@@ -163,6 +176,7 @@ export function drawTacticalGroundDetails(surface: Surface, bounds: BoardBounds,
       if (noise() < 0.14 + bands && open(center) && drawMeadow(surface, center, open, noise)) painted++;
     }
   }
+  return (point: Point) => plots.some((field) => plantedAt(field, point));
 }
 
 export function drawTacticalStreamDetails(surface: Surface, bounds: BoardBounds, line: readonly Point[], width: number, elevation = 0) {

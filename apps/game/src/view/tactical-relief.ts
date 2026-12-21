@@ -1,30 +1,14 @@
-import { atlas, crossings, landscape, settlementElevationBounds, tributaryWidth, worldCoastlines, worldContinentAt } from '@crownmere/simulation';
-import type { Point, SettlementPlan } from '@crownmere/simulation';
+import { createTacticalRelief, settlementElevationBounds, worldContinentAt } from '@crownmere/simulation';
+import type { Point, SettlementPlan, TacticalRelief } from '@crownmere/simulation';
 import { Surface, color, tint, type BoardBounds } from './geometry';
-
-type Height = (point: Point) => number;
-type Bank = { from: Point; to: Point; flat: number; span: number };
-type HeightSampler = { height: Height; bounds: BoardBounds };
 
 const coast = { base: '#7E8C63', light: '#A8AE79', low: '#667756', stone: '#8E8973' };
 const upland = { base: '#9B9266', light: '#C4B482', low: '#827A53', stone: '#999383' };
-const shorelines = [
-  ...worldCoastlines.map((ring) => ({ points: [...ring, ring[0]], flat: 2.8, span: 11 })),
-  ...atlas.water.tributaries.map(({ centerline }) => ({ points: centerline, flat: tributaryWidth / 2 + 2.5, span: 8.5 })),
-  ...landscape.streams.map(({ centerline, width }) => ({ points: centerline, flat: width / 2 + 1.4, span: 7 })),
-  ...crossings.map(({ centerline, width }) => ({ points: centerline, flat: width / 2 + 2.5, span: 6 })),
-];
-const banks = shorelines.flatMap(({ points, flat, span }) =>
-  points.slice(1).map((to, i): Bank => ({ from: points[i], to, flat, span })));
-
 const unit = (value: number) => Math.max(0, Math.min(1, value));
 const ease = (value: number) => {
   const t = unit(value);
   return t * t * (3 - 2 * t);
 };
-const limit = (point: Point, bounds: BoardBounds) => Math.max(0,
-  bounds.minX - point[0], point[0] - bounds.maxX, bounds.minY - point[1], point[1] - bounds.maxY);
-
 function hash(x: number, y: number, salt: number) {
   let value = Math.imul(x + salt, 374761393) + Math.imul(y - salt, 668265263);
   value = Math.imul(value ^ (value >>> 13), 1274126177);
@@ -41,70 +25,11 @@ function noise(x: number, y: number, span: number, salt: number) {
   return northEdge * (1 - south) + southEdge * south;
 }
 
-function bankDistance([x, y]: Point, { from, to }: Bank) {
-  const dx = to[0] - from[0];
-  const dy = to[1] - from[1];
-  const denominator = dx * dx + dy * dy;
-  const t = denominator ? unit(((x - from[0]) * dx + (y - from[1]) * dy) / denominator) : 0;
-  return Math.hypot(x - (from[0] + t * dx), y - (from[1] + t * dy));
+export function tacticalRelief(arena: BoardBounds, settlement?: SettlementPlan, varied = false) {
+  return createTacticalRelief(arena, settlement && settlementElevationBounds(settlement), varied);
 }
 
-function nearBounds({ from, to, flat, span }: Bank, bounds: BoardBounds) {
-  const margin = flat + span;
-  return Math.max(from[0], to[0]) + margin >= bounds.minX && Math.min(from[0], to[0]) - margin <= bounds.maxX
-    && Math.max(from[1], to[1]) + margin >= bounds.minY && Math.min(from[1], to[1]) - margin <= bounds.maxY;
-}
-
-export function tacticalRelief(arena: BoardBounds, settlement?: SettlementPlan): HeightSampler {
-  const margin = 24;
-  const bounds = {
-    minX: arena.minX - margin, minY: arena.minY - margin,
-    maxX: arena.maxX + margin, maxY: arena.maxY + margin,
-  };
-  const hill = settlement && settlementElevationBounds(settlement);
-  const villages = atlas.provinces.filter(({ gate }) => limit(gate, bounds) < 14).map(({ gate }) => gate);
-  const nearbyBanks = banks.filter((bank) => nearBounds(bank, bounds));
-  const tileSize = 12;
-  const riverTiles = new Map<number, Bank[]>();
-  const tileId = (x: number, y: number) => x + 2048 * y;
-  for (const bank of nearbyBanks) {
-    const pad = bank.flat + bank.span;
-    for (let x = Math.floor((Math.min(bank.from[0], bank.to[0]) - pad) / tileSize);
-      x <= Math.floor((Math.max(bank.from[0], bank.to[0]) + pad) / tileSize); x++) {
-      for (let y = Math.floor((Math.min(bank.from[1], bank.to[1]) - pad) / tileSize);
-        y <= Math.floor((Math.max(bank.from[1], bank.to[1]) + pad) / tileSize); y++) {
-        const key = tileId(x, y);
-        const tile = riverTiles.get(key);
-        if (tile) tile.push(bank);
-        else riverTiles.set(key, [bank]);
-      }
-    }
-  }
-  function height(point: Point) {
-    const [x, y] = point;
-    const edge = 1 - ease(limit(point, arena) / margin);
-    if (!edge || !worldContinentAt(point)) return 0;
-    const fortress = hill ? ease(limit(point, hill) / 12) : 1;
-    if (!fortress) return 0;
-    let open = 1;
-    for (const gate of villages) {
-      const offset = Math.hypot(gate[0] - x, gate[1] - y);
-      open = Math.min(open, ease((offset - 5.5) / 7.5));
-    }
-    for (const bank of riverTiles.get(tileId(Math.floor(x / tileSize), Math.floor(y / tileSize))) ?? []) {
-      open = Math.min(open, ease((bankDistance(point, bank) - bank.flat) / bank.span));
-      if (!open) return 0;
-    }
-    const broad = noise(x + y * .34, y - x * .26, 34, 33);
-    const shape = noise(x, y, 16, 85);
-    const fold = noise(x - y * .21, y + x * .14, 8, 151);
-    const rise = broad * broad * 4.2 + shape * 1.35 + fold * .48;
-    return rise * edge * fortress * open;
-  }
-  return { height, bounds };
-}
-
-export function drawTacticalLand(surface: Surface, relief: HeightSampler) {
+export function drawTacticalLand(surface: Surface, relief: TacticalRelief) {
   const { bounds, height } = relief;
   const step = Math.max(2.6, Math.sqrt((bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY) / 4900));
   const samples = new Map<number, { point: Point; land: ReturnType<typeof worldContinentAt>; height: number }>();

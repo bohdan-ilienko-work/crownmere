@@ -205,8 +205,8 @@ export function battleSettlementMarkers(settlement?: SettlementPlan, breached = 
 
 function unitList(combat: Combat, location: CombatLocation): UnitView[] {
   if (combat.kind === "land") {
-    const settlement = combat.state.spec.settlement;
-    const terrain = tacticalSettlementTerrain(location.field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate });
+    const { settlement, naturalRelief } = combat.state.spec;
+    const terrain = tacticalSettlementTerrain(location.field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate, naturalRelief });
     return combat.state.units.filter((unit) => battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => ({
       id: unit.id, type: unit.kind,
       label: unit.commander ? "Личная охрана" : unit.kind === "L" ? "Мечники" : unit.kind === "H" ? "Тяж. мечники" : LAND_UNITS[unit.kind].name,
@@ -310,6 +310,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
   const water = combat.kind === "naval";
   const landBattle = combat.kind === "land" ? combat.state : undefined;
   const settlement = landBattle?.spec.settlement;
+  const naturalRelief = landBattle?.spec.naturalRelief;
   const [reliefView, setReliefView] = useState<{ center: Point; key: number }>();
   const siegeSites = landBattle ? battleSiegeSites(landBattle) : [];
   const ownDefender = location.playerSide === "defender";
@@ -453,7 +454,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     const foot = selectedLandUnits.filter((unit) => !unit.commander && landUnitCanClimb(unit.kind));
     if (!foot.length) { controls.message("Для штурма стены выберите пехоту или инженеров.", false); return; }
     const to = worldToTactical(wallPoint, field);
-    const terrain = tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: true });
+    const terrain = tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: true, naturalRelief });
     const quotes = foot.map((unit) => ({ unit, quote: battleLadderQuote(landBattle, unit.id, to, terrain) }));
     const eligible = quotes.filter(({ quote }) => quote.entry);
     if (!eligible.length) { controls.message(quotes[0].quote.error ?? "Участок недоступен.", false); return; }
@@ -528,7 +529,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     selected: selection.includes(unit.id), unitType: unit.type, moving: unit.moving, heading: unit.heading,
     figures: unit.figures, commander: Boolean(unit.commander), routed: unit.routed, closeCombat: unit.closeCombat, ...unit.wall,
   }));
-  const land = landBattle && tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate });
+  const land = landBattle && tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate, naturalRelief });
   if (landBattle && land) markers.push(...battleStructureMarkers(landBattle, location), ...alliedBattleAnnotations(landBattle, location, land));
   markers.push(...battleSettlementMarkers(settlement, !!gateSites.length || gateStrength === 0));
   if (landBattle && siegeSites.length) markers.push(...siegeSiteMarkers(availableSites, field, seekingWall));
@@ -544,7 +545,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     <div className="realm-combat-board">
       <Board mode="battle" center={reliefView?.center} cameraKey={reliefView?.key} viewKey={`realm/battle/${selectionKey}`}
         bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
-        markers={markers} settlement={settlement} route={planned} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
+        markers={markers} settlement={settlement} naturalRelief={naturalRelief} route={planned} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
         renderProfile={highQuality ? "high" : "basic"} adaptiveQuality
         pickMode={combat.auto ? "none" : tool === "move" || (tool === "deploy" && !canTapWall) || (buildTool && engineer) ? "point"
           : tool === "attack" && (water || ownDefender) ? "target" : !water ? "direct" : "markers"}

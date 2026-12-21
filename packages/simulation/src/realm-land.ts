@@ -260,6 +260,7 @@ export function realmBattleTerrain(encounter: Pick<RealmLandEncounter, 'field' |
   const assault = encounter.mode === 'assault';
   return tacticalSettlementTerrain(encounter.field, {
     cityId: assault ? encounter.cityId : undefined, gateOpen: assault, settlement: encounter.battle.settlement,
+    naturalRelief: encounter.battle.naturalRelief,
   });
 }
 
@@ -510,7 +511,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     const battle: BattleSpec = {
       id, kind: mode === 'assault' ? 'assault' : 'field', size: [field.size[0] * 4, field.size[1] * 4],
       approach: courtAxis, meeting, units: [],
-      ...(state.tutorial ? {} : { moraleRules: 'witness' }),
+      ...(state.tutorial ? {} : { moraleRules: 'witness', naturalRelief: true }),
       ...(settlement ? { settlement } : {}),
     };
     if (mode === 'assault' && city) {

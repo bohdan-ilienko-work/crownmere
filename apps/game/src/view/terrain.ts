@@ -15,6 +15,7 @@ import { drawTacticalLand, type tacticalRelief } from './tactical-relief';
 import { drawHarbor } from './harbor';
 import { drawSettlement } from './settlements';
 import { drawTacticalForest } from './tactical-forest';
+import { tacticalVegetation } from './tactical-vegetation';
 import { isTrainingWard, trainingWardColors } from './settlement-wards';
 import { palisadeFinish, pointedPalisade, timberCurtain, timberFinish, timberRoof, woodenWatchtower,
   type WallFinish, type WallWalk } from './wooden-fortifications';
@@ -1348,6 +1349,8 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   const elevation = settlement || relief ? (point: Point) => (relief?.height(point) ?? 0)
     + (settlement ? settlementElevation(settlement, point) : 0) : undefined;
   const raised = elevation ? new Surface(bounds, elevation) : surface;
+  const developed = settlement ? builtArea(settlement) : undefined;
+  let vegetation: ReturnType<typeof tacticalVegetation>;
   if (campaign) {
     // The camera can pan past the shoreline even with the whole atlas in view.
     const width = bounds.maxX - bounds.minX;
@@ -1365,7 +1368,8 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   if (!campaign && arena) {
     const apron = { minX: Math.max(bounds.minX, arena.minX - 18), minY: Math.max(bounds.minY, arena.minY - 18),
       maxX: Math.min(bounds.maxX, arena.maxX + 18), maxY: Math.min(bounds.maxY, arena.maxY + 18) };
-    drawTacticalGroundDetails(raised, apron, settlement ? builtArea(settlement) : undefined, elevation);
+    const planted = drawTacticalGroundDetails(raised, apron, developed, elevation);
+    vegetation = tacticalVegetation(scene, material, apron, (point) => !!developed?.(point) || planted(point), elevation);
   }
   waterAndRoads(surface, bounds, campaign, raised);
   for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(raised, crag, !campaign);
@@ -1387,6 +1391,6 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
     minX: Math.max(bounds.minX, arena.minX - 40), minY: Math.max(bounds.minY, arena.minY - 38),
     maxX: Math.min(bounds.maxX, arena.maxX + 40), maxY: Math.min(bounds.maxY, arena.maxY + 38),
   } : bounds;
-  foliageMeshes(scene, material, decor, campaign, settlement ? builtArea(settlement) : undefined, elevation);
-  return gates;
+  foliageMeshes(scene, material, decor, campaign, developed, elevation);
+  return { gates, vegetation };
 }

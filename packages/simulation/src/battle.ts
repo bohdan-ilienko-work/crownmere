@@ -167,6 +167,8 @@ export interface BattleSpec {
   approach: BattlePoint
   meeting?: BattlePoint
   moraleRules?: 'witness'
+  /** Opts the battle into the atlas's natural elevation profile. */
+  naturalRelief?: boolean
   settlement?: SettlementPlan
   siege?: BattleSiegeSpec
   gate?: {
@@ -449,7 +451,11 @@ function gateTarget(state: BattleState, gateId = BATTLE_FRONT_GATE): GateTarget 
 
 function canHitGate(state: BattleState, unit: BattleUnit, point: BattlePoint, gate: GateTarget, terrain?: BattleTerrain): boolean {
   const gap = distance(point, gate.position)
-  return gap <= gateRange(unit) + EPSILON
+  const range = gateRange(unit)
+  const effectiveRange = unit.kind === 'BAL' && state.spec.naturalRelief
+    ? rangeAtHeight(range, heightDifference(point, gate.position, terrain), Boolean(state.spec.siege?.walls?.length))
+    : range
+  return gap <= effectiveRange + EPSILON
     && dot(subtract(point, gate.position), gate.inward) < 0
     && (unit.kind !== 'BAL' || (gap >= BALLISTA_MIN_RANGE && hasLineOfSight(state, point, gate.position, terrain)))
 }
@@ -488,6 +494,11 @@ function heightDifference(from: BattlePoint, to: BattlePoint, terrain?: BattleTe
   if (!terrain?.elevationAt) return 0
   const difference = terrain.elevationAt(from) - terrain.elevationAt(to)
   return Number.isFinite(difference) ? difference : 0
+}
+
+function rangeAtHeight(range: number, elevation: number, layered: boolean): number {
+  const bonus = Math.max(layered ? -12 : -8, Math.min(layered ? 22 : 12, elevation * (layered ? 5 : 4)))
+  return range + bonus
 }
 
 function wallPosition(state: BattleState, id?: string): BattleWallPosition | undefined {
@@ -716,14 +727,14 @@ function inRange(state: BattleState, unit: BattleUnit, enemy: BattleUnit, terrai
   const gap = distance(unit.position, enemy.position)
   const elevation = battleUnitElevation(state, unit, terrain) - battleUnitElevation(state, enemy, terrain)
   const layered = Boolean(state.spec.siege?.walls?.length)
-  const highGroundRange = range > MELEE_RANGE ? Math.max(layered ? -12 : -8, Math.min(layered ? 22 : 12, elevation * (layered ? 5 : 4))) : 0
+  const effectiveRange = range > MELEE_RANGE ? rangeAtHeight(range, elevation, layered) : range
   const meleeReach = range > MELEE_RANGE || (!unit.wallStationId && !enemy.wallStationId
     && Math.abs(wallHeight(state, unit) - wallHeight(state, enemy)) < 1.65)
   const from = unitSightPoint(state, unit)
   const to = unitSightPoint(state, enemy)
   const raisedShot = layered && range > MELEE_RANGE && (wallHeight(state, unit) > 0 || wallHeight(state, enemy) > 0)
   const start = raisedShot ? battleUnitElevation(state, unit, terrain) : 0
-  return isPresent(enemy) && gap <= range + highGroundRange + EPSILON
+  return isPresent(enemy) && gap <= effectiveRange + EPSILON
     && meleeReach
     && (unit.kind !== 'BAL' || range === MELEE_RANGE || gap >= BALLISTA_MIN_RANGE)
     && (gap <= MELEE_RANGE || battleUnitVisibleTo(state, enemy, unit.side, terrain))

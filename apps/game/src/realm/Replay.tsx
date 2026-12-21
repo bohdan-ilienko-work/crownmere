@@ -44,8 +44,8 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     });
     return markers;
   }
-  const { settlement } = combat.state.spec;
-  const terrain = tacticalSettlementTerrain(location.field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate });
+  const { settlement, naturalRelief } = combat.state.spec;
+  const terrain = tacticalSettlementTerrain(location.field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate, naturalRelief });
   const siege = battleSiegeSites(combat.state);
   const markers: BoardMarker[] = combat.state.units.filter((unit) => unit.strength > 0 && (unit.morale > 0 || unit.routed)
     && battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => ({
@@ -73,11 +73,14 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
   const field = location.field;
   const gate = location.gate?.point;
   const settlement = opening.kind === "land" ? opening.state.spec.settlement : undefined;
+  const naturalRelief = opening.kind === "land" ? opening.state.spec.naturalRelief : undefined;
   const cursor = useMemo(() => {
     const cityId = settlement?.cityId ?? (gate && atlas.provinces.find(({ gate: point }) => Math.hypot(point[0] - gate[0], point[1] - gate[1]) < 0.0001)?.id);
-    const terrain = opening.kind === "land" ? tacticalSettlementTerrain(field, { cityId, settlement, gateOpen: Boolean(opening.state.spec.gate) }) : undefined;
+    const terrain = opening.kind === "land"
+      ? tacticalSettlementTerrain(field, { cityId, settlement, gateOpen: Boolean(opening.state.spec.gate), naturalRelief })
+      : undefined;
     return createBattleReplay(opening, ending, terrain);
-  }, [opening, ending, field, gate, settlement, restart]);
+  }, [opening, ending, field, gate, settlement, naturalRelief, restart]);
 
   useEffect(() => {
     const pauseOnBackground = () => { if (document.visibilityState === "hidden") setPlaying(false); };
@@ -128,7 +131,7 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
       <div className="battle-replay-board">
         <Board mode="battle" center={reliefView?.center ?? tacticalToWorld(center, field)} cameraKey={reliefView?.key}
           bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
-          markers={replayMarkers(current, location)} settlement={settlement} paused={!playing || reducedMotion}
+          markers={replayMarkers(current, location)} settlement={settlement} naturalRelief={naturalRelief} paused={!playing || reducedMotion}
           showZoomControls pickMode="none" onSelect={ignoreBoardSelection} />
         {current.kind === "land" && <BattleReinforcements state={current.state} location={location}
           onFocus={(point) => setReliefView((prior) => ({ center: tacticalToWorld(point, field), key: (prior?.key ?? 0) + 1 }))} />}

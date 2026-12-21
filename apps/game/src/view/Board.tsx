@@ -41,6 +41,7 @@ export interface BoardProps {
   bounds?: BoardBounds;
   markers: readonly BoardMarker[];
   settlement?: SettlementPlan;
+  naturalRelief?: boolean;
   cityProfiles?: readonly CampaignCityProfile[];
   route?: readonly Point[];
   ownership?: readonly ProvinceColor[];
@@ -182,7 +183,8 @@ class BoardView {
   private scene: Scene;
   private camera: FreeCamera;
   private actors: Actors;
-  private gates: ReturnType<typeof drawTerrain>;
+  private readonly gates: ReturnType<typeof drawTerrain>['gates'];
+  private readonly vegetation: ReturnType<typeof drawTerrain>['vegetation'];
   private readonly groundHeight: (point: Point) => number;
   private readonly terrainMaterial: ReturnType<typeof boardMaterial>;
   private readonly campaignRoutes?: CampaignRoutes;
@@ -238,6 +240,7 @@ class BoardView {
     reportError: (message: string | null) => void,
     profile: RenderProfile,
     private readonly settlement?: SettlementPlan,
+    naturalRelief?: boolean,
   ) {
     this.profile = profile;
     this.meter = new RenderMeter(profile, false, performance.now());
@@ -256,7 +259,7 @@ class BoardView {
     this.camera.maxZ = 1500;
     this.scene.activeCamera = this.camera;
     const tactical = mode === 'battle';
-    const relief = tactical ? tacticalRelief(bounds, settlement) : undefined;
+    const relief = tactical ? tacticalRelief(bounds, settlement, naturalRelief) : undefined;
     const material = this.terrainMaterial = boardMaterial(this.scene);
     this.groundHeight = relief || settlement
       ? (point) => boardSurfaceHeight(point) + (relief?.height(point) ?? 0) + (settlement ? settlementElevation(settlement, point) : 0)
@@ -265,7 +268,9 @@ class BoardView {
     if (!tactical) this.campaignRoutes = new CampaignRoutes(this.scene, material, bounds, this.groundHeight);
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
-    this.gates = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief);
+    const terrain = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief);
+    this.gates = terrain.gates;
+    this.vegetation = terrain.vegetation;
 
     this.resize = new ResizeObserver(this.onResize);
     this.resize.observe(canvas);
@@ -473,6 +478,7 @@ class BoardView {
     this.nextFrame = Math.max(start + period - 1, this.nextFrame + period);
     this.dirty = false;
     this.advanceApproach(start);
+    this.dirty ||= this.vegetation?.prepareFrame() ?? false;
     const pixelsPerStep = this.width / this.worldWidth;
     this.animating = this.actors.frame(Math.min(delta, 0.05), this.paused, (point) => {
       const [x, y] = this.pixelAt(point, this.groundHeight(point));
@@ -630,6 +636,11 @@ class BoardView {
     this.camera.orthoRight = halfWidth;
     this.camera.orthoTop = halfHeight;
     this.camera.orthoBottom = -halfHeight;
+    const groundHalfDepth = halfHeight / sin;
+    this.vegetation?.setView({
+      minX: this.center[0] - halfWidth, maxX: this.center[0] + halfWidth,
+      minY: this.center[1] - groundHalfDepth - 1, maxY: this.center[1] + groundHalfDepth + 6,
+    }, this.width / this.worldWidth);
     this.invalidate();
   }
 
@@ -1033,7 +1044,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, naturalRelief, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
@@ -1082,7 +1093,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
           if (!dragDeploymentRef.current) return false;
           if (selection) onDeployRef.current?.(selection);
           return Boolean(onDeployRef.current);
-        }, () => pickModeRef.current, setChoices, setMessage, 'basic', settlement);
+        }, () => pickModeRef.current, setChoices, setMessage, 'basic', settlement, naturalRelief);
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
       setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
@@ -1091,7 +1102,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
       view.current?.dispose();
       view.current = null;
     };
-  }, [mode, minX, minY, maxX, maxY, settlement]);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief]);
 
   useLayoutEffect(() => {
     if (!approachOutline.current) view.current?.setBattleApproach();

@@ -8,6 +8,8 @@ export * from "./naval";
 export * from "./battle-replay";
 export * from "./realm";
 export * from "./tactical-scenarios";
+export { createTacticalRelief } from "./tactical-relief";
+export type { TacticalRelief } from "./tactical-relief";
 export * from "./realm-objective";
 export * from "./realm-development";
 export * from "./realm-commerce";
