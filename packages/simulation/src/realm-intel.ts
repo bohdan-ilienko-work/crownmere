@@ -1,6 +1,7 @@
 import { atlas, provinceAt, worldForestAt } from './atlas';
 import type { Point } from './atlas';
 import { treatyPartner, treatyPartners } from './diplomacy';
+import { factionTraditionBonus } from './faction-traditions';
 import { heroForGroup, heroSight } from './heroes';
 import { realmAgentVisionPoints, realmNinjaSpiesOn } from './realm-agents';
 import { realmArmyOnLand } from './realm-model';
@@ -41,19 +42,21 @@ function sightAreas(state: RealmState, viewer: number, ally?: number): RealmSigh
     const dock = harborPoints.get(id);
     return dock ? [dock] : [];
   });
-  const reduced = (range: number, obscured: boolean) => obscured ? Math.round(range * provinceWeatherRules.fogSightFactor) : range;
+  const reduced = (range: number, obscured: boolean, faction?: number) => obscured
+    ? Math.round(range * provinceWeatherRules.fogSightFactor) + factionTraditionBonus(faction, 'fog-vision') : range;
   const groundMist = (point: Point) => mist.size > 0 && mist.has(provinceAt(point)?.id ?? '');
   const harborMist = ([x, y]: Point) => harbors.some(([dx, dy]) => Math.hypot(x - dx, y - dy) <= provinceWeatherRules.fogHarborRadius);
   for (const { id, owner } of state.cities) if (canShare(owner)) {
-    areas.push({ point: cityPoints.get(id)!, range: reduced(55, mist.has(id)), faction: owner });
+    const range = 55 + factionTraditionBonus(owner, 'city-vision');
+    areas.push({ point: cityPoints.get(id)!, range: reduced(range, mist.has(id), owner), faction: owner });
   }
   for (const army of state.armies) if (canShare(army.faction) && realmArmyOnLand(army)) {
     const range = heroSight(heroForGroup(state.heroes, army.id), army.faction === 4 ? 54 : 48);
-    areas.push({ point: army.position, range: reduced(range, groundMist(army.position)), faction: army.faction });
+    areas.push({ point: army.position, range: reduced(range, groundMist(army.position), army.faction), faction: army.faction });
   }
   for (const fleet of state.fleets) if (canShare(fleet.faction) && !fleet.held) {
-    const range = heroSight(heroForGroup(state.heroes, fleet.id), 60);
-    areas.push({ point: fleet.position, range: reduced(range, harborMist(fleet.position)), faction: fleet.faction });
+    const range = heroSight(heroForGroup(state.heroes, fleet.id), 60 + factionTraditionBonus(fleet.faction, 'fleet-vision'));
+    areas.push({ point: fleet.position, range: reduced(range, harborMist(fleet.position), fleet.faction), faction: fleet.faction });
   }
   for (const { position, range } of realmAgentVisionPoints(state, viewer)) {
     areas.push({ point: position, range: reduced(range, groundMist(position)), faction: viewer });

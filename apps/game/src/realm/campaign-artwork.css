@@ -70,3 +70,19 @@
   box-shadow: -1px -2px 4px #211b1766;
 }
 .campaign-artwork-thumb.campaign-artwork-clan-portrait .campaign-artwork-figure { height: 55%; }
+
+.campaign-artwork-full, .campaign-artwork-panel { object-fit: contain; object-position: center; background: #191712; }
+.campaign-artwork-composed:is(.campaign-artwork-full, .campaign-artwork-panel) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  align-items: center;
+}
+.campaign-artwork-composed:is(.campaign-artwork-full, .campaign-artwork-panel) > img {
+  position: static;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  border: 0;
+  box-shadow: none;
+}

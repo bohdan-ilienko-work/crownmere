@@ -3,7 +3,7 @@ import {
   atlas, cityDevelopment, cityFoodUpkeep, cityFortification, cityHarvest, cityIrrigationActiveLevel, cityIrrigationCondition,
   cityPortCapacity, cityPortCondition, cityPortLevel, cityUniqueDistrict, cityProduction, cityProjectName, cityProjectRank, cityProjectResultLabel, cityProvision,
   commodityNames, districtTypes, fleetDockedAt, realmProvinceWeatherStatus,
-  heroAvailability, heroForGroup, LAND_UNITS, NAVAL_SHIPS, portTradeBlockade, provinceAt, provinceCommodities, provinceStock, realmRecruitOptions, realmTransferQuote,
+  heroForGroup, heroRank, LAND_UNITS, NAVAL_SHIPS, portTradeBlockade, provinceAt, provinceCommodities, provinceStock, realmCommanderAssignments, realmDynastyView, realmRecruitOptions, realmTransferQuote,
   realmCityConstruction, realmConstructionQuote, settlementWallMaterial, settlementWallNames,
 } from "@crownmere/simulation";
 import type { CityProjectRequest, Fleet, ProvinceStock, RealmArmy, RealmCity, RealmFaction, RealmState } from "@crownmere/simulation";
@@ -251,7 +251,6 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
     if (choosingTransfer) transferTrigger.current?.closest("fieldset")?.scrollIntoView({ block: "nearest" });
   }, [choosingTransfer]);
   const hero = heroForGroup(realm.heroes, group.id);
-  const ownTurn = realm.factions.find(({ id }) => id === group.faction)?.turns ?? 0;
   const available = realm.turn === realm.player && realm.phase === "orders" && group.faction === realm.player;
   const units = group.type === "army" ? group.units.map((unit) => ({
     id: unit.id, name: LAND_UNITS[unit.kind].name, strength: unit.strength, kind: unit.kind, experience: unitExperienceLabel(unit.battles),
@@ -282,8 +281,9 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
       });
   }, [choosingTransfer, group, livePicked, merge, realm]);
   const recipient = destinations.find(({ id }) => id === merge);
-  const candidates = realm.heroes.heroes.filter((other) => other.factionId === group.faction && other.profession === (group.type === "army" ? "general" : "admiral")
-    && heroAvailability(other, ownTurn) === "ready");
+  const candidates = available ? realmCommanderAssignments(realm, group.id) : [];
+  const dynasty = candidates.length ? realmDynastyView(realm, realm.player, realm.player) : undefined;
+  const shogun = dynasty?.members?.find(({ id }) => id === dynasty.ruler.id);
 
   const station = group.type === "army" && !realm.tutorial ? realm.cities.find(({ id, owner }) => id === group.cityId && owner === realm.player) : undefined;
   if (training && station) return <CityServices realm={realm} city={station} retrainId={training} session={session} close={() => setTraining(undefined)} />;
@@ -362,8 +362,18 @@ export function GroupRoster({ group, realm, session, close, onHero, onDispatch }
         if (session.send({ type: "disband", unitIds: livePicked })) { setPicked([]); setDisband(false); }
       }}>Распустить</Button></div>
     </div>}
-    {available && candidates.length > 0 && <div className="realm-buy-list"><h3>Готовы принять назначение</h3>
-      {candidates.map((candidate) => <Button key={candidate.id} onClick={() => session.send({ type: "appoint", heroId: candidate.id, groupId: group.id })}>{candidate.name}</Button>)}
+    {!!candidates.length && <div className="realm-buy-list"><h3>{hero ? "Сменить командира" : "Назначить командира"}</h3>
+      {candidates.map(({ hero: officer, profession, from }) => {
+        const ruler = shogun && officer.id === (shogun.commanderId ?? `${shogun.id}/command`);
+        const rank = ruler ? "Сёгун" : `Ранг ${heroRank(officer)}`;
+        const assignment = ruler && !shogun?.commanderId ? "При дворе" : officer.profession === profession
+          ? "Из резерва"
+          : profession === "general" ? "Перевод в армию" : "Перевод во флот";
+        const source = from && ('units' in from ? "из гарнизона" : "с кораблей в порту");
+        return <Button key={officer.id} onClick={() => session.send({ type: "appoint", heroId: officer.id, groupId: group.id })}>
+          <span><strong>{officer.name} · {rank}</strong><small>{assignment}{source ? ` ${source}` : ""}</small></span>
+        </Button>;
+      })}
     </div>}
     {"cityId" in group && group.cityId && <p>В гарнизоне · {provinceName(group.cityId)}</p>}
   </Dialog>;

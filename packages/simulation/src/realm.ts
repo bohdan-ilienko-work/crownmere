@@ -10,7 +10,8 @@ import {
   proposeVassalage, recognizeIndependence, releaseVassalage, respondToAgreement, respondVassalage, vassalageBetween,
 } from './diplomacy';
 import type { DiplomacyDecision } from './diplomacy';
-import { learnSkill, releaseHero, replaceHero } from './heroes';
+import { heroAvailability, learnSkill, releaseHero } from './heroes';
+import type { Hero, HeroProfession } from './heroes';
 import { clearInvalidBlockades, NAVAL_SHIPS, navalContact, waterLineCost } from './naval';
 import type { Fleet } from './naval';
 import { answerRealmBattle, applyRealmLandResult, beginRealmSortie, enterRealmLandBattle, enterRealmNavalBattle, finishRealmNavalResult } from './realm-combat';
@@ -26,14 +27,14 @@ import { interceptRealmTradeRoute, reconcileRealmTradeInterceptions, releaseReal
 import { applyRealmAgentAction, regroupRealmAgents, synchronizeRealmAgentAttachments } from './realm-agents';
 import { observeRealmDiplomaticLeads } from './realm-diplomatic-intel';
 import { blockadeRealmPortByLand, liftRealmLandPortBlockade, raidRealmIrrigation, realmPortBlockadeProblem, relieveRealmPort } from './realm-port-actions';
-import { clearRealmLandPortBlockade, portBlockadePolicies, reconcileRealmLandPortBlockades, setRealmPortBlockadePolicy } from './realm-port-blockades';
+import { clearRealmLandPortBlockade, portBlockadePolicies, realmPortBlockaders, reconcileRealmLandPortBlockades, setRealmPortBlockadePolicy } from './realm-port-blockades';
 import type { RealmAction, RealmArmy, RealmCity, RealmConfig, RealmMarchPlan, RealmState, RealmUnit, RealmUnitMarchPlan } from './realm-model';
 import { beginRealmEmbark, finishRealmDisembark, planRealmSeaPassage, realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, synchronizeRealmCargo, transferRealmCargo } from './realm-transport';
 import { answerRealmPassage, realmPassageDecision, realmPassageLocked, reconcileRealmPassages, settleBotPassages } from './realm-passage';
 import { keepRealmMarchRemainder, reconcileRealmMarchPermissions, startRealmFleetMarch, startRealmMarch } from './realm-movement';
 import { chooseRealmBotAction } from './realm-ai';
 import { acceptRealmBotAgreement, acceptRealmBotAllianceCall, acceptRealmBotVassalage } from './realm-ai-council';
-import { changeRealmHonor } from './realm-dynasty';
+import { changeRealmHonor, musterRealmShogun, realmCommanderIsHeld, realmCourtCommander } from './realm-dynasty';
 import { answerRealmProvinceEvent, realmProvinceEventChoices, reconcileRealmProvinceEvents } from './realm-events';
 import { advanceRealmNegotiations, proposeRealmNegotiation, resolveRealmBotNegotiation, respondRealmNegotiation } from './realm-negotiation';
 import type { RealmNegotiationDecision } from './realm-negotiation';
@@ -64,6 +65,55 @@ function ownedArmy(state: RealmState, id: string) {
 
 function ownedFleet(state: RealmState, id: string) {
   return state.fleets.find((fleet) => !fleet.held && fleet.id === id && fleet.faction === state.turn);
+}
+
+function commandPost(state: RealmState, group: RealmArmy | Fleet) {
+  if (group.movement <= 0) return;
+  const land = 'units' in group;
+  const cityId = land ? group.cityId : realmPorts(state).find(({ owner, dock }) =>
+    owner === group.faction && distance(dock, group.position) < 0.1)?.id;
+  const city = state.cities.find(({ id, owner }) => id === cityId && owner === group.faction);
+  if (!city || city.siegeArmyId || (!land && (!cityPortCapacity(city) || realmPortBlockaders(state, city.id).length))) return;
+  return city;
+}
+
+export function realmCommanderAssignments(state: RealmState, groupId: string) {
+  if (state.phase !== 'orders' || state.pending) return [];
+  const group = ownedArmy(state, groupId) ?? ownedFleet(state, groupId);
+  const city = group && commandPost(state, group);
+  const faction = realmFaction(state, state.turn);
+  if (!group || !city || !faction) return [];
+  const profession = 'units' in group ? 'general' : 'admiral';
+  const court = realmCourtCommander(state, faction.id);
+  const roster = court ? [...state.heroes.heroes, court] : state.heroes.heroes;
+  return roster.flatMap<{ hero: Hero; profession: HeroProfession; from: RealmArmy | Fleet | null }>((hero) => {
+    if (hero.factionId !== faction.id || hero.groupId === groupId || realmCommanderIsHeld(state, hero)) return [];
+    if (!hero.groupId) return heroAvailability(hero, faction.turns) === 'ready' ? [{ hero, profession, from: null }] : [];
+    if (hero.profession === profession) return [];
+    const from = hero.profession === 'general' ? ownedArmy(state, hero.groupId) : ownedFleet(state, hero.groupId);
+    if (!from || commandPost(state, from)?.id !== city.id) return [];
+    return [{ hero, profession, from }];
+  }).sort((a, b) => Number(a.hero.profession !== a.profession) - Number(b.hero.profession !== b.profession)
+    || b.hero.experience - a.hero.experience || a.hero.name.localeCompare(b.hero.name, 'ru'));
+}
+
+function appointCommander(state: RealmState, groupId: string, heroId: string): string | undefined {
+  const group = ownedArmy(state, groupId) ?? ownedFleet(state, groupId);
+  if (!group || !commandPost(state, group)) return 'Назначение возможно в своём городе или открытом порту, пока у соединения есть очки пути.';
+  const candidate = realmCommanderAssignments(state, groupId).find(({ hero }) => hero.id === heroId);
+  if (!candidate) return 'Командир пока недоступен.';
+  const hero = state.heroes.heroes.find(({ id }) => id === heroId) ?? musterRealmShogun(state, state.turn, heroId);
+  if (!hero) return 'Командир пока недоступен.';
+  releaseHero(state.heroes, groupId, realmFaction(state, state.turn)!.turns);
+  if (candidate.from) {
+    candidate.from.commanderId = '';
+    candidate.from.movement = 0;
+  }
+  hero.groupId = groupId;
+  hero.profession = candidate.profession;
+  delete hero.woundedUntil;
+  group.commanderId = hero.id;
+  group.movement = 0;
 }
 
 function capacity(state: RealmState, cityId: string | null): number {
@@ -781,21 +831,7 @@ function perform(state: RealmState, action: RealmAction): string | undefined {
       if (!group || !(ownedArmy(state, group) || ownedFleet(state, group))) return 'Командир пока недоступен.';
       return learnSkill(state.heroes, action.heroId, action.branch, { actingFaction: state.turn, freePhase: true }) ? undefined : 'Навык недоступен.';
     }
-    case 'appoint': {
-      const army = ownedArmy(state, action.groupId);
-      const fleet = ownedFleet(state, action.groupId);
-      const fleetCity = fleet ? realmPorts(state).find(({ owner, dock }) => owner === fleet.faction && distance(dock, fleet.position) < 0.1) : undefined;
-      const city = state.cities.find(({ id }) => id === (army?.cityId ?? fleetCity?.id));
-      const group = army ?? fleet;
-      if (!group || !city) return 'Назначение возможно в своём городе или порту.';
-      const replaced = replaceHero(state.heroes, { factionId: state.turn, profession: army ? 'general' : 'admiral', groupId: group.id,
-        ownTurn: realmFaction(state, state.turn)!.turns, heroId: action.heroId, ownLocation: true, movement: group.movement,
-        besieged: Boolean(city.siegeArmyId), blocked: state.blockades.some(({ portId }) => portId === city.id) });
-      if (!replaced) return 'Командир пока недоступен.';
-      group.commanderId = replaced.hero.id;
-      group.movement = 0;
-      return;
-    }
+    case 'appoint': return appointCommander(state, action.groupId, action.heroId);
   }
 }
 

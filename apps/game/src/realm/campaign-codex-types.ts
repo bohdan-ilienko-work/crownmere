@@ -22,5 +22,5 @@ export interface CodexArticle {
   facts?: { label: string; value: string }[]
   choices?: { title: string; text: string }[]
   related?: string[]
-  art?: { unit: string; faction?: number } | { faction: number } | { event: string; faction?: number }
+  art?: { unit: string; faction?: number } | { faction: number } | { event: string; faction?: number } | { province: string }
 }

@@ -5,6 +5,7 @@ import type { BattleReinforcement, BattleSpec, BattleTerrain, BattleUnitSpec } f
 import { BATTLE_FRONT_GATE, battleReachability, insideBattleCourt } from './battle-navigation';
 import { footprintFits } from './battle-placement';
 import { canEnterLand, diplomaticStatus, getDiplomaticPair, treatyPartner } from './diplomacy';
+import { factionTraditionBonus } from './faction-traditions';
 import { heroBattleEffects, heroForGroup } from './heroes';
 import { battlefieldDrill } from './realm-drill';
 import { realmArmySupport } from './realm-agents';
@@ -346,8 +347,9 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
     const faction = attacker ? encounter.attackerFaction : encounter.defenderFaction;
     const fortShield = !attacker && city?.garrison.some(({ id }) => id === unit.id) ? cityFortification(city).garrisonShield : 0;
     const drill = battlefieldDrill(state, faction, unit.kind);
+    const archeryMorale = unit.kind === 'B' ? factionTraditionBonus(faction, 'bow-morale') : 0;
     const effects = heroBattleEffects(hero, {
-      strength: unit.strength, morale: LAND_UNITS[unit.kind].morale + drill.morale + (own?.units.includes(unit) ? morale : 0),
+      strength: unit.strength, morale: LAND_UNITS[unit.kind].morale + drill.morale + archeryMorale + (own?.units.includes(unit) ? morale : 0),
       defendingHome,
       factionShield: fortShield + drill.shield + (unit.id === shieldId ? 8 : 0),
     });
@@ -457,8 +459,9 @@ function enlistReinforcements(state: RealmState, encounter: RealmLandEncounter):
     const morale = realmArmySupport(state, army.id).morale;
     const effects = (strength: number, baseMorale: number, unit?: RealmUnit) => {
       const drill = unit && battlefieldDrill(state, army.faction, unit.kind);
+      const archeryMorale = unit?.kind === 'B' ? factionTraditionBonus(army.faction, 'bow-morale') : 0;
       return heroBattleEffects(hero, {
-        strength, morale: baseMorale + morale + (drill?.morale ?? 0), factionShield: drill?.shield,
+        strength, morale: baseMorale + morale + archeryMorale + (drill?.morale ?? 0), factionShield: drill?.shield,
         defendingHome: !allied && !attacking && encounter.mode === 'assault',
       });
     };

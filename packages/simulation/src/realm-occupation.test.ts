@@ -60,6 +60,7 @@ it('preserves a surrender decision across saves and ends the war without destroy
 
 it('annexes the last province and can restore the historical faction without reviving stale war, fleets, or turn slots', () => {
   const { state, action, side } = siegeFixture();
+  const sovereign = realmDynastyView(state, defender, defender)!.ruler;
   const winner = act(state, action);
   const choice = realmOccupationDecision(winner)!;
   const annexed = act(winner, { type: 'resolve-occupation', id: choice.id, choice: 'annex' });
@@ -88,7 +89,7 @@ it('annexes the last province and can restore the historical faction without rev
   expect(restored.diplomacy.factionIds).toContain(defender);
   expect(restored.fleets.every(({ faction }) => faction !== defender)).toBe(true);
   expect(restored.queue).not.toContain(defender);
-  expect(realmDynastyView(restored, defender, defender)!.ruler.name).toBe('Шорох');
+  expect(realmDynastyView(restored, defender, defender)!.ruler).toEqual(sovereign);
   expect(diplomaticStatus(restored.diplomacy, side, defender)).toBe('peace');
   expect(vassalageBetween(restored.diplomacy, side, defender)).toMatchObject({ suzerain: side, vassal: defender });
   expect(actRealm(restored, { type: 'restore-vassal', cityId, subject: defender }).state).toBe(restored);

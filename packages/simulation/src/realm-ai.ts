@@ -27,6 +27,7 @@ import { chooseRealmBotCouncil, evaluateRealmWarCost } from './realm-ai-council'
 import { realmSortieProblem } from './realm-combat';
 import { realmTrainingQuote, realmUnitTraining } from './realm-training';
 import { realmConstructionQuote } from './realm-construction';
+import { realmArmyMarchBudget } from './realm-movement';
 
 const END: RealmAction = { type: 'end-turn' };
 const values = { capital: 50, marketTown: 40, settlement: 35, hamlet: 30 };
@@ -131,7 +132,7 @@ function projectedWar(state: RealmState, count: number, intel: CityIntel): Extra
       const location = province(city.id);
       if (city.sieged) continue;
       const lowerBound = Math.max(0, distance(army.position, location.gate) - CONTACT_RANGE) * 0.7 + 10;
-      if (lowerBound > 100 + army.movement) break;
+      if (lowerBound > realmArmyMarchBudget(army.faction) + army.movement) break;
       const opponent = realmFaction(state, city.owner);
       const notAtWar = city.owner !== null && !atWar(state, state.turn, city.owner);
       const projected = notAtWar ? projectedStates.get(city.owner!) : state;
@@ -276,8 +277,8 @@ function knownArmyAt(state: RealmState, army: RealmArmy, point: Point): boolean 
     && (other.faction === army.faction || state.seen[state.turn]?.some(({ id, visible }) => id === other.id && visible)));
 }
 
-function landTravelPenalty(cost: number, movement: number): number {
-  const laterTurns = Math.ceil(Math.max(0, cost - movement) / 100);
+function landTravelPenalty(cost: number, army: RealmArmy): number {
+  const laterTurns = Math.ceil(Math.max(0, cost - army.movement) / realmArmyMarchBudget(army.faction));
   return Math.ceil(cost / 45) * 2 + laterTurns * 3;
 }
 
@@ -340,7 +341,7 @@ function landOrder(state: RealmState, armies: RealmArmy[], intel: CityIntel): Re
           consider(score + 14, 10, `${id}/${army.id}`, { type: 'assault', armyId: army.id, cityId: id });
         }
       } else if (!army.siegeCityId && !army.marchOrder) {
-        marches.push({ id, gate: position, score, upperBound: score - landTravelPenalty(range * minLandCost, army.movement) });
+        marches.push({ id, gate: position, score, upperBound: score - landTravelPenalty(range * minLandCost, army) });
       }
     }
     marches.sort((a, b) => b.upperBound - a.upperBound || a.id.localeCompare(b.id));
@@ -348,7 +349,7 @@ function landOrder(state: RealmState, armies: RealmArmy[], intel: CityIntel): Re
       if (city.upperBound <= 0 || city.upperBound < (best?.score ?? 0)) break;
       const journey = planRealmMarchJourney(state, army, city.gate, true);
       if (!journey || journey.reason || journey.route.cost <= 0.01) continue;
-      const score = city.score - landTravelPenalty(journey.route.cost, army.movement);
+      const score = city.score - landTravelPenalty(journey.route.cost, army);
       if (score <= 0 || score < (best?.score ?? 0)) continue;
       const plan = clipRealmLandMarch(state, army, journey, true);
       if (plan.route.cost <= 0.01 || knownArmyAt(state, army, plan.stop)) continue;

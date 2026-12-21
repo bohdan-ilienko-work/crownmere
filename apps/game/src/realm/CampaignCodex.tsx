@@ -1,17 +1,20 @@
 import { useId, useMemo, useRef, useState } from "react";
 import type { atlas as baseAtlas, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
-import { CampaignArtwork, provinceArtwork } from "./CampaignArtwork";
+import { CampaignArtwork } from "./CampaignArtwork";
+import { codexIllustration } from "./campaign-codex-art";
 import { campaignCodexArticles } from "./campaign-codex-data";
 import { codexSections } from "./campaign-codex-types";
 import type { CodexArticle, CodexSection } from "./campaign-codex-types";
 import { EnvoyPortrait } from "./EnvoyPortrait";
+import { CodexProvinceArt } from "./CodexProvinceArt";
 import { Button, Dialog } from "./ui";
 import { UnitPortrait } from "./UnitPortrait";
 import "./campaign-codex.css";
 
 type Atlas = typeof baseAtlas;
 const sections = Object.entries(codexSections) as [CodexSection, string][];
+type Province = Atlas["provinces"][number];
 
 function searchForm(value: string) {
   return value.toLocaleLowerCase("ru").replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -26,27 +29,46 @@ function searchText(article: CodexArticle) {
   ].join(" "));
 }
 
-function CodexEntry({ article, articles, player, open }: {
-  article: CodexArticle; articles: ReadonlyMap<string, CodexArticle>; player: number; open: (id: string) => void;
+function CodexIllustration({ article, player, province }: { article: CodexArticle; player: number; province?: Province }) {
+  const [expanded, setExpanded] = useState(false);
+  const { art } = article;
+  const faction = art && "faction" in art ? art.faction ?? player : player;
+  const illustration = codexIllustration(article);
+  const picture = province ? <CodexProvinceArt province={province} />
+    : art && "unit" in art ? <span className="codex-unit-art">
+      <UnitPortrait kind={art.unit} faction={faction} commander={art.unit === "guard" ? "Охрана" : undefined} />
+    </span>
+    : "src" in illustration ? <img className="campaign-artwork campaign-artwork-full" src={illustration.src} alt="" decoding="async" draggable={false} />
+    : <CampaignArtwork scene={illustration.scene} faction={faction} variant="full" />;
+  return <>
+    <button type="button" className="codex-illustration" data-codex-art={article.id}
+      aria-label="Увеличить иллюстрацию" onClick={() => setExpanded(true)}>
+      {picture}
+      <span className="codex-art-zoom" aria-hidden="true"><Icon name="inspect" /></span>
+    </button>
+    {expanded && <Dialog title={`Иллюстрация · ${article.title}`} wide onClose={() => setExpanded(false)}>
+      <div className="codex-art-expanded">{picture}</div>
+    </Dialog>}
+  </>;
+}
+
+function CodexEntry({ article, articles, player, province, open }: {
+  article: CodexArticle; articles: ReadonlyMap<string, CodexArticle>; player: number; province?: Province; open: (id: string) => void;
 }) {
   const { art, facts, choices, paragraphs, related } = article;
-  const eventKind = art && "event" in art ? art.event : undefined;
   const links = [...new Set(related)].flatMap((id) => {
     const item = articles.get(id);
     return item && id !== article.id ? [item] : [];
   });
   return <article className="codex-entry">
     <header>
-      {art && !eventKind && <div className="codex-entry-portrait" aria-hidden="true">
-        {"unit" in art ? <UnitPortrait kind={art.unit} faction={art.faction ?? player} commander={art.unit === "guard" ? "Охрана" : undefined} />
-          : <EnvoyPortrait id={art.faction ?? player} />}
+      {art && article.section === "factions" && "faction" in art && <div className="codex-entry-portrait" aria-hidden="true">
+        <EnvoyPortrait id={art.faction ?? player} />
       </div>}
       <div><p>{codexSections[article.section]}</p><h3>{article.title}</h3></div>
     </header>
+    <CodexIllustration article={article} player={player} province={province} />
     <p className="codex-entry-summary">{article.summary}</p>
-    {eventKind && <div className="codex-event-art">
-      <CampaignArtwork scene={provinceArtwork(eventKind)} faction={art?.faction ?? player} variant="panel" />
-    </div>}
     {facts && facts.length > 0 && <dl className="codex-facts">{facts.map(({ label, value }, i) =>
       <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {paragraphs?.map((text, i) => <p key={i}>{text}</p>)}
@@ -74,6 +96,8 @@ export function CampaignCodex({ atlas, realm, close, initialArticle }: {
   const byId = useMemo(() => new Map(articles.map((article) => [article.id, article])), [articles]);
   const indexed = useMemo(() => articles.map((article) => ({ article, text: searchText(article) })), [articles]);
   const current = selected ? byId.get(selected) : undefined;
+  const provinceId = current?.art && "province" in current.art ? current.art.province : undefined;
+  const province = provinceId ? atlas.provinces.find(item => item.id === provinceId) : undefined;
   const visibleSection = openedSection === undefined ? current?.section : openedSection;
   const needle = searchForm(query);
   const terms = needle.split(" ").filter(Boolean);
@@ -158,12 +182,12 @@ export function CampaignCodex({ atlas, realm, close, initialArticle }: {
             <Button onClick={back}><Icon name="back" />{trail.length ? "Назад" : "К оглавлению"}</Button>
             {trail.length > 0 && <Button onClick={showIndex}>Оглавление</Button>}
           </div>
-          <CodexEntry key={current.id} article={current} articles={byId} player={realm.player} open={(id) => {
+          <CodexEntry key={current.id} article={current} articles={byId} player={realm.player} province={province} open={(id) => {
             setTrail([...trail, current.id]);
             showArticle(id);
           }} />
         </> : <div className="codex-intro">
-          <CampaignArtwork scene="kingdom" faction={realm.player} variant="banner" />
+          <CampaignArtwork scene="kingdom" faction={realm.player} variant="full" />
           <h3>Содержание</h3>
           <p>Откройте статью в оглавлении. Поиск ищет по названиям и описаниям всех разделов.</p>
         </div>}

@@ -1,6 +1,7 @@
 import { landCost, limitRoute, provinceAt } from './atlas';
 import type { LandRoute, Point } from './atlas';
 import { canEnterLand } from './diplomacy';
+import { factionTraditionBonus } from './faction-traditions';
 import { clipFleetRoute, FLEET_CONTACT_RANGE, FLEET_MOVEMENT, waterLineCost } from './naval-navigation';
 import type { Fleet, WaterRouteOptions } from './naval-navigation';
 import { atWar, clipRealmLandMarch, distance, planRealmMarchJourney, province, realmArmyInContact, realmLandRouteContact } from './realm-land';
@@ -13,6 +14,14 @@ import { noteRealm, realmPorts } from './realm-turn';
 
 const EPSILON = 0.000001;
 const LAND_MARCH_MOVEMENT = 100;
+
+export function realmArmyMarchBudget(faction: number): number {
+  return LAND_MARCH_MOVEMENT + factionTraditionBonus(faction, 'army-movement');
+}
+
+export function realmFleetMarchBudget(faction: number): number {
+  return FLEET_MOVEMENT + factionTraditionBonus(faction, 'fleet-movement');
+}
 
 export interface RealmTravelLeg {
   turn: number;
@@ -118,7 +127,7 @@ export function forecastRealmMarch(state: RealmState, armyId: string, target?: P
   const prefix = realmLandRouteContact(state, army, order.route, true);
   const route = limitRoute(order.route, prefix.cost);
   const deferred = recipient && army.dispatch?.departureTurn === state.factions.find(({ id }) => id === army.faction)?.turns;
-  const legs = travelLegs(route, army.faction === state.turn && !deferred ? army.movement : 0, LAND_MARCH_MOVEMENT, limitRoute);
+  const legs = travelLegs(route, army.faction === state.turn && !deferred ? army.movement : 0, realmArmyMarchBudget(army.faction), limitRoute);
   return forecast(route, order.target, legs, prefix.contact ?? undefined, prefix.explanation ?? order.reason);
 }
 
@@ -168,7 +177,7 @@ export function forecastRealmFleetMarch(state: RealmState, fleetId: string, targ
   const prefix = waterPrefix(order.route, options);
   const route = limitRoute(order.route, prefix.cost);
   const clip = (part: LandRoute, movement: number) => clipFleetRoute({ ...fleet, position: part.points[0], movement }, part, options)?.route;
-  const legs = travelLegs(route, fleet.faction === state.turn ? fleet.movement : 0, FLEET_MOVEMENT, clip);
+  const legs = travelLegs(route, fleet.faction === state.turn ? fleet.movement : 0, realmFleetMarchBudget(fleet.faction), clip);
   return forecast(route, order.target, legs, seaContact(state, fleet, order.target, true), prefix.obstructed ? 'Маршрут преграждён.' : undefined);
 }
 

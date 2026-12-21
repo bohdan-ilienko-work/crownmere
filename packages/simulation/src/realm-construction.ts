@@ -1,3 +1,4 @@
+import { factionTraditionBonus } from './faction-traditions';
 import {
   advanceCityProject, applyCityProjectResult, beginCityProject, canAffordCityProject, cityDevelopment,
   cityProjectName, cityProjectQuote, cityProjectRank, cityProjectResultLabel, emptyProvinceStock, provinceCommodities,
@@ -44,7 +45,8 @@ function interruption(state: RealmState, city: RealmCity, request: CityProjectRe
 }
 
 function builderDiscount(state: RealmState, city: RealmCity): number {
-  return city.owner === null ? 0 : realmProvinceEffectValue(state, city.owner, city.id, 'construction-discount');
+  return city.owner === null ? 0 : realmProvinceEffectValue(state, city.owner, city.id, 'construction-discount')
+    + factionTraditionBonus(city.owner, 'construction-discount');
 }
 
 function builderSpeedAt(state: RealmState, city: RealmCity, request: CityProjectRequest, turn: number): number {

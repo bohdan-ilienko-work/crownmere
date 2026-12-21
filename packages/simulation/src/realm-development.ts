@@ -1,5 +1,6 @@
 import { atlas, imperialCapitalId } from './atlas';
 import type { LandUnitKind } from './battle';
+import { factionTraditionBonus } from './faction-traditions';
 import { realmRecruitOptions } from './realm-model';
 import type { RealmCity, RealmFaction, RealmState, RealmUnit } from './realm-model';
 import { provinceWeatherRules, realmProvinceWeatherKind } from './realm-weather';
@@ -578,6 +579,8 @@ export function developmentIncome(state: RealmState, faction: number) {
   const holdings = state.cities.filter(({ owner }) => owner === faction);
   let levelIncome = 0;
   let foodUse = 0;
+  let timberBonus = factionTraditionBonus(faction, 'timber');
+  let harvestBonus = factionTraditionBonus(faction, 'harvest');
   for (const city of holdings) {
     const weather = realmProvinceWeatherKind(state, city);
     const { commodity, amount } = cityProduction(city);
@@ -589,9 +592,18 @@ export function developmentIncome(state: RealmState, faction: number) {
       const output = (bonuses[item] ?? 0) * rank;
       production[item] += city.siegeArmyId ? Math.floor(output / 2) : output;
     }
+    if (!city.siegeArmyId) {
+      if (timberBonus > 0 && (commodity === 'timber' || bonuses.timber)) {
+        production.timber++;
+        timberBonus--;
+      }
+      if (harvestBonus > 0 && (commodity === 'food' || bonuses.food || cityIrrigationActiveLevel(city) > 0)) {
+        production.food++;
+        harvestBonus--;
+      }
+    }
     foodUse += cityFoodUpkeep(city, weather ?? null);
     levelIncome += cityTaxableDevelopmentIncome(city);
-    if (weather === 'flood') levelIncome -= provinceWeatherRules.floodIncome;
   }
   const largest = Math.max(holdings.length, ...state.factions.filter(({ eliminated }) => !eliminated)
     .map(({ id }) => state.cities.filter(({ owner }) => owner === id).length));

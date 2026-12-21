@@ -5,6 +5,7 @@ import type { Point } from './atlas';
 import { planSettlement } from './settlement-plan';
 import { advanceDiplomacy, canEnterLand, createDiplomacy, diplomaticStatus, hasTreaty, independenceAvailability, recordBlockade, tradePayout } from './diplomacy';
 import type { Agreement, AgreementForecast } from './diplomacy';
+import { factionTraditionBonus } from './faction-traditions';
 import { assignHero, createHeroRoster, releaseHero } from './heroes';
 import { calculateTrade, clearInvalidBlockades, fleetDockedAt, NAVAL_SHIPS, nearestFreeWater } from './naval';
 import type { Blockade, Fleet, NavalPort, TradeIncome } from './naval';
@@ -31,9 +32,8 @@ import { collectRealmTradeRoutes } from './realm-trade-routes';
 import { realmProvinceWeatherKind } from './realm-weather';
 import { portTradeBlockade } from './realm-port-blockades';
 import { advanceRealmDepartures, interruptRealmFleetPassage, interruptRealmPassage } from './realm-passage';
-import { reconcileRealmMarchPermissions } from './realm-movement';
+import { advanceRealmMarches, realmArmyMarchBudget, realmFleetMarchBudget, reconcileRealmMarchPermissions } from './realm-movement';
 import { advanceRealmDispatches } from './realm-dispatch';
-import { advanceRealmMarches } from './realm-movement';
 import { advanceRealmConstruction, refreshRealmConstruction } from './realm-construction';
 import { refreshRealmTraining } from './realm-training';
 import { planRealmStart, realmStartRole, selectRealmOpponents } from './realm-start';
@@ -300,10 +300,15 @@ export function realmIndependenceForecast(state: RealmState, vassal: number, suz
   return independenceAvailability(state.diplomacy, vassal, suzerain, confirmBreach, (a, b) => knowsWar(state, vassal, a, b));
 }
 
+function addPortTradition(faction: number, trade: TradeIncome): TradeIncome {
+  const bonus = trade.portIncome > 0 ? factionTraditionBonus(faction, 'port-income') : 0;
+  return bonus ? { ...trade, income: trade.income + bonus, portIncome: trade.portIncome + bonus } : trade;
+}
+
 export function forecastRealmTrade(state: RealmState, faction: number, observer = faction): TradeIncome {
   const visible = new Set((state.seen[observer] ?? []).filter(({ kind, visible }) => kind === 'fleet' && visible).map(({ id }) => id));
   const fleets = state.fleets.filter(({ id, faction, held }) => !held && (faction === observer || visible.has(id)));
-  return calculateTrade(faction, realmPorts(state, observer), fleets, (a, b) => a !== null && b !== null && knowsWar(state, observer, a, b), state.blockades,
+  const trade = calculateTrade(faction, realmPorts(state, observer), fleets, (a, b) => a !== null && b !== null && knowsWar(state, observer, a, b), state.blockades,
     (a, b) => {
       if (a === observer || b === observer) return hasTreaty(state.diplomacy, a, b, 'trade', state.round);
       const report = realmDiplomaticIntel(state, observer, a, b);
@@ -311,6 +316,7 @@ export function forecastRealmTrade(state: RealmState, faction: number, observer 
         && (terminatesAfter ?? Infinity) >= state.round
         && (report.compacts.find(({ id }) => id === compactId)?.termination?.effectiveRound ?? Infinity) > state.round);
     });
+  return addPortTradition(faction, trade);
 }
 
 function incomeLedger(state: RealmState, faction: number, trade: TradeIncome): RealmLedger {
@@ -399,13 +405,13 @@ export function realmIncome(state: RealmState, faction: number, recordPayout = f
     tradePayout(state.diplomacy, faction, { ...openPorts, [faction]: portCount }, state.round);
     if (faction === 2) receiveRiverPost(state, trade.voyages.flatMap(({ route }) => route ? [route.points] : []));
   }
-  return incomeLedger(state, faction, trade);
+  return incomeLedger(state, faction, addPortTradition(faction, trade));
 }
 
 function repairCity(state: RealmState, city: RealmCity) {
   if (city.siegeArmyId) return;
   const bonus = city.owner === null ? 0 : realmProvinceEffectValue(state, city.owner, city.id, 'gate-repair');
-  const repair = Math.max(0, cityFortification(city).repair + bonus);
+  const repair = Math.max(0, cityFortification(city).repair + bonus + factionTraditionBonus(city.owner, 'gate-repair'));
   city.gate = Math.min(cityGateCapacity(city), city.gate + repair);
   if (city.flankGateDamage) {
     for (const [id, damage] of Object.entries(city.flankGateDamage)) {
@@ -444,13 +450,14 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
     }
     const region = army.cityId ?? (state.provinceEffects?.length ? provinceAt(army.position)?.id : undefined);
     const localReadiness = region ? realmProvinceEffectValue(state, faction.id, region, 'army-movement') : 0;
-    army.movement = 100 + consumeRealmArmyMovementAdjustment(state, army, faction.turns) + localReadiness;
+    army.movement = realmArmyMarchBudget(faction.id) + consumeRealmArmyMovementAdjustment(state, army, faction.turns) + localReadiness;
     army.retreated = false;
     const city = state.cities.find(({ id }) => id === army.siegeCityId);
     if (!city) continue;
     const blockaded = state.blockades.some(({ portId, fleetId }) => portId === city.id
       && state.fleets.some((fleet) => !fleet.held && fleet.id === fleetId && fleet.faction === faction.id));
-    const damage = Math.max(10, (blockaded ? 35 : 25) - cityFortification(city).siegeResistance);
+    const resistance = cityFortification(city).siegeResistance + factionTraditionBonus(city.owner, 'siege-resistance');
+    const damage = Math.max(10, (blockaded ? 35 : 25) - resistance);
     const capacity = cityGateCapacity(city);
     // Once the outer gate is half ruined, siege crews can reach the inner gate.
     const innerDamage = Math.max(0, damage - Math.max(0, city.gate - capacity / 2));
@@ -470,7 +477,7 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
     if (fleet.held) continue;
     const harbor = state.provinceEffects?.length ? state.cities.find((city) => city.owner === faction.id
       && province(city.id).dock && fleetDockedAt(fleet, province(city.id).dock!)) : undefined;
-    fleet.movement = 120 + (harbor ? realmProvinceEffectValue(state, faction.id, harbor.id, 'fleet-movement') : 0);
+    fleet.movement = realmFleetMarchBudget(faction.id) + (harbor ? realmProvinceEffectValue(state, faction.id, harbor.id, 'fleet-movement') : 0);
     fleet.retreated = false;
   }
   for (const city of state.cities.filter(({ owner }) => owner === faction.id)) {

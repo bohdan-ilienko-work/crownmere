@@ -47,6 +47,14 @@
 .start-setup :is(.start-faction-options, .opponent-picks) .realm-button[data-start-rank=major] {
   border-top: 2px solid #c09b63;
 }
+.opening-faction-portrait {
+  flex: 0 0 auto;
+  width: 25px;
+  height: 25px;
+  border: 1px solid #dcb9828c;
+  border-radius: 2px;
+}
+.opening-banner .opening-faction-portrait { width: 46px; height: 46px; }
 .opening-preview-dock {
   grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; z-index: 1;
   align-self: stretch; position: relative; display: grid;
@@ -67,11 +75,24 @@
   scrollbar-color: #9c7d52 #291f16;
   padding-bottom: 3px;
 }
-.opening-preview-factions .realm-button { flex: 0 0 44px; min-height: 44px; padding: 2px 4px; gap: 3px; }
+.opening-preview-factions .realm-button { flex: 0 0 50px; min-height: 44px; padding: 2px 4px; gap: 3px; }
 .opening-preview-factions .realm-button[data-start-rank=major] { border-top-width: 3px; }
-.opening-preview-factions .crest { height: 20px; width: 20px; font-size: 15px; flex: 0 0 auto; }
 .opening-empty { margin: 6px 0; font-size: 13px; }
-.opening-preview-notes { overflow: auto; scrollbar-color: #a88653 transparent; padding: 1px 5px 6px 0; }
+.opening-preview-notes {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(62px, .28fr) minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  padding: 1px 5px 5px 0;
+}
+.opening-preview-notes > :last-child {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-color: #a88653 transparent;
+}
+.opening-preview-art { min-height: 0; max-width: 128px; }
+.opening-preview-art .campaign-artwork { height: 100%; }
 .opening-preview-notes h2 { font: 600 17px/1.1 Literata, Georgia, serif; color: #f2d89e; margin: 0 0 4px; }
 .opening-preview-notes h2 small { margin-left: 5px; font: 600 11px/1.2 Manrope, sans-serif; color: #d3b480; }
 .opening-preview-notes h3 { margin: 6px 0 3px; font-size: 12px; }
@@ -100,6 +121,10 @@
   .start-screen[data-opening-setup] .faction-dossier p { font-size: 11px; line-height: 1.17; }
   .start-screen[data-opening-setup] .faction-dossier-portrait { max-height: 41px; }
   .start-screen[data-opening-setup] .setup-row { margin-top: 3px; }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  .start-screen[data-opening-setup] .setup-heading { align-items: center; }
+  .start-screen[data-opening-setup] .setup-heading h1 { font-size: clamp(21px, 3.15vw, 29px); line-height: 1.06; }
 }
 @media (orientation: portrait) and (max-width: 600px) {
   .start-screen[data-opening-setup] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, .66fr); }

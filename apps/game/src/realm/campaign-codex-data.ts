@@ -1,14 +1,15 @@
 import {
   BATTLE_COMMANDER_GUARD, cityProjectQuote, cityUniqueDistrict, cityWeatherDescriptions, cityWeatherNames, commodityNames, districtCosts, districtNames,
   districtTypes, immediateProvinceEffects, imperialCapitalId, LAND_UNITS, NAVAL_SHIPS, provinceCommodities, provinceSpecialty,
-  realmFactionIdentity, realmFoundingCommanders, realmProvinceEventCatalog, realmRecruitOptions, realmShipyardRules, realmVictoryProvinces,
+  realmFactionIdentity, realmFactionTradition, realmFoundingRuler, realmProvinceEventCatalog, realmRecruitOptions, realmShipyardRules, realmVictoryProvinces,
   realmVictoryRounds, recruitDistricts, trainingTurns, uniqueDistricts,
 } from "@crownmere/simulation";
 import type { atlas, CityWeather, DistrictType, LandUnitKind, ProvinceStock, RealmState, ShipKind, UniqueDistrictKind } from "@crownmere/simulation";
 import { factionSpecies } from "../faction-visuals";
 import { campaignEconomyArticles } from "./campaign-codex-economy";
 import { campaignRuleArticles } from "./campaign-codex-rules";
-import { theme } from "./ui";
+import { codexEventNotes, codexWeatherDetails } from "./campaign-codex-event-details";
+import { campaignFactionLore } from "./campaign-faction-lore";
 import type { CodexArticle } from "./campaign-codex-types";
 
 type Atlas = typeof atlas;
@@ -117,44 +118,18 @@ const buildArticles: CodexArticle[] = [
 ];
 
 const lineages = ["", "Жабы", "Карпы", "Бобры", "Цапли", "Тритоны", "Выдры"];
-const factionLore = ["",
-  "В Тинном Дворе сходятся дороги западных лесов и морские рейсы. Переправы на подступах к столице помогают сдерживать вторжения и выводить войска к соседним городам.",
-  "Купеческие караваны Карпов связывают их пристани с внутренними городами. Открытые рейсы одновременно приносят доход и помогают следить за чужими флотами.",
-  "Поселения Бобров держатся на рабочих артелях и укреплённых дворах. В бою крепкая гарнизонная охрана даёт время подвести полевую армию.",
-  "Цапли следят за сухопутными путями с дозорных возвышенностей. Их заметный козырь при движении армии — увеличенный обзор.",
-  "Тритоны знают узкие тропы и заросшие берега. Леса и скрытые подходы особенно подходят для их армий.",
-  "Выдры выросли на побережье. Их флот лучше чувствует себя на мелководье, где движение противников может замедлиться.",
-  "Камышники держат западные лесные дороги и Вересковый порт. Гавань позволяет искать торговых партнёров за морем, пока сухопутная дружина прикрывает столицу.",
-  "Косари основали дом на скалах Восточного материка. С суши к их владению идут горные дороги, а с моря открывается отдельный подход.",
-  "Островники обосновались в Кедровой гавани на пересечении морских путей. Её флот связывает остров со столицами за проливами.",
-  "Омутники обосновались на Западном материке. Их первый выбор — укреплять столичный гарнизон или выводить дружину к ближайшим дорогам.",
-  "Владение Плотников выросло вокруг ремесленных дворов. Наладив сырьё и найм, они могут искать выход к новым рынкам.",
-  "Полозы держат собственный двор. Полевой отряд прикрывает подходы, пока правитель ищет проход через соседние земли или заключает первые договоры.",
-  "Рябинники начинают с одного города. Близость соперников делает наблюдение за дорогами и ранние договоры такими же важными, как собственный гарнизон.",
-  "Тиховоды живут у Солёного мыса. Для расширения за проливом им пригодятся причал, суда и свободная высадка.",
-  "Белокрылы ведут дозор на востоке. Закрепившись в родной провинции, они могут отправить разведчиков вдоль побережья и трактов.",
-  "Дружина Яркочешуя защищает свой город и ближайшие переправы. Правитель может вырасти через местные союзы или освоение соседних владений.",
-  "Короеды ведут дела из собственной ремесленной провинции. Запасы и свободные дороги позволяют им готовить дальнейшее расширение.",
-  "Лунники следят за окрестностями из единственного стартового владения. Даже небольшая полевая дружина может прикрыть подступы к городу.",
-  "Вересковые начинают собственную кампанию рядом с более крупными державами. Соглашение о проходе позволяет искать союзников и пути в обход закрытых границ.",
-  "Багряники укрепляют свой двор и начинают набор с местной школы. Сохранить армию на ранних ходах помогает разведка соседних городов.",
-  "Ольховики начинают с одного владения, где власть династии опирается на гарнизон и собственную полевую дружину.",
-  "Тростниковые берегут подступы к своему городу. Свободный тракт позволяет им вывести из гарнизона войска и прикрывать соседние провинции.",
-  "Темноводы держат независимый столичный двор. Укрепление тыла и наблюдение за ближайшими армиями дают время заключить первые договоры.",
-  "Ракушники основали владение у морского пролива. Порт даёт им путь к обмену припасами и переброске отрядов на соседние острова.",
-];
-
 function factionArticles(atlas: Atlas): CodexArticle[] {
   return atlas.factions.map(({ id, name, capital }) => {
     const seat = atlas.provinces.find(province => province.id === capital);
-    const founders = realmFoundingCommanders(id);
-    const ability = id <= 6 ? theme[id as keyof typeof theme] : undefined;
-    return { id: `faction-${id}`, section: "factions", title: name, summary: factionLore[id] ?? "Держава со своим правителем, войсками и дипломатией.",
+    const ruler = realmFoundingRuler(id);
+    const tradition = realmFactionTradition(id);
+    const [summary, ...paragraphs] = campaignFactionLore[id] ?? ["Держава со своим правителем, войсками и дипломатией."];
+    return { id: `faction-${id}`, section: "factions", title: name, summary, paragraphs,
       keywords: [lineages[factionSpecies(id)], ...(seat ? [seat.name] : [])], art: { faction: id },
       facts: [fact("Род", lineages[factionSpecies(id)]), fact("Родовая столица", seat?.name ?? capital),
         fact("Полный состав, классический старт", id <= 6 ? "6 провинций" : "1 провинция"),
-        ...(founders ? [fact("Полководец", founders.general), fact("Адмирал", founders.admiral)] : []),
-        ...(ability ? [fact(ability.ability, ability.trait)] : [])],
+        ...(ruler ? [fact("Сёгун на старте", ruler.name)] : []),
+        ...(tradition ? [fact("Традиция · " + tradition.name, tradition.description)] : [])],
       related: [`province-${capital}`, "full-campaign", "dynasties", "diplomacy", "uprisings"] };
   });
 }
@@ -163,12 +138,13 @@ const eventSites = { any: "Любая провинция", coast: "Провин�
   city: "Город", siege: "Город в осаде", ...commodityNames } as const;
 const eventArticles: CodexArticle[] = [
   ...(Object.entries(cityWeatherNames) as [CityWeather, string][]).map(([kind, title]): CodexArticle => ({
-    id: `event-${kind}`, section: "events", title, summary: cityWeatherDescriptions[kind], keywords: ["климат", "погода"], art: { event: kind },
-    related: ["chronicle", "supplies", ...(kind === "drought" || kind === "rain" ? ["building-irrigation"] : ["ports"])],
+    id: `event-${kind}`, section: "events", title, summary: cityWeatherDescriptions[kind], ...codexWeatherDetails(kind), art: { event: kind },
+    related: ["chronicle", "supplies", ...(kind === "drought" || kind === "rain" ? ["building-irrigation"]
+      : kind === "flood" ? ["taxes", "land-movement"] : ["ports"])],
   })),
   ...realmProvinceEventCatalog.map((event): CodexArticle => ({
     id: `event-${event.kind}`, section: "events", title: event.title, summary: event.description,
-    art: { event: event.kind }, keywords: [event.kind, "случайное событие", ...(event.kind.startsWith("master-") ? ["мастер", "баф"] : [])],
+    art: { event: event.kind }, paragraphs: codexEventNotes(event.kind), keywords: [event.kind, "случайное событие", ...(event.kind.startsWith("master-") ? ["мастер", "баф"] : [])],
     facts: [fact("Место", eventSites[event.site]), ...(event.turns > 0 ? [fact("Длительность", `${event.turns} ход.`)] : []),
       ...("cost" in event ? [fact("Цена согласия", `${event.cost} золота`)] : []),
       ...event.effects.map(effect => fact(immediateProvinceEffects.includes(effect.kind) ? "Сразу" : "Пока действует", effect.label))],
@@ -211,7 +187,7 @@ function provinceArticles(atlas: Atlas): CodexArticle[] {
     const rank = cityProjectQuote({ id: province.id }, { kind: "level" })?.target;
     return { id: `province-${province.id}`, section: "provinces", title: province.name,
       summary: `${sites[province.type]} · ${specialty.landmark.toLocaleLowerCase("ru")}${province.dock ? " · есть морской причал" : ""}.`,
-      keywords: [province.id, commodityNames[specialty.commodity], district.name],
+      art: { province: province.id }, keywords: [province.id, commodityNames[specialty.commodity], district.name],
       facts: [fact("Промысел", commodityNames[specialty.commodity]), fact("Базовая добыча", specialty.base), fact("Особый квартал", district.name),
         ...(rank && rank > 1 ? [fact("Типовой уровень крепости", rank - 1)] : []), ...(founding ? [fact("Родовая держава", founding.name)] : [])],
       related: [`building-${district.kind}`, "city-projects", ...(founding ? [`faction-${founding.id}`] : []),

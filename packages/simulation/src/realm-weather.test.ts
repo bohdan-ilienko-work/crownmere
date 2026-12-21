@@ -2,11 +2,12 @@ import { expect, it } from 'vitest';
 import { atlas } from './atlas';
 import { actRealm, createRealm, realmIncome } from './realm';
 import type { RealmState } from './realm';
-import { cityFoodUpkeep, cityHarvest, ensureCityProvision } from './realm-development';
+import { cityFoodUpkeep, cityHarvest, cityTaxableDevelopmentIncome, ensureCityProvision } from './realm-development';
 import { advanceRealmProvinceEvents, applyRealmFoodAndGrowth } from './realm-events';
 import { realmSightAreas } from './realm-intel';
+import { realmCityTaxes } from './realm-tax';
 import { realmTradeRoutes } from './realm-trade-routes';
-import { provinceWeather, provinceWeatherRules, realmProvinceWeatherList, realmProvinceWeatherStatus } from './realm-weather';
+import { provinceFloodSeverities, provinceWeather, provinceWeatherRules, realmProvinceWeatherList, realmProvinceWeatherStatus } from './realm-weather';
 import type { CityWeather } from './realm-weather';
 
 const seed = 41;
@@ -28,6 +29,8 @@ it('seeds complete regional weather terms for one to three rounds and preserves 
   const state = createRealm({ player: 1, opponents: [5] });
   const kinds = new Set<CityWeather>();
   const lengths = new Set<number>();
+  const floods = new Set<number>();
+  const floodEpisodes = new Map<string, number>();
   for (const eventSeed of [seed, 530]) {
     state.eventSeed = eventSeed;
     for (const { id, dock, gate } of atlas.provinces) {
@@ -43,6 +46,14 @@ it('seeds complete regional weather terms for one to three rounds and preserves 
         expect(startsRound).toBeLessThanOrEqual(round);
         expect(throughRound).toBeGreaterThanOrEqual(round);
         if (kind === 'tailwind' || kind === 'storm') expect(dock).not.toBeNull();
+        if (kind === 'flood') {
+          const episode = `${eventSeed}/${id}/${startsRound}`;
+          const severity = status.flood!;
+          expect(provinceFloodSeverities).toContainEqual(severity);
+          expect(severity.percent).toBe(floodEpisodes.get(episode) ?? severity.percent);
+          floods.add(severity.percent);
+          floodEpisodes.set(episode, severity.percent);
+        }
         if (kind === 'frost') {
           expect(dock).toBeNull();
           expect(gate[1]).toBeLessThanOrEqual(atlas.coordinates.dimensions[1] * 0.53);
@@ -53,6 +64,7 @@ it('seeds complete regional weather terms for one to three rounds and preserves 
   }
   expect([...kinds].sort()).toEqual(['drought', 'flood', 'fog', 'frost', 'illness', 'rain', 'storm', 'tailwind']);
   expect([...lengths].sort()).toEqual([1, 2, 3]);
+  expect([...floods].sort((a, b) => a - b)).toEqual([8, 14, 22]);
   const { state: seeded } = onWeather('P01', 'fog');
   const restored = JSON.parse(JSON.stringify(seeded)) as RealmState;
   expect(realmProvinceWeatherList(restored)).toEqual(realmProvinceWeatherList(seeded));
@@ -147,8 +159,28 @@ it('closes road trade across a flood region and takes the reported gold from act
   const clear = { ...state, eventSeed: undefined };
   expect(realmTradeRoutes(clear).some(({ owner, fromCityId, mode }) => owner === 1 && fromCityId === city.id && mode === 'land')).toBe(true);
   expect(realmTradeRoutes(state).some(({ fromCityId, toCityId, mode }) => mode === 'land' && (fromCityId === city.id || toCityId === city.id))).toBe(false);
-  const floods = realmProvinceWeatherList(state).filter(({ kind }) => kind === 'flood').length;
-  expect(realmIncome(state, 1).gold).toBe(realmIncome(clear, 1).gold - floods * provinceWeatherRules.floodIncome);
+  for (const other of state.cities) if (other.owner === 1 && other !== city) other.owner = null;
+  city.development!.level = 4;
+  city.development!.marketLevel = 3;
+  const owner = state.factions.find(({ id }) => id === 1)!;
+  const status = realmProvinceWeatherStatus(state, city.id)!;
+  const severity = status.flood!;
+  expect(status.description).toContain(`${severity.percent}%`);
+  for (const rate of ['normal', 'high', 'off'] as const) {
+    owner.taxPolicy = rate;
+    const usual = realmIncome(clear, 1);
+    const flooded = realmIncome(state, 1);
+    const loss = Math.round(realmCityTaxes(clear, city).gold * severity.percent / 100);
+    expect(flooded.gold).toBe(usual.gold - loss);
+    expect(flooded.taxGold).toBe(realmCityTaxes(state, city).gold);
+    expect(flooded.levelIncome).toBe(cityTaxableDevelopmentIncome(city));
+  }
+  const notice = advanceRealmProvinceEvents(state, 1).find(({ kind }) => kind === 'weather-flood');
+  expect(notice?.text).toContain(`${severity.percent}%`);
+  const restored = JSON.parse(JSON.stringify(state)) as RealmState;
+  expect(realmProvinceWeatherStatus(restored, city.id)).toEqual(status);
+  const legacy = { ...restored, eventSeed: undefined };
+  expect(realmProvinceWeatherStatus(legacy, city.id)).toMatchObject({ kind: 'flood', flood: expect.any(Object) });
 });
 
 it('boosts a running sea voyage while leaving a closed harbor at zero income', () => {

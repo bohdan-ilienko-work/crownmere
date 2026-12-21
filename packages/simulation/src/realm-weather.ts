@@ -16,14 +16,21 @@ export const cityWeatherDescriptions: Record<CityWeather, string> = {
   storm: 'Повреждает причал. Дождь приносит дополнительный урожай.',
   fog: 'Города и отряды в зоне тумана видят примерно на треть меньше.',
   frost: 'Город расходует на 2 еды больше за ход и получает на 4 пункта роста меньше.',
-  flood: 'Дороги через провинцию закрыты для обозов. Доход города снижается на 4 золота за ход.',
+  flood: 'Дороги через провинцию закрыты для обозов. Город получает на 8%, 14% или 22% меньше налогового дохода в зависимости от силы паводка.',
   tailwind: 'Действующие морские рейсы дают на 20% больше золота.',
 };
 
 export const provinceWeatherRules = { fogSightFactor: 0.67, fogHarborRadius: 38, frostFood: 2, frostGrowth: -4,
-  floodIncome: 4, tailwindTradeFactor: 1.2 } as const;
+  tailwindTradeFactor: 1.2 } as const;
 
-interface WeatherTerm { kind: CityWeather; startsRound: number; throughRound: number }
+export const provinceFloodSeverities = [
+  { title: 'Умеренный', percent: 8 },
+  { title: 'Сильный', percent: 14 },
+  { title: 'Тяжёлый', percent: 22 },
+] as const;
+type FloodSeverity = typeof provinceFloodSeverities[number];
+
+interface WeatherTerm { kind: CityWeather; startsRound: number; throughRound: number; flood?: FloodSeverity }
 export interface RealmProvinceWeatherStatus extends WeatherTerm {
   cityId: string;
   title: string;
@@ -50,6 +57,11 @@ function localRandom(seed: number) {
     value ^= value + Math.imul(value ^ value >>> 7, value | 61);
     return ((value ^ value >>> 14) >>> 0) / 4294967296;
   };
+}
+
+function floodSeverity(cityId: string, start: number, eventSeed: number): FloodSeverity {
+  const rand = localRandom(eventSeed ^ Math.imul(provinceNumber(cityId), 0x7f4a7c15) ^ Math.imul(start, 0x846ca68b));
+  return provinceFloodSeverities[Math.floor(rand() * provinceFloodSeverities.length)];
 }
 
 function segmentDistance([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) {
@@ -89,7 +101,9 @@ function localCalendar(cityId: string, period: number, eventSeed: number, classi
   const calendar: (WeatherTerm | undefined)[] = Array.from({ length: climateSize }, (_, index) =>
     classic ? oldWeatherTerm(cityId, Boolean(place.dock), start + index) : undefined);
   function add(kind: CityWeather, slot: number, duration: number) {
-    const term = { kind, startsRound: start + slot, throughRound: start + slot + duration - 1 };
+    const startsRound = start + slot;
+    const term: WeatherTerm = { kind, startsRound, throughRound: startsRound + duration - 1 };
+    if (kind === 'flood') term.flood = floodSeverity(cityId, startsRound, eventSeed);
     calendar.fill(term, slot, slot + duration);
   }
   // Keep the original seeded calendar and its RNG calls. New fronts only use its free slots.
@@ -155,7 +169,10 @@ function currentWeather(state: RealmState, city: Pick<RealmCity, 'id' | 'develop
   const applied = city.development?.provision;
   if (applied?.weatherRound === state.round && applied.weather !== planned?.kind) {
     // Restored games keep the phenomenon already applied in this round.
-    return applied.weather ? { kind: applied.weather, startsRound: state.round, throughRound: state.round } : undefined;
+    if (!applied.weather) return;
+    const fallback: WeatherTerm = { kind: applied.weather, startsRound: state.round, throughRound: state.round };
+    if (applied.weather === 'flood') fallback.flood = floodSeverity(city.id, state.round, seed ?? state.campaignStart?.seed ?? 9031);
+    return fallback;
   }
   return planned;
 }
@@ -164,11 +181,19 @@ export function realmProvinceWeatherKind(state: RealmState, city: Pick<RealmCity
   return currentWeather(state, city)?.kind;
 }
 
+export function realmProvinceFloodTaxLoss(state: RealmState, city: Pick<RealmCity, 'id' | 'development'>, taxIncome: number): number {
+  const flood = currentWeather(state, city)?.flood;
+  return flood ? Math.round(taxIncome * flood.percent / 100) : 0;
+}
+
 export function realmProvinceWeatherStatus(state: RealmState, cityId: string): RealmProvinceWeatherStatus | undefined {
   const city = state.cities.find(({ id }) => id === cityId);
   const term = city && currentWeather(state, city);
   if (!term) return;
-  return { ...term, cityId, title: cityWeatherNames[term.kind], description: cityWeatherDescriptions[term.kind],
+  const description = term.flood
+    ? `${term.flood.title} паводок. Налоговый доход города снижается на ${term.flood.percent}% за раунд. Дороги через провинцию закрыты для обозов.`
+    : cityWeatherDescriptions[term.kind];
+  return { ...term, cityId, title: cityWeatherNames[term.kind], description,
     duration: term.throughRound - term.startsRound + 1, remaining: term.throughRound - state.round + 1 };
 }
 

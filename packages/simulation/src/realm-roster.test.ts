@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { atlas, waterCost } from './atlas';
 import { heroForGroup, realmFoundingCommanders } from './heroes';
 import { actRealm, advanceRealmBot, createRealm } from './realm';
-import { realmDynastyView } from './realm-dynasty';
+import { realmDynastyView, realmFoundingRuler } from './realm-dynasty';
 import { realmProvinceEventChoices } from './realm-events';
 import { realmCityKind, realmCityYield } from './realm-model';
 import type { RealmAction, RealmState } from './realm-model';
@@ -46,10 +46,12 @@ it('gives all 24 factions an opening, and the new seats the same rules as existi
     expect(army.units).toHaveLength(minor ? place.dock ? 1 : 2 : 4);
     expect(fleet?.position).toEqual(place.dock ?? undefined);
     expect(fleet?.ships.length).toBe(place.dock ? minor ? 1 : 2 : undefined);
-    expect(realmDynastyView(state, id, id)?.ruler.name).toBe(commanders.general);
+    expect(heroForGroup(state.heroes, army.id)?.name).toBe(commanders.general);
+    expect(realmDynastyView(state, id, id)?.ruler).toEqual(realmFoundingRuler(id));
+    expect(realmFoundingRuler(id)?.name).not.toBe(commanders.general);
     if (fleet) expect(heroForGroup(state.heroes, fleet.id)?.name).toBe(commanders.admiral);
   }
-  for (const [id, capital, ruler, admiral] of chartered) {
+  for (const [id, capital, general, admiral] of chartered) {
     const side = state.factions.find((faction) => faction.id === id)!;
     const site = atlas.provinces.find(({ id }) => id === capital)!;
     const city = state.cities.find(({ id }) => id === capital)!;
@@ -61,8 +63,7 @@ it('gives all 24 factions an opening, and the new seats the same rules as existi
     expect(city.garrison.map(({ kind }) => kind)).toEqual(['P', 'B', 'H']);
     expect(army.units.map(({ kind }) => kind)).toEqual(['L']);
     expect(army.position).toEqual(site.gate);
-    expect(heroForGroup(state.heroes, army.id)?.name).toBe(ruler);
-    expect(realmDynastyView(state, id, id)?.ruler.name).toBe(ruler);
+    expect(heroForGroup(state.heroes, army.id)?.name).toBe(general);
     expect(fleet.position).toEqual(site.dock);
     expect(Number.isFinite(waterCost(fleet.position))).toBe(true);
     expect(fleet.ships).toHaveLength(1);

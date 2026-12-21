@@ -3,11 +3,12 @@ import type { RealmDynastyMemberView, RealmDynastyRole, RealmState, RealmSuccess
 import { Crest, Dialog, factionName } from "./ui";
 
 const roles: Record<RealmDynastyRole, string> = {
-  founder: "Основатель дома", spouse: "Супруга", son: "Сын", kin: "Родственник", general: "Полководец",
+  founder: "Основатель дома", spouse: "Супруга", son: "Сын", kin: "Родственник", general: "Полководец", admiral: "Адмирал",
 };
 
 const successionNames: Record<RealmSuccession["reason"], string> = {
   son: "Наследование", "spouse-regent": "Начало регентства", majority: "Совершеннолетие наследника", general: "Передача власти полководцу",
+  admiral: "Передача власти адмиралу", kin: "Передача власти родственнику",
 };
 
 export function Dynasty({ realm, close }: { realm: RealmState; close: () => void }) {
@@ -16,6 +17,8 @@ export function Dynasty({ realm, close }: { realm: RealmState; close: () => void
   const { ruler, heir, members, succession } = view;
   const memberById = new Map(members?.map((member) => [member.id, member]));
   const currentRuler = memberById.get(ruler.id);
+  const command = realm.heroes.heroes.find(({ id, groupId }) => id === currentRuler?.commanderId && groupId);
+  const appointment = command?.profession === "general" ? "Командует армией" : command?.profession === "admiral" ? "Командует флотом" : undefined;
   const parent = currentRuler?.parentId ? memberById.get(currentRuler.parentId) : undefined;
   const hostages = realmHostages(realm, realm.player).filter(({ factionId }) => factionId !== realm.player);
 
@@ -31,8 +34,9 @@ export function Dynasty({ realm, close }: { realm: RealmState; close: () => void
       <Crest id={realm.player} size="large" />
       <div className="dynasty-header">
         <h3>{ruler.name}</h3>
-        <span>{ruler.regent ? "Регент" : "Правитель"} · Возраст {ruler.age} · {rulerTemperamentNames[ruler.temperament]}</span>
+        <span>{ruler.regent ? "Регент" : "Сёгун"} · Возраст {ruler.age} · {rulerTemperamentNames[ruler.temperament]}</span>
         <span>Честь {ruler.honor}/100{heir ? ` · Наследник ${heir.name}, ${heir.age}` : ""}</span>
+        {appointment && <span>{appointment}</span>}
       </div>
     </div>
     <dl className="realm-data dynasty-members" aria-label="Семья">

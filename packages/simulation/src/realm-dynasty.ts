@@ -1,10 +1,10 @@
 import { realmUprisingIdentity } from './realm-faction-identity';
-import { assignHero, realmFoundingCommanders } from './heroes';
-import type { Hero, HeroTrait } from './heroes';
+import { assignHero, heroForGroup, heroRank, realmFoundingCommanders } from './heroes';
+import type { Hero, HeroProfession, HeroTrait } from './heroes';
 import type { RealmState } from './realm-model';
 
 export type RulerTemperament = 'friendly' | 'deceitful' | 'honorable' | 'hotheaded';
-export type RealmDynastyRole = 'founder' | 'spouse' | 'son' | 'kin' | 'general';
+export type RealmDynastyRole = 'founder' | 'spouse' | 'son' | 'kin' | HeroProfession;
 export const DYNASTY_ADULT_AGE = 18;
 
 export const rulerTemperamentNames: Readonly<Record<RulerTemperament, string>> = {
@@ -28,16 +28,21 @@ interface HouseNames {
 }
 
 const houses: Readonly<Record<number, HouseNames>> = {
-  1: { ruler: 'Гулка', temperament: 'honorable', names: ['Кувшинка', 'Тинник', 'Прыг', 'Лягуш'], heirAge: 18, rulerAge: 48 },
-  2: { ruler: 'Багрец', temperament: 'hotheaded', names: ['Золотинка', 'Чешуй', 'Мелковод', 'Карасик'], heirAge: 14, rulerAge: 43 },
-  3: { ruler: 'Клёпа', temperament: 'friendly', names: ['Ольха', 'Прут', 'Лозин', 'Сучок'], heirAge: 20, rulerAge: 50 },
-  4: { ruler: 'Сивер', temperament: 'deceitful', names: ['Веяна', 'Дымок', 'Клин', 'Камыш'], heirAge: 12, rulerAge: 42 },
-  5: { ruler: 'Завиток', temperament: 'deceitful', names: ['Водоросль', 'Моховик', 'Ключик', 'Струй'], heirAge: 17, rulerAge: 45 },
-  6: { ruler: 'Ласка', temperament: 'friendly', names: ['Речица', 'Галечник', 'Угорёк', 'Вёрткий'], heirAge: 21, rulerAge: 49 },
-  7: { ruler: 'Шорох', temperament: 'honorable', names: ['Рогозка', 'Тальник', 'Ручеёк', 'Пуховей'], heirAge: 16, rulerAge: 46 },
-  8: { ruler: 'Долгоклюв', temperament: 'hotheaded', names: ['Лиманка', 'Илистый', 'Серокрыл', 'Взлёт'], heirAge: 18, rulerAge: 47 },
-  9: { ruler: 'Речегон', temperament: 'friendly', names: ['Галька', 'Нырок', 'Тихая Вода', 'Коряжник'], heirAge: 19, rulerAge: 44 },
+  1: { ruler: 'Гремень', temperament: 'honorable', names: ['Кувшинка', 'Тинник', 'Прыг', 'Лягуш'], heirAge: 18, rulerAge: 48 },
+  2: { ruler: 'Алый Плавник', temperament: 'hotheaded', names: ['Золотинка', 'Чешуй', 'Мелковод', 'Карасик'], heirAge: 14, rulerAge: 43 },
+  3: { ruler: 'Твердодуб', temperament: 'friendly', names: ['Ольха', 'Прут', 'Лозин', 'Сучок'], heirAge: 20, rulerAge: 50 },
+  4: { ruler: 'Сизокрыл', temperament: 'deceitful', names: ['Веяна', 'Дымок', 'Клин', 'Камыш'], heirAge: 12, rulerAge: 42 },
+  5: { ruler: 'Гребень', temperament: 'deceitful', names: ['Водоросль', 'Моховик', 'Ключик', 'Струй'], heirAge: 17, rulerAge: 45 },
+  6: { ruler: 'Быстрореч', temperament: 'friendly', names: ['Речица', 'Галечник', 'Угорёк', 'Вёрткий'], heirAge: 21, rulerAge: 49 },
+  7: { ruler: 'Рогозник', temperament: 'honorable', names: ['Рогозка', 'Тальник', 'Ручеёк', 'Пуховей'], heirAge: 16, rulerAge: 46 },
+  8: { ruler: 'Ветрогон', temperament: 'hotheaded', names: ['Лиманка', 'Илистый', 'Серокрыл', 'Взлёт'], heirAge: 18, rulerAge: 47 },
+  9: { ruler: 'Береговик', temperament: 'friendly', names: ['Галька', 'Нырок', 'Тихая Вода', 'Коряжник'], heirAge: 19, rulerAge: 44 },
 };
+
+const otherFoundingRulers = [
+  'Глубоковод', 'Затёс', 'Медник', 'Краснояр', 'Тихореч', 'Белопёр', 'Яркий Гребень', 'Сухоствол',
+  'Лунный Плеск', 'Вересень', 'Багровик', 'Ольхостраж', 'Камышепёр', 'Черновод', 'Раковинник',
+];
 
 export interface RealmHostageCustody {
   holder: number;
@@ -63,7 +68,7 @@ export interface RealmSuccession {
   round: number;
   from: string;
   to: string;
-  reason: 'son' | 'spouse-regent' | 'majority' | 'general';
+  reason: 'son' | 'spouse-regent' | 'majority' | 'general' | 'admiral' | 'kin';
 }
 
 export interface RealmDynasty {
@@ -129,9 +134,16 @@ function foundingHouse(id: number): HouseNames | undefined {
   if (houses[id]) return houses[id];
   const community = realmUprisingIdentity(id);
   const names = community ? familyNames[community.number % familyNames.length] : familyNames[id - 10];
-  const commander = realmFoundingCommanders(id);
-  if (!names || !commander) return;
-  return { ruler: commander.general, names, temperament: temperaments[id % temperaments.length], heirAge: 15 + id % 7, rulerAge: 42 + id % 9 };
+  const ruler = community ? realmFoundingCommanders(id)?.general : otherFoundingRulers[id - 10];
+  if (!names || !ruler) return;
+  return { ruler, names, temperament: temperaments[id % temperaments.length], heirAge: 15 + id % 7, rulerAge: 42 + id % 9 };
+}
+
+export function realmFoundingRuler(factionId: number): RealmRulerProfile | undefined {
+  const house = foundingHouse(factionId);
+  if (!house) return;
+  const { ruler: name, rulerAge: age, temperament } = house;
+  return { id: `house-${factionId}-0`, name, age, temperament, honor: temperamentHonor[temperament], regent: false };
 }
 const livingFaction = (state: RealmState, factionId: number) => state.factions.find((faction) =>
   faction.id === factionId && !faction.eliminated);
@@ -167,13 +179,12 @@ function seedDynasty(state: RealmState, factionId: number): RealmDynasty | undef
   const house = foundingHouse(factionId);
   const faction = livingFaction(state, factionId);
   if (!house || !faction || state.tutorial || faction.uprising && faction.uprising.foundedRound === undefined) return undefined;
-  const initialGeneral = state.heroes.heroes.find(({ id }) => id === `${factionId}/general/0`)
-    ?? state.heroes.heroes.find((hero) => hero.factionId === factionId && hero.profession === 'general');
+  const rebelLeader = faction.uprising && heroForGroup(state.heroes, faction.uprising.armyId);
   const dynasty: RealmDynasty = { factionId, rulerId: '', honor: temperamentHonor[house.temperament],
     members: [], lastAgedOwnTurn: Math.max(1, faction.turns), nextMember: 0, succession: [] };
-  const ruler = addMember(dynasty, initialGeneral?.name ?? house.ruler, house.rulerAge, 'founder', house.temperament);
+  const ruler = addMember(dynasty, rebelLeader?.name ?? house.ruler, house.rulerAge, 'founder', house.temperament);
   dynasty.rulerId = ruler.id;
-  if (initialGeneral) ruler.commanderId = initialGeneral.id;
+  if (rebelLeader) ruler.commanderId = rebelLeader.id;
   const [partner, heir, brother, kin] = house.names;
   const spouse = addMember(dynasty, partner, house.rulerAge - 4, 'spouse');
   ruler.partnerId = spouse.id;
@@ -308,26 +319,50 @@ export function realmHostages(state: RealmState, viewer: number) {
   }));
 }
 
-function createRulerEscort(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMember) {
-  if (ruler.commanderId) return;
-  const id = `${ruler.id}/command`;
-  const ownTurn = livingFaction(state, dynasty.factionId)?.turns ?? 0;
-  const hero: Hero = { id, factionId: dynasty.factionId, profession: 'general', name: ruler.name,
+function makeCourtCommander(ruler: RealmDynastyMember, factionId: number, ownTurn: number): Hero {
+  return { id: `${ruler.id}/command`, factionId, profession: 'general', name: ruler.name,
     trait: temperamentTraits[ruler.temperament], traitCompleted: false, groupId: null, experience: 0,
     skills: { profession: 0, logistics: 0 }, availableTurn: ownTurn, factionCredit: {}, neutralCredit: 0 };
+}
+
+function createRulerEscort(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMember): Hero | undefined {
+  if (ruler.commanderId) return state.heroes.heroes.find(({ id }) => id === ruler.commanderId);
+  const hero = makeCourtCommander(ruler, dynasty.factionId, livingFaction(state, dynasty.factionId)?.turns ?? 0);
   state.heroes.heroes.push(hero);
   ruler.commanderId = hero.id;
+  return hero;
+}
+
+export function realmCourtCommander(state: RealmState, factionId: number): Hero | undefined {
+  const dynasty = readDynasty(state, factionId);
+  if (!dynasty || dynasty.regency) return;
+  const ruler = memberById(dynasty, dynasty.rulerId);
+  if (!isAlive(ruler) || ruler.commanderId) return;
+  return makeCourtCommander(ruler, factionId, livingFaction(state, factionId)?.turns ?? 0);
+}
+
+export function musterRealmShogun(state: RealmState, factionId: number, heroId: string): Hero | undefined {
+  if (realmCourtCommander(state, factionId)?.id !== heroId) return;
+  initializeRealmDynasties(state);
+  const dynasty = dynastyFor(state, factionId);
+  const ruler = dynasty && memberById(dynasty, dynasty.rulerId);
+  if (dynasty && ruler) return createRulerEscort(state, dynasty, ruler);
+}
+
+export function realmCommanderIsHeld(state: RealmState, hero: Hero): boolean {
+  return Boolean(dynastyFor(state, hero.factionId)?.members.some((member) => member.commanderId === hero.id && isHeld(member, state.round)));
 }
 
 function fillVacancy(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMember, vacancy: string | undefined) {
   if (!vacancy) return;
-  const army = state.armies.find(({ id, faction, commanderId }) => id === vacancy && faction === dynasty.factionId && !commanderId);
+  const group = [...state.armies, ...state.fleets].find(({ id, faction, commanderId }) => id === vacancy && faction === dynasty.factionId && !commanderId);
   const hero = state.heroes.heroes.find(({ id }) => id === ruler.commanderId);
   const ownTurn = livingFaction(state, dynasty.factionId)?.turns ?? 0;
-  if (!army) return;
-  const appointment = { factionId: dynasty.factionId, groupId: army.id, profession: 'general' as const, ownTurn };
+  if (!group) return;
+  const profession = 'units' in group ? 'general' : 'admiral';
+  const appointment = { factionId: dynasty.factionId, groupId: group.id, profession, ownTurn } as const;
   const assigned = (hero && assignHero(state.heroes, { ...appointment, heroId: hero.id })) ?? assignHero(state.heroes, appointment);
-  if (assigned) army.commanderId = assigned.id;
+  if (assigned) group.commanderId = assigned.id;
 }
 
 function unusedFamilyName(dynasty: RealmDynasty, base: string): string {
@@ -369,19 +404,26 @@ function ascend(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMem
   fillVacancy(state, dynasty, ruler, vacancy);
   note(state, dynasty.factionId, heir
     ? `${ruler.name} принимает регентство до совершеннолетия наследника (${heir.name}).`
-    : `Правление принимает ${ruler.name}.`);
+    : `${ruler.name} принимает титул сёгуна.`);
 }
 
-function generalSuccessor(state: RealmState, dynasty: RealmDynasty): RealmDynastyMember {
-  const available = state.heroes.heroes.filter((hero) => hero.factionId === dynasty.factionId && hero.profession === 'general'
+function ascendSuccessor(state: RealmState, dynasty: RealmDynasty, vacancy?: string): void {
+  const available = state.heroes.heroes.filter((hero) => hero.factionId === dynasty.factionId
+    && (hero.groupId || heroRank(hero) >= 2)
     && !dynasty.members.some((member) => member.commanderId === hero.id && (member.death || isHeld(member, state.round))))
     .sort((a, b) => b.experience - a.experience || a.id.localeCompare(b.id, 'en', { numeric: true }));
   const hero = available[0];
   const previous = hero && dynasty.members.find((member) => member.commanderId === hero.id && isAlive(member));
-  if (previous) return previous;
-  const general = addMember(dynasty, hero?.name ?? `Полководец ${foundingHouse(dynasty.factionId)?.names[3] ?? 'Омут'}`, 37, 'general');
-  if (hero) general.commanderId = hero.id;
-  return general;
+  if (hero) {
+    const officer = previous ?? addMember(dynasty, hero.name, 37, hero.profession);
+    officer.commanderId = hero.id;
+    ascend(state, dynasty, officer, hero.profession, vacancy);
+    return;
+  }
+  const kin = dynasty.members.find((member) => member.id !== dynasty.rulerId && member.role === 'kin'
+    && isAlive(member) && isAdult(member) && !isHeld(member, state.round));
+  const base = foundingHouse(dynasty.factionId)?.names[3] ?? 'Омут';
+  ascend(state, dynasty, kin ?? addMember(dynasty, unusedFamilyName(dynasty, base), 37, 'kin'), 'kin', vacancy);
 }
 
 function die(state: RealmState, dynasty: RealmDynasty, member: RealmDynastyMember, cause: 'age' | 'battle', battleId?: string) {
@@ -390,22 +432,23 @@ function die(state: RealmState, dynasty: RealmDynasty, member: RealmDynastyMembe
   member.death = { cause, round: state.round, ...(battleId ? { battleId } : {}) };
   delete member.hostage;
   const hero = member.commanderId && state.heroes.heroes.find(({ id }) => id === member.commanderId);
-  const vacancy = hero ? hero.groupId ?? state.armies.find(({ commanderId }) => commanderId === hero.id)?.id : undefined;
+  const groups = [...state.armies, ...state.fleets];
+  const vacancy = hero ? hero.groupId ?? groups.find(({ commanderId }) => commanderId === hero.id)?.id : undefined;
   if (hero) {
-    for (const army of state.armies) if (army.commanderId === hero.id) army.commanderId = '';
+    for (const group of groups) if (group.commanderId === hero.id) group.commanderId = '';
     state.heroes.heroes = state.heroes.heroes.filter(({ id }) => id !== hero.id);
   }
   if (!ruling) {
     if (dynasty.regency?.heirId === member.id) {
       const previousParent = memberById(dynasty, member.parentId);
       const sibling = previousParent && sonsOf(dynasty, previousParent.id).find((candidate) => !isHeld(candidate, state.round));
-      if (!sibling) ascend(state, dynasty, generalSuccessor(state, dynasty), 'general');
+      if (!sibling) ascendSuccessor(state, dynasty);
       else if (isAdult(sibling)) ascend(state, dynasty, sibling, 'son');
       else dynasty.regency.heirId = sibling.id;
     }
     return;
   }
-  note(state, dynasty.factionId, cause === 'battle' ? `${member.name} погиб на поле боя.` : `Скончался правитель: ${member.name}.`);
+  note(state, dynasty.factionId, cause === 'battle' ? `Сёгун ${member.name} погиб в бою.` : `Скончался сёгун ${member.name}.`);
   const regencyHeir = memberById(dynasty, dynasty.regency?.heirId);
   const sons = regencyHeir ? [regencyHeir] : sonsOf(dynasty, member.id);
   const eligible = sons.filter((son) => isAlive(son) && !isHeld(son, state.round));
@@ -420,7 +463,7 @@ function die(state: RealmState, dynasty: RealmDynasty, member: RealmDynastyMembe
     ascend(state, dynasty, spouse, 'spouse-regent', vacancy, heir);
     return;
   }
-  ascend(state, dynasty, generalSuccessor(state, dynasty), 'general', vacancy);
+  ascendSuccessor(state, dynasty, vacancy);
 }
 
 export function prepareRealmDynastyTurn(state: RealmState, factionId: number): void {

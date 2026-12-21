@@ -10,6 +10,7 @@ import { forecastRealmRations } from './realm-events';
 import { directLegal, distance } from './realm-land';
 import { realmArmyOnLand, realmCityKind, realmCityYield } from './realm-model';
 import type { RealmArmy, RealmCity, RealmState } from './realm-model';
+import { realmProvinceFloodTaxLoss } from './realm-weather';
 
 export const realmTaxRates = ['off', 'low', 'normal', 'high'] as const;
 export type RealmTaxRate = typeof realmTaxRates[number];
@@ -126,7 +127,8 @@ export function realmCityTaxIncome(state: RealmState, city: RealmCity): { baseGo
   const nominal = realmCityYield[cityKind(city)][0] + (state.tutorial ? 0 : cityTaxableDevelopmentIncome(city));
   const wealth = state.tutorial ? 1 : bounded(0.5 + 0.5 * realmCityPopulation(city) / typicalPopulation(city), 0.70, 1.20);
   const baseGold = Math.round(nominal * wealth);
-  return { baseGold, gold: Math.round(baseGold * realmTaxRateFactors[cityRate(state, city)]) };
+  const taxIncome = Math.round(baseGold * realmTaxRateFactors[cityRate(state, city)]);
+  return { baseGold, gold: taxIncome - realmProvinceFloodTaxLoss(state, city, taxIncome) };
 }
 
 function fightingOnLand(army: RealmArmy): boolean {

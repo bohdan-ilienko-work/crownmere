@@ -10,10 +10,8 @@ import { authorizedRealmRoute, clipRealmLandMarch, CONTACT_RANGE, directLegal, d
 import { realmArmyOnLand, realmRecruitKinds } from './realm-model';
 import type { RealmArmy, RealmCity, RealmState } from './realm-model';
 import { buildRealmArmy, nextRealmId, noteRealm, removeRealmArmy } from './realm-turn';
-import { remainingRealmRoute } from './realm-movement';
+import { realmArmyMarchBudget, remainingRealmRoute } from './realm-movement';
 import { interruptRealmPassage, realmPassageLocked } from './realm-passage';
-
-const marchPerTurn = 100;
 
 export function realmArmyRoom(state: RealmState, army: RealmArmy): number {
   const city = army.cityId && state.cities.find(({ id }) => id === army.cityId);
@@ -31,6 +29,7 @@ export function dispatchTravel(state: RealmState, from: Point, army: RealmArmy) 
   const path = authorizedRealmRoute(state, army.faction, from, army.position);
   if (!path) return;
   // Do not count the last leg if both formations can transfer directly from its start.
+  const marchPerTurn = realmArmyMarchBudget(army.faction);
   const turns = Math.ceil(path.cost / marchPerTurn);
   const previous = limitRoute(path, (turns - 1) * marchPerTurn).points.at(-1);
   return { cost: path.cost, turns: previous && joinedAt(state, previous, army) ? turns - 1 : turns };

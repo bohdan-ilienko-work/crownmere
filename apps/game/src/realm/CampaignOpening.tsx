@@ -3,7 +3,9 @@ import { atlas, getDiplomaticPair, imperialCapitalId, provinceAt, realmStartDisp
   vassalageBetween, worldLandmasses } from "@crownmere/simulation";
 import type { DiplomacyState, Point, RealmStartPlan, RealmStartRecord, RealmStartRole } from "@crownmere/simulation";
 import { Icon } from "../icons";
+import { CampaignArtwork } from "./CampaignArtwork";
 import { agreementNames } from "./DiplomacyTerms";
+import { EnvoyPortrait } from "./EnvoyPortrait";
 import { Button, Crest, Dialog, factionColor, factionName, provinceName } from "./ui";
 import "./campaign-opening.css";
 
@@ -179,15 +181,18 @@ export function WorldStartPreview({ plan, player, selected, onFaction }: {
         return <Button key={id} aria-pressed={id === selected} data-start-rank={rank}
           aria-label={`${factionName(id)}, ${realmStartRoleNames[rank]} на старте, провинций ${counts[id] ?? 0}`}
           title={factionName(id)} onClick={() => onFaction(id)} style={{ borderColor: factionColor(id) }}>
-          <Crest id={id} /><span>{counts[id] ?? 0}</span>
+          <EnvoyPortrait id={id} className="opening-faction-portrait" /><span>{counts[id] ?? 0}</span>
         </Button>;
       })}</nav></div>
     <div className="opening-preview-notes" key={selected}>
-      <h2>{factionName(selected)} <small>{realmStartRoleNames[plan.start.roles[selected] ?? realmStartRole(selected)]} на старте</small></h2>
-      {other !== undefined && <h3>Отношения с державой «{factionName(player)}»</h3>}
-      <RelationsSummary diplomacy={plan.diplomacy} faction={player} other={other} preview />
-      <h3>Причины напряжённости</h3>
-      <OpeningDisputes start={plan.start} faction={player} other={other} />
+      <div className="opening-preview-art"><CampaignArtwork scene="kingdom" faction={selected} variant="full" /></div>
+      <div>
+        <h2>{factionName(selected)} <small>{realmStartRoleNames[plan.start.roles[selected] ?? realmStartRole(selected)]} на старте</small></h2>
+        {other !== undefined && <h3>Отношения с державой «{factionName(player)}»</h3>}
+        <RelationsSummary diplomacy={plan.diplomacy} faction={player} other={other} preview />
+        <h3>Причины напряжённости</h3>
+        <OpeningDisputes start={plan.start} faction={player} other={other} />
+      </div>
     </div>
   </section>;
 }
@@ -199,7 +204,7 @@ export function CampaignOpening({ start, diplomacy, player, proceed, onProvince,
   const capital = atlas.factions.find(({ id }) => id === player)?.capital;
   return <Dialog title="Первый ход" blocked wide footer={<Button primary autoFocus onClick={proceed}><Icon name="arrow" /> К карте</Button>}>
     <div className="opening-briefing">
-      <div className="opening-banner"><Crest id={player} size="large" /><div><h3>{factionName(player)}</h3>
+      <div className="opening-banner"><EnvoyPortrait id={player} className="opening-faction-portrait" /><div><h3>{factionName(player)}</h3>
         <p>{capital && provinceName(capital)}</p></div></div>
       <div className="opening-briefing-columns">
         <section><h3><Icon name="flag" /> Войны и обязательства</h3>

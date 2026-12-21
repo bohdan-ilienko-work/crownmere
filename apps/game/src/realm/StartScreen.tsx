@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { atlas, imperialCapitalId, planRealmStart, realmStartRole } from "@crownmere/simulation";
+import { atlas, imperialCapitalId, planRealmStart, realmFactionTradition, realmFoundingRuler, realmStartRole } from "@crownmere/simulation";
 import type { RealmConfig, RealmStartMode } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { Board } from "../view/Board";
 import { CampaignTerritoryMap, realmStartRoleNames, StartingRanks, WorldStartPreview } from "./CampaignOpening";
-import { Button, Crest, Dialog, factionColor, factionName, factionTheme, GulkaPortrait, Preferences, provinceName } from "./ui";
+import { EnvoyPortrait } from "./EnvoyPortrait";
+import { Button, Dialog, factionColor, factionName, Preferences, provinceName } from "./ui";
 import type { Settings } from "./settings";
 
 export interface ContinueInfo {
@@ -45,7 +46,8 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
   const [confirmRecovery, setConfirmRecovery] = useState(false);
   const [inspected, setInspected] = useState<string | null>(null);
   const chosen = atlas.factions.find((faction) => faction.id === player)!;
-  const details = factionTheme(player);
+  const ruler = realmFoundingRuler(player);
+  const tradition = realmFactionTradition(player);
   const config = useMemo<RealmConfig>(() => ({
     player, opponentCount: opponents?.length || opponentCount, opponents: opponents ?? undefined, difficulty,
     campaignStart: { mode: startMode, seed },
@@ -143,14 +145,15 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
                 setPlayer(faction.id);
                 setOpponents(null);
                 setPreviewTarget(faction.id);
-              }}><Crest id={faction.id} /><span>{faction.name}</span></Button>)}
+              }}><EnvoyPortrait id={faction.id} className="opening-faction-portrait" /><span>{faction.name}</span></Button>)}
             </div>
           </div>
           <div className="faction-summary faction-dossier">
-            {player === 1 ? <GulkaPortrait className="faction-dossier-portrait" /> : <Crest id={player} size="large" />}
+            <EnvoyPortrait id={player} className="faction-dossier-portrait" />
             <section>
-              <div><b>{provinceName(chosen.capital)}</b><span>{realmStartRoleNames[realmStartRole(player)]} на старте</span><span>{details.general} · {details.admiral}</span></div>
-              <p><strong>{details.ability}.</strong> {details.trait}</p>
+              <div><b>{provinceName(chosen.capital)}</b><span>{realmStartRoleNames[realmStartRole(player)]} на старте</span>
+                {ruler && <span>Сёгун {ruler.name}</span>}</div>
+              {tradition && <p><strong>{tradition.name}.</strong> {tradition.description}</p>}
             </section>
           </div>
           <div className="setup-row">
@@ -174,7 +177,7 @@ export function StartScreen({ save, ready, loadIssue, onContinue, onStart, setti
               data-start-rank={realmStartRole(faction.id)} aria-label={`${faction.name}, ${realmStartRoleNames[realmStartRole(faction.id)]} на старте`}
               aria-pressed={opponents.includes(faction.id)} onClick={() => setOpponents(opponents.includes(faction.id)
                 ? opponents.filter((id) => id !== faction.id) : [...opponents, faction.id])}>
-              <Crest id={faction.id} /><span>{faction.name}</span>
+              <EnvoyPortrait id={faction.id} className="opening-faction-portrait" /><span>{faction.name}</span>
             </Button>)}
             </div>
           </div>}

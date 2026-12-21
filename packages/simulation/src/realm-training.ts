@@ -1,5 +1,6 @@
 import { LAND_UNITS } from './battle';
 import type { LandUnitKind } from './battle';
+import { factionTraditionBonus } from './faction-traditions';
 import { NAVAL_SHIPS, fleetDockedAt } from './naval';
 import type { ShipKind } from './naval';
 import {
@@ -9,6 +10,7 @@ import {
 import type { CityProjectRequest, DistrictType } from './realm-development';
 import { dispatchTrainedUnit } from './realm-dispatch';
 import { distance, province, realmFaction } from './realm-land';
+import { realmArmyMarchBudget, realmFleetMarchBudget } from './realm-movement';
 import { realmArmyOnLand, realmRecruitKinds } from './realm-model';
 import type { CityTrainingRequest, RealmCity, RealmFaction, RealmState, RealmTrainingOrder, RealmTrainingPayment } from './realm-model';
 import { buildRealmArmy, buildRealmFleet, fleetAtPort, nextRealmId, noteRealm } from './realm-turn';
@@ -147,12 +149,16 @@ function serviceProblem(state: RealmState, city: RealmCity, request: CityTrainin
 function priceOf(city: RealmCity | undefined, request: CityTrainingRequest, tutorial: boolean): RealmTrainingPayment & { upkeep: number; turns: number } {
   if (request.type === 'ship') {
     const { gold, reserves, upkeep } = NAVAL_SHIPS[request.kind];
-    return { gold, reserves, upkeep, turns: realmShipyardRules[request.kind].turns };
+    const discount = factionTraditionBonus(city?.owner, 'ship-discount');
+    return { gold: Math.round(gold * (100 - discount) / 100), reserves, upkeep, turns: realmShipyardRules[request.kind].turns };
   }
   const price = cityRecruitQuote(city ?? { id: '' }, request.kind, !city || tutorial);
-  if (request.type === 'recruit') return tutorial
-    ? { gold: price.gold, reserves: price.reserves, upkeep: price.upkeep, turns: trainingTurns[request.kind] }
-    : { ...price, turns: trainingTurns[request.kind] };
+  if (request.type === 'recruit') {
+    const discount = request.kind === 'P' ? factionTraditionBonus(city?.owner, 'spear-discount') : 0;
+    const gold = Math.round(price.gold * (100 - discount) / 100);
+    const turns = trainingTurns[request.kind];
+    return tutorial ? { gold, reserves: price.reserves, upkeep: price.upkeep, turns } : { ...price, gold, turns };
+  }
   const source = cityRecruitQuote(city ?? { id: '' }, 'M', !city || tutorial);
   const turns = Object.hasOwn(militiaRetraining, request.kind) ? militiaRetraining[request.kind as MilitiaRetrainingKind] : 0;
   return { gold: Math.max(0, price.gold - source.gold), reserves: Math.max(0, price.reserves - source.reserves), upkeep: price.upkeep, turns };
@@ -220,7 +226,7 @@ function deliverOrder(state: RealmState, city: RealmCity, order: RealmTrainingOr
     const own = fleetAtPort(state, city.id, order.faction);
     const fleet = own ?? buildRealmFleet(state, order.faction, dock, []);
     fleet.ships.push({ id: nextRealmId(state, 'ship'), kind: request.kind, condition: 100 });
-    if (!own) fleet.movement = 120;
+    if (!own) fleet.movement = realmFleetMarchBudget(order.faction);
   } else if (request.type === 'retrain') {
     const army = armyInCity(state, city);
     const unit = army?.units.find(({ id }) => id === request.unitId);
@@ -231,7 +237,7 @@ function deliverOrder(state: RealmState, city: RealmCity, order: RealmTrainingOr
     const army = own ?? buildRealmArmy(state, order.faction, province(city.id).gate, [], city.id);
     army.units.push({ id: nextRealmId(state, 'unit'), kind: request.kind, strength: 100 });
     city.armyId = army.id;
-    if (!own) army.movement = 100;
+    if (!own) army.movement = realmArmyMarchBudget(order.faction);
   }
   const name = request.type === 'ship' ? NAVAL_SHIPS[request.kind].name : LAND_UNITS[request.kind].name;
   noteRealm(state, request.type === 'ship' ? 'naval' : 'recruit', `${province(city.id).name} · ${name} · подготовка завершена.`, order.faction, [order.faction]);

@@ -81,7 +81,7 @@ function Envoy({ realm, faction, through, knownCities, compact = false }: {
       <h3>{factionName(faction)}</h3>
       <DiplomaticStatusSeal status={diplomaticStatus(realm.diplomacy, realm.player, faction)} through={through} />
       {ruler && <div className="diplomacy-ruler">
-        <p><strong>{ruler.name}</strong> · {ruler.regent ? "Регент" : "Правитель"}</p>
+        <p><strong>{ruler.name}</strong> · {ruler.regent ? "Регент" : "Сёгун"}</p>
         <small>{rulerTemperamentNames[ruler.temperament]} · честь {ruler.honor}</small>
       </div>}
       {knownCities !== undefined && <small className="diplomacy-intel"><Icon name="city" /> Известных провинций {knownCities}</small>}

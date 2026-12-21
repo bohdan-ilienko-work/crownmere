@@ -1,6 +1,7 @@
 import { atlas, findLandRoute, imperialCapitalId, landCost, limitRoute, portLandingPoint, worldContinentAt } from './atlas';
 import type { LandRoute, Point, Province } from './atlas';
 import { recordDiplomaticMemory } from './diplomacy';
+import { factionTraditionBonus } from './faction-traditions';
 import { assignHero, releaseHero } from './heroes';
 import { findWaterRoute, waterLineCost } from './naval';
 import { transferRealmCity } from './realm-combat';
@@ -148,8 +149,9 @@ export function realmAgentProgress(agent: Pick<RealmAgent, 'experience' | 'skill
   return { rank, experience, skills, available: Math.max(0, rank - 1 - spent), nextExperience: experience >= LEARNING_LIMIT ? null : rank * EXPERIENCE_PER_RANK };
 }
 
-export function realmAgentMovement(agent: Pick<RealmAgent, 'kind' | 'skills'>): number {
-  return REALM_AGENT_RULES[agent.kind].movement + mobilityMovement * skillLevel(agent, 'mobility');
+export function realmAgentMovement(agent: Pick<RealmAgent, 'kind' | 'skills'> & Partial<Pick<RealmAgent, 'faction'>>): number {
+  return REALM_AGENT_RULES[agent.kind].movement + mobilityMovement * skillLevel(agent, 'mobility')
+    + factionTraditionBonus(agent.faction, 'agent-movement');
 }
 
 export function realmAgentSkillQuote(state: RealmState, agentId: string, skill: RealmAgentSkill): { level: number; error: string | null } {
@@ -292,8 +294,9 @@ export function realmAgentList(state: RealmState, viewer = state.player): RealmA
 }
 
 export function realmAgentVisionPoints(state: RealmState, viewer: number): { position: Point; range: number }[] {
+  const bonus = factionTraditionBonus(viewer, 'agent-vision');
   return (state.agents ?? []).filter((agent) => agent.faction === viewer && independentAgent(agent))
-    .map(({ position, kind }) => ({ position, range: kind === 'ninja' ? 10 : 7 }));
+    .map(({ position, kind }) => ({ position, range: (kind === 'ninja' ? 10 : 7) + bonus }));
 }
 
 export function realmNinjaSpiesOn(state: RealmState, viewer: number, cityId: string): boolean {
@@ -329,7 +332,9 @@ export function seedRealmAgents(state: RealmState): void {
 
 export function realmAgentRecruitQuote(state: RealmState, cityId: string, kind: RealmAgentKind): RealmAgentQuote {
   const city = state.cities.find(({ id }) => id === cityId);
-  const gold = REALM_AGENT_RULES[kind]?.gold ?? 0;
+  const baseGold = REALM_AGENT_RULES[kind]?.gold ?? 0;
+  const discount = factionTraditionBonus(city?.owner, 'agent-discount');
+  const gold = Math.round(baseGold * (100 - discount) / 100);
   let error: string | null = null;
   if (!orders(state) || !city || city.owner !== state.turn || !REALM_AGENT_RULES[kind]) error = 'Выберите свой город в фазе приказов.';
   else if (city.servicesBlocked || city.siegeArmyId) error = 'Городские службы недоступны.';

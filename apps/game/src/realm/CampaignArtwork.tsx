@@ -30,7 +30,7 @@ const clanPictures = import.meta.glob<string>("../assets/faction-art/*.webp", {
   query: "?url", import: "default", eager: true,
 });
 
-type CampaignScene = (typeof eventScenes)[keyof typeof eventScenes] | "kingdom" | "battle" | "council" | "commander";
+export type CampaignScene = (typeof eventScenes)[keyof typeof eventScenes] | "kingdom" | "battle" | "council" | "commander";
 
 const neutralScenes: Partial<Record<CampaignScene, string>> = {
   pilot: "tailwind", shipwright: "harbor", treasure: "treasury", healer: "illness", carpenter: "builders",
@@ -75,7 +75,7 @@ export function chronicleArtwork(entry: RealmLogEntry): CampaignScene {
 export function CampaignArtwork({ scene, faction, variant = "banner" }: {
   scene: CampaignScene;
   faction: number | null;
-  variant?: "banner" | "panel" | "thumb";
+  variant?: "banner" | "panel" | "thumb" | "full";
 }) {
   const origin = faction === null ? null : realmUprisingIdentity(faction)?.ancestry ?? faction;
   const themed = origin === null ? undefined : images[`${artworkDirectory}/${origin}/${scene}.webp`];
@@ -89,9 +89,9 @@ export function CampaignArtwork({ scene, faction, variant = "banner" }: {
   const loading = variant === "thumb" ? "lazy" : undefined;
   if (!themed && clanPortrait) return <span className={`${className} campaign-artwork-composed${eventPortrait ? " campaign-artwork-clan-portrait" : ""}`}
     data-art-faction={faction} data-art-scene={scene} style={{ borderColor: factionColor(faction) }}>
-    <img className="campaign-artwork-scenery" src={neutral} alt="" loading={loading} decoding="async" />
-    <img className="campaign-artwork-figure" src={clanPortrait} alt="" loading={loading} decoding="async" />
+    <img className="campaign-artwork-scenery" src={neutral} alt="" loading={loading} decoding="async" draggable={false} />
+    <img className="campaign-artwork-figure" src={clanPortrait} alt="" loading={loading} decoding="async" draggable={false} />
   </span>;
   return <img className={className} src={themed ?? neutral} alt="" data-art-faction={themed ? faction : "neutral"} data-art-scene={scene}
-    loading={loading} decoding="async" />;
+    loading={loading} decoding="async" draggable={false} />;
 }

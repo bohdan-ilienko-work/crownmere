@@ -403,16 +403,21 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
   if (!updated) return 'Не удалось назначить последствия морского боя.';
   const makeSide = (factionId: number, groupId: string) => {
     const before = state.fleets.find(({ id }) => id === groupId)?.ships ?? [];
-    return { factionId, groupId, ownTurn: realmFaction(state, factionId)?.turns ?? 0,
+    return { factionId, groupId, heroId: heroForGroup(state.heroes, groupId)?.id, ownTurn: realmFaction(state, factionId)?.turns ?? 0,
       groupSurvived: updated.fleets.some(({ id }) => id === groupId),
       units: before.map((ship) => ({ before: ship.condition, after: result.ships[ship.id] ?? 0 })) };
   };
+  const attacker = makeSide(pending.attackerFaction, pending.attackerId);
+  const defender = makeSide(pending.defenderFaction, pending.defenderId);
   awardBattleExperience(state.heroes, {
     id: result.id, round: state.round, winner: result.winner,
     withdrawn: result.reason === 'withdrawal' ? (result.winner === 'attacker' ? 'defender' : 'attacker') : undefined,
-    sides: { attacker: makeSide(pending.attackerFaction, pending.attackerId), defender: makeSide(pending.defenderFaction, pending.defenderId) },
+    sides: { attacker, defender },
   });
   state.fleets = updated.fleets;
+  for (const { factionId, heroId, groupSurvived } of [attacker, defender]) {
+    if (heroId && !groupSurvived) recordRulerBattleDeath(state, { battleId: result.id, factionId, heroId, remaining: 0 });
+  }
   for (const blockade of updated.blockades) {
     if (!state.blockades.some(({ portId, fleetId }) => portId === blockade.portId && fleetId === blockade.fleetId)) {
       noteRealmBlockade(state, blockade, result.id);

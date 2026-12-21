@@ -36,10 +36,11 @@ export { realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceEffe
 export type { RealmProvinceEventChoice, RealmProvinceEventEffect } from "./realm-events";
 export type { RealmProvinceEffect, RealmProvinceEffectKind } from "./realm-event-catalog";
 export { immediateProvinceEffects, realmProvinceEventCatalog } from "./realm-event-catalog";
-export { cityWeatherDescriptions, realmProvinceWeatherList, realmProvinceWeatherStatus } from "./realm-weather";
+export { cityWeatherDescriptions, provinceFloodSeverities, provinceWeatherRules, realmProvinceWeatherList, realmProvinceWeatherStatus } from "./realm-weather";
 export type { RealmProvinceWeatherStatus } from "./realm-weather";
 
 export { realmFactionIdentity, realmUprisingIdentity } from "./realm-faction-identity";
+export { realmFactionTradition } from "./faction-traditions";
 export { revoltThreshold } from "./realm-rebellion";
 export { realmCityPopulation, realmCityTaxes, realmCityUnrest, realmFactionTaxes, realmTaxPolicy, realmTaxRateFactors,
   realmTaxRateNames, realmTaxRates } from './realm-tax';

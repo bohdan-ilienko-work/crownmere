@@ -1,6 +1,7 @@
 import { atlas } from './atlas';
 import type { LandUnitKind } from './battle';
 import { diplomaticStatus } from './diplomacy';
+import { factionTraditionBonus } from './faction-traditions';
 import { cityDevelopment, cityFoodUpkeep, cityGateCapacity, cityHarvest, cityIrrigationActiveLevel, cityProduction, cityProvision, developmentIncome, emptyProvinceStock,
   ensureCityProvision, provinceCommodities } from './realm-development';
 import type { ProvinceCommodity } from './realm-development';
@@ -416,7 +417,8 @@ export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): R
     else {
       const weather = provision.weather === 'rain' ? 8 : provision.weather === 'drought' ? -3
         : provision.weather === 'frost' ? provinceWeatherRules.frostGrowth : 0;
-      const growth = 6 + cityIrrigationActiveLevel(city) * 2 + (abundant ? 4 : 0) + weather + modifier;
+      const growth = 6 + cityIrrigationActiveLevel(city) * 2 + (abundant ? 4 : 0) + weather + modifier
+        + factionTraditionBonus(factionId, 'growth');
       if (development.level < 6) provision.growth = bounded(provision.growth + growth, 0, 100);
       if (provision.growth === 100 && !development.project && development.level < 6) {
         development.level += 1;
