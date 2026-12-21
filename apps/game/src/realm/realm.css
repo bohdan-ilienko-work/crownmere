@@ -218,6 +218,19 @@
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
+.combat-card-daggers {
+  position: absolute;
+  inset: 3px auto auto 3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #aa8261;
+  border-radius: 3px;
+  background: #422b23;
+  color: #f5d6a1;
+}
+.combat-cards .combat-card-daggers svg { width: 12px; height: 12px; }
 .tactical-unit-avatar {
   display: block;
   width: 36px;

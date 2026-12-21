@@ -108,9 +108,9 @@ describe('citadel approaches', () => {
       { id: 'rival', side: 'attacker', kind: 'B', strength: 100, position: [31, 112] },
     ])
     const state = createBattle(spec)
-    expect(deployBattleWallUnit(state, 'spear', 'post-front', plain)).toBe(false)
     expect(deployBattleWallUnit(state, 'rival', 'post-front', plain)).toBe(false)
     expect(deployBattleWallUnit(state, 'archer', 'post-front', plain)).toBe(true)
+    expect(deployBattleWallUnit(state, 'spear', 'post-front', plain)).toBe(false)
     expect(battleUnitElevation(state, state.units[0], plain)).toBe(3)
     advance(state, 40)
     expect(state.units[0].strength).toBeLessThan(100)

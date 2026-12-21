@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
-import { autoResolveBattle, battleGateStrength, battleLadderQuote, battleSiegeEntries, createBattle, deployBattleWallUnit,
+import { autoResolveBattle, battleGateStrength, battleLadderQuote, battleSiegeEntries, battleWallClimbProgress,
+  battleWallGuardAt, battleWallPostCovers, createBattle, deployBattleWallUnit,
   issueBattleOrder, stepBattle, withdrawBattleSide } from './battle'
-import type { BattlePoint, BattleSiegeEntry, BattleSpec, BattleState, BattleUnitSpec, BattleWallLayer, BattleWallSegment } from './battle'
+import type { BattlePoint, BattleSiegeEntry, BattleSpec, BattleState, BattleUnitSpec, BattleWallLayer, BattleWallSegment, LandUnitKind } from './battle'
 import { crossesWall, direction, findBattleRoute, insideBattleCourt, scale, tangent } from './battle-navigation'
 import { createBattleReplay, stepBattleReplay } from './battle-replay'
 
@@ -152,4 +153,126 @@ it('lets siege AI breach the outer entrance and then approach and breach the inn
   ])
   expect(played.result).toMatchObject({ winner: 'attacker', reason: 'courtyard' })
   expect(played.result!.tick).toBeLessThan(900)
+})
+
+function guardedLadder(guard: LandUnitKind = 'P', strength = 100, attacker: LandUnitKind = 'L') {
+  const spec = fortress([
+    { id: 'guard', side: 'defender', kind: guard, strength, position: [130, 84] },
+    { id: 'climber', side: 'attacker', kind: attacker, strength: 100, position: [102, 84] },
+    observer,
+  ])
+  spec.moraleRules = 'witness'
+  return createBattle(spec)
+}
+
+const ladderOrder = { type: 'deploy-ladder', to: [110, 84] } as const
+
+it.each(['B', 'L', 'H', 'P'] as const)('allows %s to deploy, descend and return up the stairs to the same wall', (kind) => {
+  const state = guardedLadder(kind)
+  expect(deployBattleWallUnit(state, 'guard', 'upper-post', plain)).toBe(true)
+  expect(issueBattleOrder(state, 'guard', { type: 'move', to: [130, 84] }, plain)).toBe(true)
+  advance(state, 70)
+  expect(state.units[0].wallStationId).toBeUndefined()
+  expect(issueBattleOrder(state, 'guard', { type: 'wall', stationId: 'upper-post' }, plain)).toBe(true)
+  advance(state, 80)
+  expect(state.units[0].wallStationId).toBe('upper-post')
+})
+
+it.each(['ENG', 'RB', 'R', 'RS', 'RW', 'BAL', 'S', 'RAM'] as const)('excludes %s from manning the parapet', (kind) => {
+  const state = guardedLadder(kind)
+  expect(deployBattleWallUnit(state, 'guard', 'upper-post', plain)).toBe(false)
+  expect(issueBattleOrder(state, 'guard', { type: 'wall', stationId: 'upper-post' }, plain)).toBe(false)
+})
+
+it('lets the garrison deploy on the inner curtain without opening any gate for live movement', () => {
+  const state = createBattle(fortress([
+    { id: 'guard', side: 'defender', kind: 'P', strength: 100, position: [84, 92] },
+    { id: 'climber', side: 'attacker', kind: 'L', strength: 100, position: [45, 80] },
+    observer,
+  ]))
+  expect(deployBattleWallUnit(state, 'observer', 'upper-post', plain)).toBe(false)
+  expect(deployBattleWallUnit(state, 'climber', 'upper-post', plain)).toBe(false)
+  expect(deployBattleWallUnit(state, 'guard', 'upper-post', plain)).toBe(true)
+  expect(battleGateStrength(state, 'gate-inner-front')).toBe(16)
+  expect(state.gateStrength).toBe(16)
+  advance(state, 1)
+  expect(issueBattleOrder(state, 'guard', { type: 'move', to: [84, 92] }, plain)).toBe(false)
+})
+
+it('reserves one stair per formation including queued commands', () => {
+  const state = guardedLadder()
+  state.units[2].position = [135, 96]
+  const order = { type: 'wall', stationId: 'upper-post' } as const
+  expect(issueBattleOrder(state, 'guard', order, plain)).toBe(true)
+  expect(issueBattleOrder(state, 'observer', order, plain)).toBe(false)
+  advance(state, 8)
+  expect(issueBattleOrder(state, 'observer', order, plain)).toBe(false)
+})
+
+it('holds a defended ladder at the crest, trades losses over time and drives survivors back down in live, save and replay', () => {
+  const played = guardedLadder()
+  expect(deployBattleWallUnit(played, 'guard', 'upper-post', plain)).toBe(true)
+  const opening = structuredClone(played)
+  expect(issueBattleOrder(played, 'climber', ladderOrder, plain)).toBe(true)
+  const [guard, climber] = played.units
+  advance(played, 150)
+  expect(climber.wallTraversal?.contestedBy).toBe('guard')
+  expect(battleWallClimbProgress(climber)).toBe(1)
+  expect(climber.strength).toBe(100)
+  advance(played, 20)
+  expect(climber.strength).toBeLessThan(100)
+  expect(guard.strength).toBeLessThan(100)
+  const saved = JSON.parse(JSON.stringify(played)) as BattleState
+  const strength = climber.strength
+  const morale = climber.morale
+  advance(played, 40)
+  expect(climber.strength).toBeLessThan(strength)
+  expect(climber.morale).toBeLessThan(morale)
+  expect(played.courtyardTicks).toBe(0)
+  advance(played, 40)
+  expect(climber.wallTraversal?.repelled).toBe(true)
+  expect(battleWallClimbProgress(climber)).toBeLessThan(1)
+  expect(played.logs).toContainEqual({ type: 'ladder-repelled', tick: 240, unitId: 'climber', defenderId: 'guard' })
+  advance(played, 50)
+  advance(saved, 130)
+  expect(saved).toEqual(played)
+  expect(climber.wallTraversal).toBeUndefined()
+  expect(climber.position).toEqual([102, 84])
+  expect(climber.strength).toBeGreaterThan(0)
+  expect(guard.wallStationId).toBe('upper-post')
+  expect(battleSiegeEntries(played).some(({ kind }) => kind === 'ladder')).toBe(true)
+  withdrawBattleSide(played, 'attacker')
+  const replay = createBattleReplay({ kind: 'land', state: opening }, { kind: 'land', state: played }, plain)!
+  while (replay.status === 'running') stepBattleReplay(replay)
+  expect(replay.status).toBe('complete')
+  expect(replay.state).toEqual(played)
+})
+
+it('lets the attacker overwhelm a depleted watch and descend inside without breaking a gate', () => {
+  const state = guardedLadder('L', 38, 'H')
+  expect(deployBattleWallUnit(state, 'guard', 'upper-post', plain)).toBe(true)
+  expect(issueBattleOrder(state, 'climber', ladderOrder, plain)).toBe(true)
+  advance(state, 335)
+  expect(state.units[0].wallStationId).toBeUndefined()
+  expect(state.units[1].wallTraversal).toBeUndefined()
+  expect(insideBattleCourt(state, state.units[1].position, 'inner')).toBe(true)
+  expect(battleGateStrength(state, 'gate-inner-front')).toBe(16)
+})
+
+it('guards the local curtain only, and frees the landing if the defender leaves mid-fight', () => {
+  const state = guardedLadder()
+  expect(deployBattleWallUnit(state, 'guard', 'upper-post', plain)).toBe(true)
+  expect(issueBattleOrder(state, 'climber', ladderOrder, plain)).toBe(true)
+  advance(state, 145)
+  const post = state.spec.siege!.wallPositions[0]
+  const ladder = state.ladders![0].entry
+  expect(battleWallGuardAt(state, ladder)?.id).toBe('guard')
+  expect(battleWallPostCovers(state, { ...post, wallId: 'outer/0' }, ladder)).toBe(false)
+  expect(battleWallPostCovers(state, post, { ...ladder, position: [110, 120] })).toBe(false)
+  expect(battleWallPostCovers(state, { ...post, position: [114, 94] }, { ...ladder, position: [110, 106] })).toBe(false)
+  expect(issueBattleOrder(state, 'guard', { type: 'move', to: [140, 80] }, plain)).toBe(true)
+  advance(state, 110)
+  expect(state.units[1].wallTraversal).toBeUndefined()
+  expect(insideBattleCourt(state, state.units[1].position, 'inner')).toBe(true)
+  expect(state.logs.some(({ type }) => type === 'ladder-repelled')).toBe(false)
 })

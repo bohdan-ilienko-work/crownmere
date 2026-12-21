@@ -18,6 +18,9 @@ const ROUT_MORALE = 18
 const EPSILON = 1e-8
 const WALL_STAIRS_TICKS = 30
 const WALL_ASSAULT_TICKS = 90
+const WALL_CREST = WALL_ASSAULT_TICKS / 2
+const WALL_GUARD_REACH = 14
+const WALL_EXCHANGES = 3
 const LADDER_WORK = 90
 const LADDER_ENGINEER_RANGE = 22
 const REINFORCEMENT_RETRY_TICKS = 3 * TICKS_PER_SECOND
@@ -27,11 +30,11 @@ export const LAND_UNITS = {
   L: { name: 'Лёгкие мечники', figures: 50, speed: 12, attack: 11, defense: 2, morale: 70 },
   P: { name: 'Копейщики', figures: 50, speed: 10, attack: 10, defense: 3, morale: 75 },
   H: { name: 'Тяжёлые мечники', figures: 44, speed: 8, attack: 13, defense: 5, morale: 85 },
-  B: { name: 'Лучники', figures: 46, speed: 11, attack: 8, defense: 1, morale: 60 },
+  B: { name: 'Лучники', figures: 46, speed: 11, attack: 8, dagger: 3, defense: 1, morale: 60 },
   R: { name: 'Всадники', figures: 40, speed: 18, attack: 12, defense: 2, morale: 70 },
   S: { name: 'Осадная повозка', figures: 1, speed: 7, attack: 0, defense: 2, morale: 60 },
   RS: { name: 'Конные копейщики', figures: 40, speed: 17, attack: 13, defense: 3, morale: 75 },
-  RB: { name: 'Конные лучники', figures: 40, speed: 20, attack: 8, defense: 1, morale: 68 },
+  RB: { name: 'Конные лучники', figures: 40, speed: 20, attack: 8, dagger: 4, defense: 1, morale: 68 },
   RW: { name: 'Конные мечники', figures: 40, speed: 18, attack: 12, defense: 3, morale: 78 },
   RAM: { name: 'Таран', figures: 1, speed: 6, attack: 0, defense: 4, morale: 68 },
   BAL: { name: 'Баллиста', figures: 1, speed: 7, attack: 16, defense: 1, morale: 62 },
@@ -69,7 +72,7 @@ export function landUnitCanClimb(kind: LandUnitKind): boolean {
 }
 
 export function landUnitCanUseWall(kind: LandUnitKind): boolean {
-  return kind === 'B'
+  return kind === 'B' || kind === 'L' || kind === 'H' || kind === 'P'
 }
 
 export type BattleOrder =
@@ -203,6 +206,9 @@ export interface BattleWallTraversal {
   direction: 'up' | 'down' | 'assault'
   ticks: number
   start?: BattlePoint
+  contestedBy?: string
+  exchanges?: number
+  repelled?: true
 }
 
 export interface BattleLadder {
@@ -268,6 +274,7 @@ export type BattleEvent =
   | { type: 'morale-shock'; tick: number; unitId: string; sources: string[]; loss: number; morale: number }
   | { type: 'gate-open'; tick: number; gateId?: string }
   | { type: 'construction'; tick: number; unitId: string; structure: BattleStructure }
+  | { type: 'ladder-repelled'; tick: number; unitId: string; defenderId: string }
   | { type: 'ladder-ready'; tick: number; unitId: string; entryId: string }
   | { type: 'reinforcement-arrived'; tick: number; armyId: string; side: BattleSide; unitIds: string[] }
   | { type: 'result'; tick: number; winner: BattleSide; reason: BattleEndReason }
@@ -376,13 +383,29 @@ export function deployBattleUnit(state: BattleState, unitId: string, point: Batt
   return true
 }
 
+// The garrison can pass through its own inner gates while setting up. Keep the
+// outer perimeter sealed, and never change gate strength in the live battle.
+function wallDeploymentRoute(state: BattleState, from: BattlePoint, to: BattlePoint, terrain?: BattleTerrain) {
+  const siege = state.spec.siege
+  if (siege?.walls?.length && insideBattleCourt(state, from)
+    && insideBattleCourt(state, from, 'inner') !== insideBattleCourt(state, to, 'inner')) {
+    const gateStrengths = { ...state.gateStrengths }
+    for (const entry of siege.entries) {
+      if (entry.kind === 'gate' && wallSegment(state, entry.wallId)?.layer === 'inner') gateStrengths[entry.id] = 0
+    }
+    return findBattleRoute({ ...state, gateStrengths }, from, to, terrain)
+  }
+  return findBattleRoute(state, from, to, terrain)
+}
+
 export function deployBattleWallUnit(state: BattleState, unitId: string, stationId: string, terrain?: BattleTerrain): boolean {
   const unit = state.units.find(({ id }) => id === unitId)
   const post = state.spec.siege?.wallPositions.find(({ id }) => id === stationId)
   const original = state.spec.units.find(({ id }) => id === unitId)
   if (state.tick || state.result || !unit || !battleUnitCanReceiveOrders(unit) || unit.side !== 'defender' || unit.commander
     || !landUnitCanUseWall(unit.kind) || !post || !original || !insideBattleCourt(state, post.access) || !wallSegmentClear(post.access, post.position, terrain)
-    || formationsOverlap(state, unit, post.position, terrain) || !findBattleRoute(state, original.position, post.access, terrain)) return false
+    || state.units.some((other) => other !== unit && isPresent(other) && other.wallStationId === post.id)
+    || !wallDeploymentRoute(state, original.position, post.access, terrain)) return false
   unit.position = post.position
   unit.wallStationId = post.id
   unit.facing = direction(post.access, post.position)
@@ -582,16 +605,55 @@ export function battleLadderQuote(state: BattleState, unitId: string, click: Bat
   return { entry, ticks, error, accelerated }
 }
 
+// Ladders, including free placements, need to meet the same stretch of
+// parapet. A post across the gate, around a corner or on a second ring
+// cannot defend this landing.
+export function battleWallPostCovers(state: BattleState, post: BattleWallPosition, entry: BattleSiegeEntry): boolean {
+  if (entry.kind !== 'ladder' || distance(post.position, entry.position) > WALL_GUARD_REACH) return false
+  if (post.wallId || entry.wallId) {
+    if (post.wallId !== entry.wallId) return false
+  } else if (post.wall !== entry.wall) return false
+  const line = wallSegment(state, post.wallId)
+  const origin = line ? battleWallProjection(line, post.position).position : post.position
+  return !state.spec.siege?.entries.some((gate) => gate.kind === 'gate'
+    && (line ? gate.wallId === line.id : gate.wall === post.wall)
+    && dot(subtract(origin, gate.position), subtract(entry.position, gate.position)) < 0)
+}
+
+export function battleWallGuardAt(state: BattleState, entry: BattleSiegeEntry): BattleUnit | undefined {
+  let nearest: BattleUnit | undefined
+  let gap = Infinity
+  for (const unit of state.units) {
+    if (unit.side !== 'defender' || !unit.wallStationId || unit.wallTraversal || !isPresent(unit)
+      || !landUnitCanUseWall(unit.kind)) continue
+    const post = wallPosition(state, unit.wallStationId)
+    if (!post || !battleWallPostCovers(state, post, entry)) continue
+    // A second ladder nearby can outflank the same formation.
+    if (state.units.some((other) => other.wallTraversal?.contestedBy === unit.id
+      && other.wallTraversal.id !== entry.id && isPresent(other))) continue
+    const d = distance(unit.position, entry.position)
+    if (!nearest || d < gap || d === gap && compareBattleIds(unit, nearest) < 0) {
+      nearest = unit
+      gap = d
+    }
+  }
+  return nearest
+}
+
+export function battleWallClimbProgress(unit: BattleUnit): number | undefined {
+  const transit = unit.wallTraversal
+  if (!transit) return undefined
+  if (transit.direction === 'assault') return 1 - Math.abs(1 - transit.ticks / WALL_CREST)
+  const fraction = transit.ticks / WALL_STAIRS_TICKS
+  return transit.direction === 'up' ? fraction : 1 - fraction
+}
+
 function wallHeight(state: BattleState, unit: BattleUnit): number {
   const transit = unit.wallTraversal
   if (!transit) return wallPosition(state, unit.wallStationId)?.elevation ?? 0
-  if (transit.direction === 'assault') {
-    const height = assaultLadder(state, transit.id)?.elevation ?? 3
-    return height * (1 - Math.abs(1 - 2 * transit.ticks / WALL_ASSAULT_TICKS))
-  }
-  const height = wallPosition(state, transit.id)?.elevation ?? 0
-  const progress = transit.ticks / WALL_STAIRS_TICKS
-  return height * (transit.direction === 'up' ? progress : 1 - progress)
+  const height = transit.direction === 'assault' ? assaultLadder(state, transit.id)?.elevation ?? 3
+    : wallPosition(state, transit.id)?.elevation ?? 0
+  return height * battleWallClimbProgress(unit)!
 }
 
 export function battleUnitElevation(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): number {
@@ -651,7 +713,8 @@ function inRange(state: BattleState, unit: BattleUnit, enemy: BattleUnit, terrai
   const elevation = battleUnitElevation(state, unit, terrain) - battleUnitElevation(state, enemy, terrain)
   const layered = Boolean(state.spec.siege?.walls?.length)
   const highGroundRange = range > MELEE_RANGE ? Math.max(layered ? -12 : -8, Math.min(layered ? 22 : 12, elevation * (layered ? 5 : 4))) : 0
-  const meleeReach = range > MELEE_RANGE || Math.abs(wallHeight(state, unit) - wallHeight(state, enemy)) < 1.65
+  const meleeReach = range > MELEE_RANGE || (!unit.wallStationId && !enemy.wallStationId
+    && Math.abs(wallHeight(state, unit) - wallHeight(state, enemy)) < 1.65)
   const from = unitSightPoint(state, unit)
   const to = unitSightPoint(state, enemy)
   const raisedShot = layered && range > MELEE_RANGE && (wallHeight(state, unit) > 0 || wallHeight(state, enemy) > 0)
@@ -664,6 +727,7 @@ function inRange(state: BattleState, unit: BattleUnit, enemy: BattleUnit, terrai
       ? (point, wall, fraction) => start - elevation * fraction + 0.6 >= (terrain?.elevationAt?.(point) ?? 0) + wall.height
       : undefined)
     && !terrain?.blocksSight?.(from, to)
+    && (range > MELEE_RANGE || !terrain || Number.isFinite(battlePathCost(state, unit.position, [enemy.position], terrain)))
 }
 
 function threatenedWorkSite(state: BattleState, unit: BattleUnit, point: BattlePoint, terrain?: BattleTerrain): boolean {
@@ -813,7 +877,9 @@ function prepareOrder(state: BattleState, unit: BattleUnit, order: BattleOrder, 
       if (!target || target === post || unit.side !== 'defender' || unit.commander || !landUnitCanUseWall(unit.kind)
         || !insideBattleCourt(state, start) || !insideBattleCourt(state, target.access)
         || !wallSegmentClear(target.access, target.position, terrain)
-        || state.units.some((other) => other !== unit && isPresent(other) && other.wallStationId === target.id)) return null
+        || state.units.some((other) => other !== unit && isPresent(other) && (other.wallStationId === target.id
+          || other.order.type === 'wall' && other.order.stationId === target.id))
+        || state.pending.some((next) => next.unitId !== unit.id && next.order.type === 'wall' && next.order.stationId === target.id)) return null
       destination = target.access
       path = findBattleRoute(state, start, destination, terrain)
       break
@@ -980,18 +1046,97 @@ function hasBreach(state: BattleState): boolean {
     || Boolean(state.spec.siege && state.units.some((unit) => unit.side === 'attacker' && isCombatant(unit) && insideBattleCourt(state, unit.position)))
 }
 
-function defensiveWallOrder(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): QueuedOrder | null {
-  if (!landUnitCanUseWall(unit.kind) || unit.order.type !== 'hold' || state.tick % TICKS_PER_SECOND !== 1
-    || !state.spec.siege?.walls?.length && hasBreach(state)) return null
-  const posts = state.spec.siege?.wallPositions.filter((post) => !state.units.some((other) => other.id !== unit.id && isPresent(other)
-    && (other.wallStationId === post.id || other.order.type === 'wall' && other.order.stationId === post.id)))
-  if (!posts?.length) return null
-  const nearestThreat = state.units.filter((enemy) => enemy.side === 'attacker' && isCombatant(enemy)
-    && battleUnitVisibleTo(state, enemy, unit.side, terrain)).sort((a, b) => distance(a.position, unit.position) - distance(b.position, unit.position) || compareBattleIds(a, b))[0]
-  const threat = nearestThreat?.position ?? state.spec.gate!.position
-  posts.sort((a, b) => (distance(threat, a.position) + distance(a.access, unit.position) * 0.6)
-    - (distance(threat, b.position) + distance(b.access, unit.position) * 0.6) || compareBattleIds(a, b))
-  for (const post of posts) {
+function reservedWallPost(unit: BattleUnit, planned: readonly QueuedOrder[]): string | undefined {
+  if (unit.wallStationId) return unit.wallStationId
+  if (unit.wallTraversal?.direction === 'up') return unit.wallTraversal.id
+  const order = planned.find(({ unitId }) => unitId === unit.id)?.order ?? unit.order
+  return order.type === 'wall' ? order.stationId : undefined
+}
+
+function penetratedWall(state: BattleState, post: BattleWallPosition, threats: readonly BattleUnit[]): boolean {
+  const layer = wallSegment(state, post.wallId)?.layer
+  if (!layer) return hasBreach(state)
+  return Boolean(state.spec.siege?.entries.some((entry) => entry.kind === 'gate'
+    && wallSegment(state, entry.wallId)?.layer === layer && !battleGateStrength(state, entry.id))
+    || threats.some((enemy) => !enemy.wallTraversal && insideBattleCourt(state, enemy.position, layer)))
+}
+
+function threatenedWallLadders(state: BattleState, threats: readonly BattleUnit[]): BattleSiegeEntry[] {
+  const ladders = state.spec.siege?.walls?.length ? (state.ladders ?? []).map(({ entry }) => entry)
+    : state.spec.siege?.entries.filter(({ kind }) => kind === 'ladder') ?? []
+  return ladders.filter((entry) => threats.some((enemy) => {
+    if (!landUnitCanClimb(enemy.kind) || enemy.commander) return false
+    if (enemy.ladderDeployment?.ladderId === entry.id || enemy.wallTraversal?.id === entry.id
+      || enemy.order.type === 'climb' && enemy.order.entryId === entry.id) return true
+    return distance(enemy.position, entry.outside) <= 22 && !crossesWall(state, enemy.position, entry.outside)
+  }))
+}
+
+function leaveDefensiveWall(state: BattleState, unit: BattleUnit, post: BattleWallPosition, terrain: BattleTerrain | undefined,
+  planned: readonly QueuedOrder[]): QueuedOrder | null {
+  const center = state.spec.gate!.courtyard
+  const layer = insideBattleCourt(state, center, 'inner') ? 'inner' : 'outer'
+  const fallback = add(post.access, scale(direction(post.position, post.access), 9))
+  const sites = [...nearbyBattlePoints(center, 8)].filter((point) => distance(point, center) <= COURTYARD_RADIUS
+    && insideBattleCourt(state, point, layer))
+  sites.push(fallback, ...[...nearbyBattlePoints(post.access, 8)].slice(1, 7))
+  for (const to of sites) {
+    if (distance(to, post.access) <= EPSILON || !insideBattleCourt(state, to) || !formationFits(state, to, terrain)
+      || formationsOverlap(state, unit, to, terrain) || planned.some(({ destination }) => destination && distance(destination, to) < 8)
+      || state.units.some((other) => other !== unit && isPresent(other) && other.destination && distance(other.destination, to) < 8)) continue
+    const command = prepareOrder(state, unit, { type: 'move', to }, terrain)
+    if (command?.path.length) return { ...command, groupMove: true }
+  }
+  return null
+}
+
+function defensiveWallOrder(state: BattleState, unit: BattleUnit, terrain: BattleTerrain | undefined,
+  planned: readonly QueuedOrder[]): QueuedOrder | null {
+  const siege = state.spec.siege
+  const gate = state.spec.gate
+  if (!siege?.wallPositions.length || !gate || !landUnitCanUseWall(unit.kind) || state.tick % TICKS_PER_SECOND !== 1
+    || unit.order.type !== 'hold') return null
+  const threats = state.units.filter((enemy) => enemy.side === 'attacker' && isPresent(enemy)
+    && battleUnitVisibleTo(state, enemy, unit.side, terrain))
+  const ladders = threatenedWallLadders(state, threats)
+  const current = wallPosition(state, unit.wallStationId)
+  if (current) {
+    if (threats.some(({ wallTraversal }) => wallTraversal?.contestedBy === unit.id)) return null
+    if (!state.courtyardTicks && (!penetratedWall(state, current, threats) || closestTarget(state, unit, terrain)
+      || ladders.some((entry) => battleWallPostCovers(state, current, entry)))) return null
+    return leaveDefensiveWall(state, unit, current, terrain, planned)
+  }
+
+  if (!insideBattleCourt(state, unit.position) || state.courtyardTicks) return null
+  const defenders = state.units.filter((other) => other.side === 'defender' && !other.commander && isCombatant(other)
+    && (other.wallStationId || insideBattleCourt(state, other.position)))
+  const postsInUse = new Map<string, BattleUnit>()
+  for (const other of defenders) {
+    const post = reservedWallPost(other, planned)
+    if (post) postsInUse.set(post, other)
+  }
+  const reserve = Math.ceil(defenders.length / 3)
+  if (postsInUse.size >= defenders.length - reserve) return null
+  if (insideBattleCourt(state, unit.position, 'inner') && !defenders.some((other) => other !== unit
+    && !reservedWallPost(other, planned) && insideBattleCourt(state, other.position, 'inner'))) return null
+
+  const ladderThreats = unit.kind === 'B' ? [] : ladders.filter((entry) => !battleWallGuardAt(state, entry)
+    && !siege.wallPositions.some((post) => {
+      const assigned = postsInUse.get(post.id)
+      return assigned && !assigned.wallStationId && battleWallPostCovers(state, post, entry)
+    }))
+  const candidates = siege.wallPositions.filter((post) => !postsInUse.has(post.id) && (unit.kind === 'B'
+    ? !penetratedWall(state, post, threats) : ladderThreats.some((entry) => battleWallPostCovers(state, post, entry))))
+  const targets = unit.kind === 'B' ? threats : ladderThreats
+  const ranked = candidates.map((post) => {
+    const targetDistance = targets.length ? Math.min(...targets.map(({ position }) => distance(position, post.position)))
+      : distance(gate.position, post.position)
+    const observer = { ...unit, position: post.position, wallStationId: post.id }
+    const shots = unit.kind === 'B' ? threats.filter((enemy) => inRange(state, observer, enemy, terrain)).length : 0
+    const cost = targetDistance + distance(post.access, unit.position) * 0.6 - post.elevation * 1.5
+    return { post, shots, cost }
+  }).sort((a, b) => b.shots - a.shots || a.cost - b.cost || compareBattleIds(a.post, b.post))
+  for (const { post } of ranked) {
     const command = prepareOrder(state, unit, { type: 'wall', stationId: post.id }, terrain)
     if (command) return command
   }
@@ -1164,8 +1309,9 @@ function draftAIOrder(state: BattleState, unit: BattleUnit, terrain: BattleTerra
   if (unit.commander) return unit.order.type === 'hold' ? null : prepareOrder(state, unit, HOLD, terrain)
   if (unit.side === 'defender') {
     if (unit.reinforcementArmyId && (!state.spec.gate || !insideBattleCourt(state, unit.position))) return reliefOrder(state, unit, terrain)
-    if (unit.wallStationId && (!hasBreach(state) || closestTarget(state, unit, terrain))) return null
-    return defensiveWallOrder(state, unit, terrain) ?? prepareDefensiveWork(state, unit, terrain) ?? guardCourtyard(state, unit, terrain)
+    const wall = defensiveWallOrder(state, unit, terrain, planned)
+    if (wall || unit.wallStationId) return wall
+    return prepareDefensiveWork(state, unit, terrain) ?? guardCourtyard(state, unit, terrain)
   }
   const layered = Boolean(state.spec.siege?.walls?.length)
   const layer = layered ? attackLayer(state, unit.position) : undefined
@@ -1237,7 +1383,7 @@ function formationFits(state: BattleState, point: BattlePoint, terrain?: BattleT
 
 function formationsOverlap(state: BattleState, unit: BattleUnit, point: BattlePoint, terrain?: BattleTerrain): boolean {
   const radius = formationRadius(state, point, terrain)
-  return state.units.some((other) => other.id !== unit.id && isPresent(other)
+  return state.units.some((other) => other.id !== unit.id && !other.wallStationId && isPresent(other)
     && distance(other.position, point) < radius + formationRadius(state, other.position, terrain) - EPSILON)
 }
 
@@ -1485,8 +1631,17 @@ function advanceWallTraversal(state: BattleState, unit: BattleUnit, terrain?: Ba
   if (traversal.direction === 'assault') {
     const entry = assaultLadder(state, traversal.id)
     if (!entry) { delete unit.wallTraversal; hold(unit); return }
-    const next = Math.max(0, Math.min(WALL_ASSAULT_TICKS, traversal.ticks + (unit.routed ? -1 : 1)))
-    if (!unit.routed && next === WALL_ASSAULT_TICKS && state.units.some((other) => other !== unit && isPresent(other)
+    const fallingBack = !isPresent(unit) || traversal.repelled
+    if (traversal.ticks === WALL_CREST && !fallingBack) {
+      const guard = battleWallGuardAt(state, entry)
+      if (guard) {
+        traversal.contestedBy = guard.id
+        return
+      }
+    }
+    delete traversal.contestedBy
+    const next = Math.max(0, Math.min(WALL_ASSAULT_TICKS, traversal.ticks + (fallingBack ? -1 : 1)))
+    if (!fallingBack && next === WALL_ASSAULT_TICKS && state.units.some((other) => other !== unit && isPresent(other)
       && !other.wallStationId && distance(other.position, entry.inside) < 5)) return
     traversal.ticks = next
     const up = next <= WALL_ASSAULT_TICKS / 2
@@ -1494,6 +1649,10 @@ function advanceWallTraversal(state: BattleState, unit: BattleUnit, terrain?: Ba
     const to = up ? entry.position : entry.inside
     const progress = 2 * next / WALL_ASSAULT_TICKS - (up ? 0 : 1)
     unit.position = add(from, scale(subtract(to, from), progress))
+    if (next === WALL_CREST && !fallingBack) {
+      const guard = battleWallGuardAt(state, entry)
+      if (guard) traversal.contestedBy = guard.id
+    }
     if (next !== WALL_ASSAULT_TICKS && next !== 0) return
     delete unit.wallTraversal
     hold(unit)
@@ -1612,15 +1771,44 @@ function stopAtContact(state: BattleState, unit: BattleUnit, terrain?: BattleTer
   if (enemyAhead) hold(unit)
 }
 
+// Use the very same contact for the damage roll, weapon in hand and replay.
+function daggerTarget(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): BattleUnit | undefined {
+  if ((unit.kind !== 'B' && unit.kind !== 'RB') || !isPresent(unit)) return
+  const preferred = unit.order.type === 'attack' ? unit.order.targetId : undefined
+  let nearest: BattleUnit | undefined
+  let best = Infinity
+  for (const enemy of state.units) {
+    if (enemy.side === unit.side || !isPresent(enemy)) continue
+    // A formation on a parapet can fight only its own contested landing.
+    if (unit.wallStationId || unit.wallTraversal?.direction === 'assault') {
+      if ((!unit.wallTraversal && enemy.wallTraversal?.contestedBy === unit.id)
+        || (unit.wallTraversal?.contestedBy === enemy.id && !enemy.wallTraversal)) return enemy
+      continue
+    }
+    const gap = distance(unit.position, enemy.position)
+    if (gap > MELEE_RANGE + EPSILON || !inRange(state, unit, enemy, terrain, MELEE_RANGE)) continue
+    if (enemy.id === preferred) return enemy
+    if (!nearest || gap < best || gap === best && compareBattleIds(enemy, nearest) < 0) {
+      nearest = enemy
+      best = gap
+    }
+  }
+  return nearest
+}
+
+export function battleArcherInMelee(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): boolean {
+  return Boolean(daggerTarget(state, unit, terrain))
+}
+
 function closestTarget(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): BattleUnit | undefined {
+  return daggerTarget(state, unit, terrain) ?? targetInRange(state, unit, terrain)
+}
+
+function targetInRange(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): BattleUnit | undefined {
   const candidates = state.units.filter((enemy) => enemy.side !== unit.side && inRange(state, unit, enemy, terrain))
   const targetId = unit.order.type === 'attack' ? unit.order.targetId : undefined
-  const melee = unit.kind === 'B' || unit.kind === 'RB' ? candidates.filter((enemy) => distance(unit.position, enemy.position) <= MELEE_RANGE) : []
-  if (targetId) {
-    const preferred = (melee.length ? melee : candidates).find(({ id }) => id === targetId)
-    if (preferred || melee.length === 0) return preferred
-  }
-  return (melee.length ? melee : candidates).sort((a, b) => distance(unit.position, a.position) - distance(unit.position, b.position) || compareBattleIds(a, b))[0]
+  if (targetId) return candidates.find(({ id }) => id === targetId)
+  return candidates.sort((a, b) => distance(unit.position, a.position) - distance(unit.position, b.position) || compareBattleIds(a, b))[0]
 }
 
 function breachContact(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): BattleUnit | undefined {
@@ -1711,13 +1899,82 @@ function localMoralePressure(state: BattleState, unit: BattleUnit, terrain?: Bat
   return enemyCount >= 2 && opponents > allies * 1.35 ? Math.min(5, 2 + Math.floor((opponents - allies) / 50)) : 0
 }
 
+// At the lip of a ladder only the leading files can fight. Use the same
+// simultaneous damage, shield, morale and rout pass as the ground battle.
+function meleeAttack(unit: BattleUnit): number {
+  if (unit.kind === 'B' || unit.kind === 'RB') return LAND_UNITS[unit.kind].dagger
+  return unit.commander ? BATTLE_COMMANDER_GUARD.attack : LAND_UNITS[unit.kind].attack
+}
+
+function parapetDamage(unit: BattleUnit, target: BattleUnit): number {
+  const defending = unit.side === 'defender'
+  const leverage = defending ? 1 : 0.65
+  const thrust = defending && unit.kind === 'P' ? 3 : 0
+  const power = (meleeAttack(unit) + thrust + classBonus(unit.kind, target.kind)) * leverage
+  const armor = LAND_UNITS[target.kind].defense * 0.7
+  return Math.max(1, Math.round(power * (100 + unit.strength) / 200 - armor))
+}
+
+function parapetResolve(unit: BattleUnit): number {
+  const power = meleeAttack(unit) + LAND_UNITS[unit.kind].defense
+  return power * unit.strength * (50 + unit.morale) * (unit.side === 'defender' ? 1.35 : 1)
+}
+
+function resolveLanding(state: BattleState, climber: BattleUnit, guard: BattleUnit, terrain?: BattleTerrain): void {
+  const transit = climber.wallTraversal!
+  transit.exchanges = (transit.exchanges ?? 0) + 1
+  if (!isPresent(guard)) { delete transit.contestedBy; return }
+  if (isPresent(climber) && transit.exchanges < WALL_EXCHANGES) return
+  delete transit.contestedBy
+  if (!isPresent(climber) || parapetResolve(guard) >= parapetResolve(climber)) {
+    if (climber.strength) {
+      transit.repelled = true
+      state.logs.push({ type: 'ladder-repelled', tick: state.tick, unitId: climber.id, defenderId: guard.id })
+    }
+    return
+  }
+  // The attackers have a foothold. Displace a beaten guard via the real
+  // stairs rather than letting both formations occupy the same wall.
+  const post = wallPosition(state, guard.wallStationId)!
+  hold(guard)
+  const back = add(post.access, scale(direction(post.position, post.access), 9))
+  for (const point of nearbyBattlePoints(back, 6)) {
+    if (distance(post.access, point) < 7 || crossesWall(state, post.access, point)
+      || !formationFits(state, point, terrain) || formationsOverlap(state, guard, point, terrain)) continue
+    const retreat = prepareOrder(state, guard, { type: 'move', to: point }, terrain)
+    if (retreat) { setOrder(state, guard, retreat, true); break }
+  }
+  guard.wallTraversal = { id: post.id, ticks: 0, direction: 'down' }
+}
+
 function clash(state: BattleState, terrain?: BattleTerrain): void {
-  const impacts = new Map<BattleUnit, { damage: number; rear: boolean; sources: number; ambush: boolean }>()
+  const impacts = new Map<BattleUnit, { damage: number; rear: boolean; sources: number; ambush: boolean; interruptsLadder: boolean }>()
   const firedFromCover = new Set<BattleUnit>()
   const gateDamage = new Map<string, number>()
+  const landings = new Map<BattleUnit, BattleUnit>()
+  for (const climber of state.units) {
+    const guardId = climber.wallTraversal?.contestedBy
+    if (!guardId || !isPresent(climber)) continue
+    const guard = state.units.find((unit) => unit.id === guardId && isPresent(unit) && unit.wallStationId && !unit.wallTraversal)
+    if (guard) {
+      landings.set(climber, guard)
+      landings.set(guard, climber)
+    }
+  }
   for (const unit of state.units) {
     if (!isPresent(unit)) continue
-    const breach = unit.order.type === 'gate' || unit.order.type === 'move' && unit.groupMove ? breachContact(state, unit, terrain) : undefined
+    const opponent = landings.get(unit)
+    if (opponent) {
+      const total = impacts.get(opponent) ?? { damage: 0, rear: false, sources: 0, ambush: false, interruptsLadder: true }
+      total.damage += parapetDamage(unit, opponent)
+      total.sources++
+      impacts.set(opponent, total)
+      continue
+    }
+    if (unit.wallTraversal && (unit.kind === 'B' || unit.kind === 'RB'
+      || unit.wallTraversal.direction === 'assault' && unit.wallTraversal.ticks <= WALL_CREST)) continue
+    const dagger = daggerTarget(state, unit, terrain)
+    const breach = unit.order.type === 'gate' || unit.order.type === 'move' && unit.groupMove ? dagger ?? breachContact(state, unit, terrain) : undefined
     if (unit.order.type === 'gate' && !breach) {
       const gate = gateTarget(state, unit.order.gateId)
       if (gate && battleGateStrength(state, gate.id) > 0 && canHitGate(state, unit, unit.position, gate, terrain)) {
@@ -1728,13 +1985,11 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     }
     if (!isCombatant(unit) || unit.order.type === 'move' && !breach || unit.order.type === 'back' || unit.order.type === 'build' || unit.order.type === 'deploy-ladder'
       || (unit.order.type === 'climb' || unit.order.type === 'wall') && !unit.wallTraversal) continue
-    const target = breach ?? closestTarget(state, unit, terrain)
+    const target = dagger ?? breach ?? targetInRange(state, unit, terrain)
     if (!target) continue
     const rear = dot(target.facing, subtract(unit.position, target.position)) < -EPSILON
-    const ranged = distance(unit.position, target.position) > MELEE_RANGE
-      || attackRange(unit) > MELEE_RANGE && Math.abs(wallHeight(state, unit) - wallHeight(state, target)) >= 1.65
-    const base = !ranged && unit.kind === 'B' ? 3 : !ranged && unit.kind === 'RB' ? 4
-      : unit.commander ? BATTLE_COMMANDER_GUARD.attack : LAND_UNITS[unit.kind].attack
+    const ranged = !dagger && attackRange(unit) > MELEE_RANGE
+    const base = ranged ? LAND_UNITS[unit.kind].attack : meleeAttack(unit)
     const wooded = !!terrain?.forestAt?.(unit.position)
     const cavalry = landUnitIsCavalry(unit.kind)
     const woodedCavalry = cavalry && (wooded || terrain?.forestAt?.(target.position))
@@ -1750,7 +2005,8 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     const wallCover = ranged && state.spec.siege?.walls?.length && target.wallStationId && elevation <= -1.5 ? 0.76 : 1
     const cover = earthworkCover * wallCover
     const damage = Math.max(1, Math.floor((Math.floor(power * (100 + unit.strength) / 200) - defense) * cover))
-    const total = impacts.get(target) ?? { damage: 0, rear: false, sources: 0, ambush: false }
+    const total = impacts.get(target) ?? { damage: 0, rear: false, sources: 0, ambush: false, interruptsLadder: false }
+    total.interruptsLadder ||= !ranged || unit.kind === 'BAL'
     total.damage += damage
     total.rear ||= rear
     total.ambush ||= ambush
@@ -1774,11 +2030,17 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     unit.shield = Math.max(0, unit.shield - impact.damage)
     if (!damage) continue
     if (unit.construction) hold(unit)
-    if (unit.ladderDeployment) { cancelLadderWork(state, unit); hold(unit) }
     unit.strength -= damage
     const outnumbered = pressure.get(unit) ?? 0
     const loss = Math.ceil(0.75 * damage) + (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0) + (impact.ambush ? 4 : 0) + outnumbered
     loseMorale(unit, loss)
+    // Volley cadence is faster than even an assisted ladder deployment.
+    // Arrows wear the builders down, but only contact, artillery or a lost
+    // formation stops the work. A morale rout also cancels it below.
+    if (unit.ladderDeployment && (impact.interruptsLadder || !isPresent(unit))) {
+      cancelLadderWork(state, unit)
+      hold(unit)
+    }
     state.logs.push({ type: 'clash', tick: state.tick, unitId: unit.id, strength: unit.strength, morale: unit.morale,
       ...(outnumbered ? { pressure: outnumbered } : {}) })
     const routed = routIfShaken(state, unit, terrain)
@@ -1786,6 +2048,9 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     if (state.spec.moraleRules && landUnitCanFight(unit.kind) && (routed || unit.strength === 0)) defeated.push(unit)
   }
   witnessDefeat(state, defeated.sort(compareBattleIds), terrain)
+  for (const [climber, guard] of landings) {
+    if (climber.side === 'attacker') resolveLanding(state, climber, guard, terrain)
+  }
   for (const [gateId, impact] of gateDamage) {
     const resistance = Math.max(0, Math.min(0.75, gateTarget(state, gateId)?.resistance ?? 0))
     const damage = Math.max(1, Math.round(impact * (1 - resistance)))
@@ -1862,7 +2127,7 @@ export function stepBattle(state: BattleState, terrain?: BattleTerrain, aiSides:
   const botOrders: QueuedOrder[] = []
   if (!replay && state.tick % 5 === 1) for (const unit of state.units) {
     if (!isPresent(unit) || (!unit.allied && !aiSides.includes(unit.side)) || queued.some(({ unitId }) => unitId === unit.id)) continue
-    const order = draftAIOrder(state, unit, terrain, botOrders)
+    const order = draftAIOrder(state, unit, terrain, unit.side === 'defender' && queued.length ? [...queued, ...botOrders] : botOrders)
     if (order) botOrders.push(unit.allied ? { ...order, ai: true } : order)
   }
   for (const order of [...queued, ...botOrders]) {

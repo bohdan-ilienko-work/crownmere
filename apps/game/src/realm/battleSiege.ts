@@ -1,5 +1,5 @@
-import { battleGateStrength, battleSiegeEntries, battleUnitCanAct, battleUnitElevation, landUnitCanAttackGate, landUnitCanClimb,
-  landUnitCanUseWall, tacticalToWorld } from "@crownmere/simulation";
+import { battleGateStrength, battleSiegeEntries, battleUnitCanAct, battleUnitCanReceiveOrders, battleUnitElevation, battleWallClimbProgress, battleWallPostCovers,
+  landUnitCanAttackGate, landUnitCanClimb, landUnitCanUseWall, tacticalToWorld } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, BattleState, BattleTerrain, BattleUnit, BattleWall, BattleWindow, Point } from "@crownmere/simulation";
 import type { BoardMarker } from "../view/Board";
 
@@ -20,12 +20,16 @@ export type SiegeSite = {
 } & (
   | { kind: "gate"; strength: number; capacity: number; inside: Point }
   | { kind: "ladder" }
-  | { kind: "wall"; elevation: number; occupied: boolean }
+  | { kind: "wall"; elevation: number; wallId?: string; occupant?: string; reservedBy?: string }
 );
 
-type SiegeAction = { enabled: boolean; reason?: string } & (
-  { order: BattleOrder; unitId?: string } | { deployUnitId: string | undefined }
-);
+export type WallPost = Extract<SiegeSite, { kind: "wall" }>;
+type SiegeAction = { enabled: boolean; reason: string; order: BattleOrder };
+
+export function canDefendWall(unit: BattleUnit): boolean {
+  return unit.side === "defender" && !unit.commander && !unit.wallTraversal
+    && battleUnitCanReceiveOrders(unit) && landUnitCanUseWall(unit.kind);
+}
 
 export function siegeActionFor(site: SiegeSite, units: readonly BattleUnit[], side: BattleSide, deploying: boolean): SiegeAction | undefined {
   if (side === "attacker" && !deploying && site.kind === "gate") {
@@ -37,21 +41,60 @@ export function siegeActionFor(site: SiegeSite, units: readonly BattleUnit[], si
     return { enabled: units.some((unit) => landUnitCanClimb(unit.kind)),
       reason: "Выберите пехоту для подъёма.", order: { type: "climb", entryId: site.id } };
   }
-  if (side === "defender" && site.kind === "wall") {
-    const archer = units.find((unit) => landUnitCanUseWall(unit.kind));
-    const status = { enabled: !!archer && !site.occupied,
-      reason: site.occupied ? "На посту уже есть отряд." : "Выберите пеших лучников." };
-    return deploying ? { ...status, deployUnitId: archer?.id }
-      : { ...status, unitId: archer?.id, order: { type: "wall", stationId: site.id } };
-  }
 }
 
 export function battleUnitWallView(state: BattleState, unit: BattleUnit, terrain: BattleTerrain) {
   if (!unit.wallStationId && !unit.wallTraversal) return undefined;
   const station = state.spec.siege?.wallPositions.find(({ id }) => id === unit.wallStationId);
+  const traversal = unit.wallTraversal;
   const elevation = Math.max(0, battleUnitElevation(state, unit, terrain) - (terrain.elevationAt?.(unit.position) ?? 0));
-  return { elevation, climbing: !!unit.wallTraversal, wallHeading: station
-    ? Math.atan2(station.position[0] - station.access[0], station.access[1] - station.position[1]) : undefined };
+  return { elevation, wallStationId: unit.wallStationId, climbing: !!traversal, climbingProgress: battleWallClimbProgress(unit),
+    climbingDirection: traversal?.direction, climbingEntryId: traversal?.id,
+    climbingContested: traversal?.contestedBy ? true : undefined, climbingContestedBy: traversal?.contestedBy, climbingRepelled: traversal?.repelled,
+    wallHeading: station ? Math.atan2(station.position[0] - station.access[0], station.access[1] - station.position[1]) : undefined };
+}
+
+function segmentDistance([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const fraction = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - dx * fraction, y - ay - dy * fraction);
+}
+
+export function nearestBattleWallPosts(state: BattleState, sites: readonly SiegeSite[], point: Point): WallPost[] {
+  const walls = state.spec.siege?.walls ?? [];
+  const tapped = walls.reduce<{ wall: typeof walls[number]; distance: number } | undefined>((best, wall) => {
+    const distance = segmentDistance(point, wall.from, wall.to);
+    return !best || distance < best.distance ? { wall, distance } : best;
+  }, undefined)?.wall;
+  const layer = tapped && new Set(walls.filter((wall) => wall.layer === tapped.layer).map(({ id }) => id));
+  const edgeGates = tapped ? state.spec.siege?.entries.filter(({ kind, wallId }) => kind === "gate" && wallId === tapped.id) ?? [] : [];
+  const approach = (state.ladders ?? []).map(({ entry }) => entry).find((entry) => entry.wallId === tapped?.id
+    && Math.hypot(entry.position[0] - point[0], entry.position[1] - point[1]) <= 8);
+  const positions = state.spec.siege?.wallPositions;
+  const orderOnWall = ([x, y]: Point) => tapped ? x * (tapped.to[0] - tapped.from[0]) + y * (tapped.to[1] - tapped.from[1]) : 0;
+  const at = orderOnWall(point);
+  const gatePositions = edgeGates.map(({ position }) => orderOnWall(position));
+  const priority = (post: WallPost) => {
+    const positionOnWall = approach && positions?.find(({ id }) => id === post.id);
+    if (approach && positionOnWall && battleWallPostCovers(state, positionOnWall, approach)) return 0;
+    if (!tapped || post.wallId !== tapped.id) return 3;
+    const position = orderOnWall(post.point);
+    return gatePositions.some((gate) => (at - gate) * (position - gate) < 0) ? 2 : 1;
+  };
+  const distanceToTap = ({ point: [x, y] }: WallPost) => Math.hypot(x - point[0], y - point[1]);
+  return sites.filter((site): site is WallPost => site.kind === "wall" && (!layer || !site.wallId || layer.has(site.wallId)))
+    .sort((a, b) => priority(a) - priority(b) || distanceToTap(a) - distanceToTap(b));
+}
+
+export function wallRepulseNotice(state: BattleState, side: BattleSide): string | undefined {
+  for (let index = state.logs.length - 1; index >= 0; index--) {
+    const event = state.logs[index];
+    if (state.tick - event.tick > 65) break;
+    if (event.type !== "ladder-repelled") continue;
+    if (side === "defender" && state.units.some((unit) => unit.id === event.defenderId && unit.side === side)) return "Штурм отбит.";
+    if (side === "attacker" && state.units.some((unit) => unit.id === event.unitId && unit.side === side)) return "Нас отбросили со стены.";
+  }
 }
 
 export function battleSiegeSites(state: BattleState): SiegeSite[] {
@@ -64,26 +107,30 @@ export function battleSiegeSites(state: BattleState): SiegeSite[] {
   } : {
     id: entry.id, kind: "ladder", point: entry.position, label: `Лестница · ${flanks[entry.wall]}`,
   });
-  const occupied = new Set(state.units.filter(battleUnitCanAct).map((unit) => unit.wallStationId));
+  const active = state.units.filter(battleUnitCanAct);
+  const occupied = new Map(active.flatMap((unit) => unit.wallStationId ? [[unit.wallStationId, unit.id] as const] : []));
+  const reserved = new Map(active.flatMap((unit) => {
+    const order = state.pending.find(({ unitId }) => unitId === unit.id)?.order ?? unit.order;
+    return order.type === "wall" ? [[order.stationId, unit.id] as const] : [];
+  }));
   for (const [index, station] of siege.wallPositions.entries()) {
     const peers = siege.wallPositions.filter(({ wall }) => wall === station.wall);
     const positionNumber = peers.length > 1 ? ` · ${siege.wallPositions.slice(0, index + 1).filter(({ wall }) => wall === station.wall).length}` : "";
     sites.push({ id: station.id, kind: "wall", point: station.position, label: (inner(station.wallId) ? "Стена цитадели" : wallNames[station.wall]) + positionNumber,
-      elevation: station.elevation, occupied: occupied.has(station.id) });
+      elevation: station.elevation, wallId: station.wallId, occupant: occupied.get(station.id), reservedBy: reserved.get(station.id) });
   }
   return sites;
 }
 
 export const siegeMarkerId = (id: string) => `siege/${id}`;
 
-export function siegeSiteMarkers(sites: readonly SiegeSite[], field: BattleWindow,
-  groundElevation?: (point: Point) => number): BoardMarker[] {
+export function siegeSiteMarkers(sites: readonly SiegeSite[], field: BattleWindow, showWallLabels = true): BoardMarker[] {
   return sites.map((site) => ({
     id: siegeMarkerId(site.id), kind: site.kind === "gate" ? "gate" : "landmark", point: tacticalToWorld(site.point, field),
     label: site.kind === "gate" ? `${site.label} · ${site.strength ? `${site.strength}/${site.capacity}` : "пролом"}`
-      : site.kind === "ladder" ? "Лестница" : site.occupied ? `${site.label} · занято` : site.label,
-    color: site.kind === "gate" ? site.strength ? "#F0C777" : "#afcc8b" : site.kind === "ladder" ? "#dcbd83" : "#b0d7b6",
+      : site.kind === "ladder" ? "Лестница" : showWallLabels ? site.label : undefined,
+    color: site.kind === "gate" ? site.strength ? "#F0C777" : "#afcc8b" : site.kind === "ladder" ? "#dcbd83" : site.occupant ? "#96ab9a" : "#b0d7b6",
     ...(site.kind === "gate" ? { gateId: site.id, strength: site.strength } : {}),
-    ...(site.kind === "wall" ? { elevation: Math.max(0, site.elevation - (groundElevation?.(site.point) ?? 0)) } : {}),
+    ...(site.kind === "wall" ? { elevation: site.elevation } : {}),
   }));
 }

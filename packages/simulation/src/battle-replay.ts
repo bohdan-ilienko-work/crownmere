@@ -70,7 +70,7 @@ function landMatches({ state, ending }: LandReplay): boolean {
     wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied }) =>
     [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied]);
   const checkpoints = (battle: BattleState) => battle.logs.filter(({ type }) =>
-    type === 'gate-open' || type === 'ladder-ready' || type === 'reinforcement-arrived');
+    type === 'gate-open' || type === 'ladder-ready' || type === 'ladder-repelled' || type === 'reinforcement-arrived');
   const alliedOrders = (battle: BattleState) => {
     const alliedIds = new Set(battle.units.filter(({ allied }) => allied).map(({ id }) => id));
     return battle.logs.filter((event) => event.type === 'order' && alliedIds.has(event.unitId));

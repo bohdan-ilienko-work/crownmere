@@ -987,12 +987,12 @@ function settlementSiege(plan: SettlementPlan): SettlementSiege {
     }
     return false;
   };
-  function positions(layer: SettlementWallLayer, wall: SettlementWall, fractions: readonly number[], ladder = false) {
+  function positions(layer: SettlementWallLayer, wall: SettlementWall, fractions: readonly number[], compact = false) {
     return edges.filter((edge) => edge.layer === layer && edge.side === wall).sort((a, b) => b.length - a.length)
       .flatMap((edge) => {
         // Short spans may only have room between the gate and a corner.
         const margin = 1.56 / edge.length;
-        const sites = ladder && margin <= 0.5 ? [...fractions, margin, 0.5, 1 - margin] : fractions;
+        const sites = compact && margin <= 0.5 ? [...fractions, margin, 0.5, 1 - margin] : fractions;
         return sites.map((fraction) => ({ edge, fraction,
           position: [edge.from[0] + (edge.to[0] - edge.from[0]) * fraction,
             edge.from[1] + (edge.to[1] - edge.from[1]) * fraction] as Point }));
@@ -1045,11 +1045,20 @@ function settlementSiege(plan: SettlementPlan): SettlementSiege {
       || addEntry('front', 'gate', 'inner', true);
     addEntry('right', 'ladder', 'inner') || addEntry('left', 'ladder', 'inner') || addEntry('front', 'ladder', 'inner');
   }
-  if (rank > 0) for (const { id: layer } of layers) for (const wall of walls) {
-    if (wallPositions.some((position) => position.wall === wall && (layer === 'inner') === position.id.includes('-inner-'))) continue;
-    for (const { edge, fraction, position } of positions(layer, wall, [0.32, 0.68, 0.44, 0.55])) {
-      if (edge.length * Math.min(fraction, 1 - fraction) < 1.7 || entries.some((entry) => distance(position, entry.position) < 1.95)) continue;
-      if (markStation(edge, position, `wall-${layer === 'inner' ? 'inner-' : ''}${wall}`)) break;
+  // Even a palisade needs accessible fighting platforms. Spread additional
+  // posts along long curtains without putting a stair across a gateway.
+  for (const { id: layer } of layers) for (const wall of walls) {
+    const maximum = layer === 'outer' && rank > 0 ? 2 : 1;
+    const prefix = `wall-${layer === 'inner' ? 'inner-' : ''}${wall}`;
+    let count = wallPositions.filter(({ id }) => id.startsWith(prefix)).length;
+    // On a narrow curtain a single guard can fit between a gate and a corner.
+    const compact = count === 0;
+    for (const { edge, fraction, position } of positions(layer, wall, [0.32, 0.68, 0.44, 0.55, 0.22, 0.78], compact)) {
+      if (count >= maximum) break;
+      if (edge.length * Math.min(fraction, 1 - fraction) < (compact ? 1.55 : 1.7)
+        || entries.some((entry) => distance(position, entry.position) < entry.openingWidth / 2 + (compact ? 1.25 : 1.55))
+        || wallPositions.some((post) => distance(position, post.position) < 5)) continue;
+      if (markStation(edge, position, count ? `${prefix}-2` : prefix)) count++;
     }
   }
   return { entries, wallPositions,

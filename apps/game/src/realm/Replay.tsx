@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
-  atlas, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_TICK_MS, createBattleReplay, NAVAL_CIRCLE_RADIUS, stepBattleReplay,
+  atlas, battleArcherInMelee, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_TICK_MS, createBattleReplay, NAVAL_CIRCLE_RADIUS, stepBattleReplay,
   tacticalSettlementTerrain, tacticalToWorld,
 } from "@crownmere/simulation";
 import type { BattleSide, Point, ReplayCombat } from "@crownmere/simulation";
@@ -9,7 +9,7 @@ import { Board } from "../view/Board";
 import type { BoardMarker } from "../view/Board";
 import { alliedBattleAnnotations, battleFaction, BattleReinforcements, battleSettlementMarkers, battleStructureMarkers } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
-import { battleSiegeSites, battleUnitWallView, siegeSiteMarkers } from "./battleSiege";
+import { battleSiegeSites, battleUnitWallView, siegeSiteMarkers, wallRepulseNotice } from "./battleSiege";
 import { Button, Dialog, factionColor, factionName } from "./ui";
 import "./Replay.css";
 
@@ -52,6 +52,7 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
     faction: unit.faction ?? factionOf(unit.side), color: factionColor(unit.faction ?? factionOf(unit.side)), side: alignment(unit.side),
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
+    closeCombat: combat.state.tick > 0 && battleArcherInMelee(combat.state, unit, terrain),
     figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed, ...battleUnitWallView(combat.state, unit, terrain),
   }));
   markers.push(...battleStructureMarkers(combat.state, location), ...alliedBattleAnnotations(combat.state, location, terrain),
@@ -116,10 +117,12 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
     : `Победа · ${factionName(result.winner === "attacker" ? location.attacker : location.defender)}`;
   const summary = cursor.status === "mismatch" ? "Повтор разошёлся с записью. Показано сохранённое состояние боя."
     : result.reason === "withdrawal" ? "Одна из сторон отступила." : outcome;
+  const repulse = current.kind === "land" && !finished ? wallRepulseNotice(current.state, location.playerSide) : undefined;
   return <Dialog title="Повтор боя" onClose={onClose} wide>
     <div className="battle-replay">
       <div className="battle-replay-summary">
         <span>{location.label}</span>
+        {repulse && <span className="battle-replay-repulse" role="status">{repulse}</span>}
         <time>{formatTick(current.state.tick)} / {formatTick(result.tick)}</time>
       </div>
       <div className="battle-replay-board">

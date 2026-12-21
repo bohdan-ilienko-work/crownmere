@@ -249,7 +249,7 @@ class BoardView {
     this.scene.activeCamera = this.camera;
     const material = this.terrainMaterial = boardMaterial(this.scene);
     this.groundHeight = settlement ? (point) => boardSurfaceHeight(point) + settlementElevation(settlement, point) : boardSurfaceHeight;
-    this.actors = new Actors(this.scene, material, this.groundHeight);
+    this.actors = new Actors(this.scene, material, this.groundHeight, settlement);
     const tactical = mode === 'battle';
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
@@ -637,13 +637,13 @@ class BoardView {
 
   private labelPosition(marker: BoardMarker, labelHeight: number): Point {
     const position = this.actors.positionOf(marker);
-    const ground = marker.kind === 'fleet' ? 0 : this.groundHeight(position);
+    const level = this.actors.elevationOf(marker);
     if (marker.labelAnchor) {
-      const [x, y] = this.pixelAt(position, ground + (marker.elevation ?? 0));
+      const [x, y] = this.pixelAt(position, level);
       return [x, marker.labelAnchor === 'above' ? y - labelHeight - 6 : y - labelHeight / 2];
     }
     const height = marker.kind === 'army' ? 6.5 : marker.kind === 'gate' ? 3.8 : marker.annotation && marker.prominent ? 5 : 0;
-    const point = this.pixelAt(position, ground + height + (marker.elevation ?? 0));
+    const point = this.pixelAt(position, level + height);
     if (marker.kind === 'army' || marker.kind === 'gate') return [point[0], point[1] - 9];
     if (marker.imperial) return [point[0] - Math.min(48, this.width * 17 / this.worldWidth), point[1] + 14];
     return [point[0], point[1] + 8];
@@ -689,14 +689,14 @@ class BoardView {
     for (const marker of this.markers) {
       if (marker.annotation || marker.kind === 'structure' || (marker.kind === 'unit' && marker.strength === 0)) continue;
       const position = this.actors.positionOf(marker);
-      const ground = marker.kind === 'fleet' ? 0 : this.groundHeight(position);
-      const base = this.pixelAt(position, ground + (marker.elevation ?? 0) + (marker.kind === 'unit' ? 0.9 : 0.3));
+      const elevation = this.actors.elevationOf(marker);
+      const base = this.pixelAt(position, elevation + (marker.kind === 'unit' ? 0.9 : 0.3));
       const box = this.placedLabels.get(marker.id);
       const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
       const markerRadius = marker.kind === 'unit' ? 3.7 * scale : marker.kind === 'city' ? 2 * scale : this.mode === 'battle' ? 1.65 * scale : 3.0 * scale;
       const radius = Math.max(14, markerRadius + 3);
       const fromBase = distance(base, pixel);
-      const fromFlag = marker.kind === 'army' ? distance(this.pixelAt(position, ground + 4.8), pixel) : fromBase;
+      const fromFlag = marker.kind === 'army' ? distance(this.pixelAt(position, elevation + 4.8), pixel) : fromBase;
       const score = clickedLabel ? -1 : Math.min(fromBase, fromFlag) / radius;
       if (score <= 1) hits.push({ marker, point: base, score });
     }

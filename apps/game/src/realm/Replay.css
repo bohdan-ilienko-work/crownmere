@@ -24,6 +24,8 @@
   white-space: nowrap;
 }
 
+.battle-replay-repulse { color: #e7c48f; }
+
 .battle-replay-board {
   position: relative;
   height: clamp(125px, 44dvh, 360px);

@@ -51,6 +51,8 @@ function checkKeep(plan: SettlementPlan) {
     }
     const edges = plan.siege!.walls!.filter((wall) => wall.layer === id);
     expect(edges.every((edge) => edge.height === height), cityId).toBe(true);
+    expect(plan.siege!.wallPositions.some((station) => edges.some((edge) => edge.id === station.wallId)),
+      `${cityId} ${id} wall post`).toBe(true);
     for (const station of plan.siege!.wallPositions) {
       if (edges.some((edge) => edge.id === station.wallId)) expect(station.elevation, cityId).toBe(height);
     }
@@ -67,6 +69,17 @@ it('keeps the willow port citadel behind the palisade as the court grows and the
     }
   }
 }, 15_000);
+
+it('fits a compact fighting platform alongside the gate in a tight three-gate court', () => {
+  const plan = planSettlement({ id: 'P35', development: {
+    level: 6, portLevel: 3, uniqueLevel: 3, marketLevel: 3, project: null,
+    districts: { works: 3, barracks: 3, walls: 3, forge: 2, stables: 2, workshop: 2 },
+  } });
+  checkKeep(plan);
+  for (const post of plan.siege!.wallPositions) {
+    expect(settlementObstructs(plan, post.access)).toBe(false);
+  }
+});
 
 it('shrinks a coastal ward when the angled wall grazes the water between terrain samples', () => {
   const plan = planSettlement({ id: 'P17', development: { level: 4, districts: { walls: 1 }, project: null } });
