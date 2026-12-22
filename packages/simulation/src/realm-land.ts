@@ -560,28 +560,29 @@ function placeOpeningSpecialists(encounter: RealmLandEncounter, deployment: Retu
 
   return (['attacker', 'defender'] as const).flatMap((side, index) => {
     const units = battle.units.filter((unit) => unit.side === side);
-    // Small bridge detachments run in the established approach order.
-    if (narrowApproach && units.length <= 10) return units;
-    const infantry = units.filter((unit) => !unit.commander && !openingRole(unit));
-    if (!infantry.length || !units.some(openingRole)) return units;
+    if (!units.some(openingRole)) return units;
+    const compactCrossing = narrowApproach && units.length <= 10;
+    const troops = units.filter(({ commander }) => !commander);
+    const infantry = troops.filter((unit) => !openingRole(unit));
+    const anchors = infantry.length ? infantry : troops;
     const zone = battleDeploymentZone(battle, side);
     const sign = side === 'attacker' ? -1 : 1;
     const depth = (point: Point) => sign * signedDepth(point);
     const ranksForSide = ranks?.[index];
     const deployed = units.map((unit) => ({ ...unit }));
-    const front = Math.min(...infantry.map(({ position }) => depth(position)));
-    const rear = Math.max(...infantry.map(({ position }) => depth(position)));
-    const left = Math.min(...infantry.map(({ position }) => lateral(position)));
-    const right = Math.max(...infantry.map(({ position }) => lateral(position)));
+    const front = Math.min(...anchors.map(({ position }) => depth(position)));
+    const rear = Math.max(...anchors.map(({ position }) => depth(position)));
+    const left = Math.min(...anchors.map(({ position }) => lateral(position)));
+    const right = Math.max(...anchors.map(({ position }) => lateral(position)));
     const center = (left + right) / 2;
     const fitsSpacing = (minimum: number) => units.every(({ position }, i) =>
       units.slice(i + 1).every((other) => distance(position, other.position) >= minimum - EPSILON));
     const spacing = battle.gate ? 12 : fitsSpacing(23) ? 23 : fitsSpacing(18) ? 18 : 14;
-    const groundHeight = infantry.reduce((total, { position }) => total + elevation(position), 0) / infantry.length;
+    const groundHeight = anchors.reduce((total, { position }) => total + elevation(position), 0) / anchors.length;
     const at = (offset: number, back: number) => add(add(meeting, across, offset), approach, sign * back);
     const flankDepth = front + (rear - front) * 0.4;
-    const ballistaDepth = rear + spacing;
-    const ramDepth = battle.gate && side === 'attacker' ? front + spacing : rear + spacing;
+    const ballistaDepth = rear + (infantry.length ? spacing : 0);
+    const ramDepth = !infantry.length ? rear : battle.gate && side === 'attacker' ? front + spacing : rear + spacing;
     const campClear = (point: Point) => (!ranksForSide || signedDepth(point) * ranksForSide.direction >= ranksForSide.minimum - EPSILON)
       && (!camp || !tacticalCampContains(camp, tacticalToWorld(point, field), 4.1));
     const legal = ([x, y]: Point) => x > 0 && y > 0 && x < battle.size[0] && y < battle.size[1]
@@ -600,6 +601,8 @@ function placeOpeningSpecialists(encounter: RealmLandEncounter, deployment: Retu
     for (const unit of specialists) {
       const role = openingRole(unit)!;
       const start = unit.position;
+      // Keep approach order in a small crossing unless a nearby clearing rescues a wooded unit.
+      if (compactCrossing && !terrain.forestAt?.(start)) continue;
       const outside = siege && insideBattleCourt(siege, start);
       const inner = siege && insideBattleCourt(siege, start, 'inner');
       const inCompartment = (point: Point) => !siege || insideBattleCourt(siege, point) === outside
@@ -629,12 +632,13 @@ function placeOpeningSpecialists(encounter: RealmLandEncounter, deployment: Retu
       const choices = targets[role].map((point) => ({ point, cost: score(point) }))
         .filter(({ cost }) => cost < originalScore - EPSILON).sort((a, b) => a.cost - b.cost);
       const available = (point: Point) => deploymentZoneFits(zone, point, 5) && campClear(point)
+        && (!compactCrossing || distance(start, point) <= 16 && openGround(point))
         && deployed.every((other) => other === unit || distance(other.position, point) >= spacing - EPSILON)
         && footprintFits(point, 5, (sample) => legal(sample) && inCompartment(sample));
       const straight = (point: Point) => (!siege || !crossesWall(siege, start, point))
         && directLegal(start, point, (sample) => footprintFits(sample, 2, legal), 2);
       let preferred = choices.find(({ point }) => available(point) && straight(point))?.point;
-      if (role !== 'cavalry' && !openGround(preferred ?? start)) {
+      if (role !== 'cavalry' && !compactCrossing && !openGround(preferred ?? start)) {
         const clear = choices.filter(({ point }) => openGround(point) && available(point));
         routing ??= createBattle(battle);
         const routeTerrain: BattleTerrain = siege ? { costAt: (point) => inCompartment(point) ? terrain.costAt(point) : Infinity } : terrain;
@@ -646,9 +650,9 @@ function placeOpeningSpecialists(encounter: RealmLandEncounter, deployment: Retu
           const pockets: { point: Point; cost: number }[] = [];
           const sample = 2;
           const firstRow = Math.ceil((back - spacing * 3) / sample) * sample;
-          const firstOffset = Math.ceil((left - spacing * 3) / sample) * sample;
+          const firstOffset = Math.ceil((left - spacing * 6) / sample) * sample;
           for (let row = firstRow; row <= back + spacing * 2; row += sample) {
-            for (let offset = firstOffset; offset <= right + spacing * 3; offset += sample) {
+            for (let offset = firstOffset; offset <= right + spacing * 6; offset += sample) {
               const point = at(offset, row);
               if (available(point) && openGround(point)) pockets.push({ point, cost: score(point) });
             }

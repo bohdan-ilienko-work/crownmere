@@ -5,10 +5,10 @@ import { battleDeploymentZone, deploymentZoneFits } from './battle-deployment';
 import { battleReachability, distance, dot, subtract } from './battle-navigation';
 import { footprintFits } from './battle-placement';
 import { findNavalBattlePath, navalTerrain } from './naval';
-import { realmBattleTerrain } from './realm-land';
+import { prepareRealmLandBattle, realmBattleTerrain } from './realm-land';
 import { planTacticalCamp, whiteBraidCampCity } from './tactical-camp';
 import { createTacticalScenario, tacticalScenarioRoster, tacticalScenarios } from './tactical-scenarios';
-import type { BattleSide } from './battle';
+import type { BattleSide, LandUnitKind } from './battle';
 
 const sides: readonly BattleSide[] = ['attacker', 'defender'];
 const bridges = crossings.filter(({ kind }) => kind === 'bridge');
@@ -47,6 +47,9 @@ describe('standalone tactical scenarios', () => {
       const units = [...initial, ...waves.flatMap((wave) => wave.units)];
       const terrain = realmBattleTerrain(encounter);
       for (const unit of units) expect(Number.isFinite(terrain.costAt(unit.position)), unit.id).toBe(true);
+      for (const engine of initial.filter(({ kind }) => kind === 'BAL' || kind === 'RAM' || kind === 'S')) {
+        expect(footprintFits(engine.position, 5, (point) => !terrain.forestAt?.(point)), engine.id).toBe(true);
+      }
       const counts = (units: typeof initial, role: BattleSide) => {
         const result: Record<string, number> = {};
         for (const unit of units.filter(({ side }) => side === role)) {
@@ -136,6 +139,44 @@ describe('standalone tactical scenarios', () => {
         }
       }
     }
+  });
+
+  it.each([
+    ['lone artillery', ['BAL']],
+    ['mounted detachment', ['R', 'RS', 'RW']],
+    ['siege train', ['S', 'RAM', 'BAL']],
+  ] as readonly [string, readonly LandUnitKind[]][])('finds clear campaign positions for a %s', (_, kinds) => {
+    const state = createTacticalScenario('submontane-charge')!;
+    if (state.pending?.kind !== 'land') throw new Error('Expected land battle.');
+    const source = state.armies.find(({ id }) => id === state.pending!.attackerId)!;
+    const defender = state.armies.find(({ id }) => id === state.pending!.defenderId)!;
+    const army = { ...source, units: kinds.map((kind, index) => ({ id: `specialist-${index}`, kind, strength: 100 })) };
+    const encounter = prepareRealmLandBattle(state, 'specialist-campaign', army, 'field', defender)!;
+    const terrain = realmBattleTerrain(encounter);
+    const zone = battleDeploymentZone(encounter.battle, 'attacker');
+    const specialists = encounter.battle.units.filter(({ side, commander }) => side === 'attacker' && !commander);
+    expect(specialists).toHaveLength(kinds.length);
+    for (const unit of specialists) {
+      expect(deploymentZoneFits(zone, unit.position, 4), unit.id).toBe(true);
+      expect(footprintFits(unit.position, 5, (point) =>
+        Number.isFinite(terrain.costAt(point)) && !terrain.forestAt?.(point)), unit.id).toBe(true);
+    }
+  });
+
+  it('finds a nearby clearing for a wooded bridge detachment within its approach', () => {
+    const state = createTacticalScenario('rice-bridge', 'attacker')!;
+    if (state.pending?.kind !== 'land') throw new Error('Expected land battle.');
+    const source = state.armies.find(({ id }) => id === state.pending!.attackerId)!;
+    const defender = state.armies.find(({ id }) => id === state.pending!.defenderId)!;
+    const kinds: LandUnitKind[] = ['R', 'RS', 'RW'];
+    const army = { ...source, units: kinds.map((kind, index) => ({ id: `bridge-${index}`, kind, strength: 100 })) };
+    const encounter = prepareRealmLandBattle(state, 'small-bridge-campaign', army, 'field', defender)!;
+    const terrain = realmBattleTerrain(encounter);
+    const battle = createBattle(encounter.battle);
+    const scout = battle.units.find(({ id }) => id === 'bridge-2')!;
+    const reachable = battleReachability(battle, battle.spec.meeting!, terrain);
+    expect(footprintFits(scout.position, 5, (point) => !terrain.forestAt?.(point))).toBe(true);
+    expect(reachable(scout.position)).toBe(true);
   });
 
   it('provides a fresh isolated instance on repeat or faction change', () => {
