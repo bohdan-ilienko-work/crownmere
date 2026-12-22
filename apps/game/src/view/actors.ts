@@ -3,7 +3,7 @@ import type { StandardMaterial } from '@babylonjs/core/Materials/standardMateria
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { BATTLE_COMMANDER_GUARD, LAND_UNITS, battleUnitCombatKind, settlementElevation, tacticalCampContains, tacticalCampObstructs,
+import { BATTLE_COMMANDER_GUARD, LAND_UNITS, battleUnitCombatKind, crossings, settlementElevation, tacticalCampContains, tacticalCampObstructs,
   type LandUnitKind, type Point, type SettlementPlan, type TacticalCampPlan } from '@crownmere/simulation';
 import { Surface, distance, joinRing, offset, tint } from './geometry';
 import { boardSurfaceHeight } from './terrain';
@@ -35,9 +35,11 @@ export interface BoardMarker {
   observedMarchMs?: number;
   unitType?: string;
   formation?: 'line' | 'column';
+  spacing?: 'close' | 'loose';
   pace?: 'walk' | 'run';
   dismounted?: boolean;
   closeCombat?: boolean;
+  meleeTargetId?: string;
   figures?: number;
   commander?: boolean;
   routed?: boolean;
@@ -226,15 +228,20 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
       standard(surface, color, 0.7, marker.faction);
     }
   } else {
-    const expanded = figureCapacity(marker) >= 40;
-    const sides = side === 'enemy' ? expanded ? 8 : 4 : 16;
-    const perimeter = ring(0.94, sides);
     if (!atWall(marker)) {
-      surface.polygon(perimeter, 0.14, tint(color, 0.51));
-      surface.ribbon(joinRing(perimeter), selected ? 0.115 : 0.096, 0.18,
-        selected ? ivory : marker.routed ? '#AB806E' : color);
+      if (selected) {
+        const perimeter = joinRing(ring(1.04, 20));
+        surface.ribbon(perimeter, 0.072, 0.16, '#4D4634');
+        surface.ribbon(perimeter, 0.044, 0.19, ivory);
+      } else {
+        const shade = marker.routed ? '#AB806E' : tint(color, 0.84);
+        for (let side = 0; side < 4; side += 1) {
+          const arc = ring(1.04, 24, (side * 6 + 2) * Math.PI / 12).slice(0, 3);
+          surface.ribbon(arc, 0.058, 0.18, shade);
+        }
+      }
     } else if (selected && !marker.climbing) {
-      surface.ribbon(joinRing(perimeter), 0.095, 0.06, ivory);
+      surface.ribbon(joinRing(ring(0.94, 16)), 0.095, 0.06, ivory);
     }
     if (marker.commander && !marker.routed) standard(surface, ivory, 0.37, marker.faction);
   }
@@ -347,7 +354,10 @@ interface Actor {
   lastPose?: readonly (number | boolean)[];
   travel?: { points: readonly Point[]; offset: readonly number[]; total: number; elapsed: number; duration: number; startedAt?: number };
   capacity: number;
+  soldiers?: readonly SoldierVariation[];
   groundRanks?: FormationRanks;
+  previousRanks?: FormationRanks;
+  rankBlend: number;
   passageRanks?: Map<number, FormationRanks>;
   passageId?: string;
   wallRanks?: FormationRanks;
@@ -357,7 +367,29 @@ interface Actor {
   heading: number;
   phase: number;
   spacing: number;
+  contact?: GroundContact;
   visualKey: string;
+}
+
+interface SoldierVariation {
+  lateral: number;
+  inward: number;
+  phase: number;
+  cadence: number;
+}
+
+interface GroundContact {
+  x: number;
+  y: number;
+  gap: number;
+  blend: number;
+}
+
+interface ContactFront extends GroundContact {
+  edge: number;
+  shift: number;
+  halfWidth: number;
+  activeDepth: number;
 }
 
 interface FormationRanks {
@@ -381,14 +413,24 @@ interface VisibleFormation {
   passage?: { ranks: FormationRanks; amount: number; heading: number; shift: Point };
 }
 
-interface WallPassage {
+interface FormationPassage {
   id: string;
   center: Point;
   tangent: Point;
   normal: Point;
   halfWidth: number;
+  halfRun?: number;
   strength: number;
 }
+
+const bridgePassages = crossings.flatMap(({ kind, center, centerline: [from, to], width }, index): FormationPassage[] => {
+  if (kind !== 'bridge') return [];
+  const length = distance(from, to);
+  if (!length) return [];
+  const normal: Point = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+  return [{ id: `bridge/${index}`, center, normal, tangent: [-normal[1], normal[0]], halfWidth: width / 2,
+    halfRun: length / 2, strength: 0 }];
+});
 
 function figureCapacity(marker: BoardMarker) {
   if (marker.kind !== 'unit') return 0;
@@ -407,20 +449,44 @@ function rankSpacing(marker: BoardMarker, capacity: number) {
   return { files: 5, gap: 0.94, rankGap: 0.79, scale: 1 };
 }
 
-function formationRanks(marker: BoardMarker, capacity: number, maxFiles = Infinity): FormationRanks {
+function soldierVariations(id: string, count: number): SoldierVariation[] {
+  let seed = 2166136261;
+  for (let index = 0; index < id.length; index += 1) seed = Math.imul(seed ^ id.charCodeAt(index), 16777619);
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+    return (seed >>> 0) / 4294967296;
+  };
+  return Array.from({ length: count }, () => ({ lateral: next() - 0.5, inward: next() - 0.5,
+    phase: next() * Math.PI * 2, cadence: 0.88 + next() * 0.25 }));
+}
+
+function formationRanks(marker: BoardMarker, capacity: number, soldiers: readonly SoldierVariation[], maxFiles = Infinity): FormationRanks {
   const { files: preferredFiles, gap, rankGap, scale } = rankSpacing(marker, capacity);
+  const constrained = Number.isFinite(maxFiles);
   const files = Math.min(preferredFiles, marker.formation === 'column' ? Math.min(4, Math.ceil(preferredFiles / 2)) : Infinity, maxFiles);
+  const loose = !constrained && marker.spacing === 'loose';
+  const equipment = marker.unitType === 'RAM' || marker.unitType === 'BAL' || marker.unitType === 'S';
+  const openGround = !constrained && !equipment;
+  const lateralGap = gap * (openGround ? 1.68 : 1) * (loose ? 1.32 : 1);
+  const depthGap = rankGap * (openGround ? 1.65 : 1) * (loose ? 1.34 : 1);
   const rows = Math.max(1, Math.ceil(capacity / files));
   const width = Math.floor(capacity / rows);
   const remainder = capacity % rows;
   const offsets: Point[] = [];
   for (let row = 0; row < rows; row += 1) {
     const count = width + (row < remainder ? 1 : 0);
-    const positionInRow = Array.from({ length: count }, (_, index) => (index - (count - 1) / 2) * gap);
+    const positionInRow = Array.from({ length: count }, (_, index) => (index - (count - 1) / 2) * lateralGap);
     // Survivors in an incomplete rank remain centered as strength falls.
     positionInRow.sort((a, b) => Math.abs(a) - Math.abs(b));
-    const depth = (row - (rows - 1) / 2) * rankGap;
-    for (const column of positionInRow) offsets.push([column, depth]);
+    const depth = (row - (rows - 1) / 2) * depthGap;
+    const drift = loose ? Math.sin(row * 1.71 + (soldiers[0]?.phase ?? 0)) * lateralGap * 0.27 : 0;
+    for (const column of positionInRow) {
+      const { lateral, inward } = soldiers[offsets.length];
+      const stagger = constrained ? 0 : loose ? 0.54 : 0.15;
+      // Spread ranks follow a shallow, uneven arc instead of a scaled rectangle.
+      const bow = loose ? (column / Math.max(lateralGap, count * lateralGap * 0.5)) ** 2 * depthGap * 0.32 : 0;
+      offsets.push([column + drift + lateral * lateralGap * stagger, depth + bow + inward * depthGap * stagger]);
+    }
   }
   return { offsets, extents: rankExtents(offsets), scale };
 }
@@ -458,9 +524,9 @@ function modelsExtent(kind?: string): Point {
   return [kind === 'L' || kind === 'H' ? 0.79 : 0.67, 0.55];
 }
 
-function formationPassage(actor: Actor, passages: readonly WallPassage[], ranks: FormationRanks, count: number,
+function formationPassage(actor: Actor, passages: readonly FormationPassage[], ranks: FormationRanks, count: number,
   figureAcross: number, figureInward: number): VisibleFormation['passage'] {
-  if (count < 2 || !actor.marker.moving && !actor.passageId) return undefined;
+  if (count < 2) return undefined;
   const { marker, point, heading, capacity } = actor;
   const [across] = ranks.extents[count - 1];
   const [x, y] = point;
@@ -470,16 +536,18 @@ function formationPassage(actor: Actor, passages: readonly WallPassage[], ranks:
   const { gap } = rankSpacing(marker, capacity);
   let best: VisibleFormation['passage'];
   let current: string | undefined;
-  for (const { id, center: [cx, cy], tangent: [tx, ty], normal: [nx, ny], halfWidth } of passages) {
+  for (const { id, center: [cx, cy], tangent: [tx, ty], normal: [nx, ny], halfWidth, halfRun = 0 } of passages) {
     const dx = x - cx;
     const dy = y - cy;
-    if (Math.abs(dx) > 13 || Math.abs(dy) > 13) continue;
+    if (Math.abs(dx) > 13 + halfRun || Math.abs(dy) > 13 + halfRun) continue;
     const direction = nx * forwardX + ny * forwardY;
     const along = dx * tx + dy * ty;
     const depth = dx * nx + dy * ny;
+    const onDeck = halfRun > 0 && Math.abs(depth) <= halfRun && Math.abs(along) <= halfWidth;
+    if (!marker.moving && actor.passageId !== id && !onDeck) continue;
     const aperture = halfWidth - 0.18 - figureAcross * ranks.scale;
-    if (aperture >= across || Math.abs(along) > halfWidth + 1.15) continue;
-    if (actor.passageId !== id) {
+    if ((!onDeck && aperture >= across) || Math.abs(along) > halfWidth + 1.15) continue;
+    if (!onDeck && actor.passageId !== id) {
       if (Math.abs(direction) < 0.42) continue;
       const crossing = along - depth * (tx * forwardX + ty * forwardY) / direction;
       if (Math.abs(crossing) > halfWidth + 0.05) continue;
@@ -488,11 +556,11 @@ function formationPassage(actor: Actor, passages: readonly WallPassage[], ranks:
     actor.passageRanks ??= new Map();
     let narrowed = actor.passageRanks.get(files);
     if (!narrowed) {
-      narrowed = formationRanks(marker, capacity, files);
+      narrowed = formationRanks(marker, capacity, actor.soldiers ?? [], files);
       actor.passageRanks.set(files, narrowed);
     }
     const [narrowWidth, narrowDepth] = narrowed.extents[count - 1];
-    const clearDepth = narrowDepth + figureInward * ranks.scale + 0.35;
+    const clearDepth = halfRun + narrowDepth + figureInward * ranks.scale + 0.35;
     const blend = Math.max(0, Math.min(1, (clearDepth + 2.4 - Math.abs(depth)) / 2.4));
     const amount = blend * blend * (3 - 2 * blend);
     if (amount <= (best?.amount ?? 0)) continue;
@@ -508,7 +576,7 @@ function formationPassage(actor: Actor, passages: readonly WallPassage[], ranks:
   return best;
 }
 
-function formationFor(actor: Actor, elevation: number, passages: readonly WallPassage[]): VisibleFormation | undefined {
+function formationFor(actor: Actor, elevation: number, passages: readonly FormationPassage[]): VisibleFormation | undefined {
   const { marker, point, heading, capacity } = actor;
   const wall = atWall(marker);
   const ranks = wall ? actor.wallRanks : actor.groundRanks;
@@ -525,6 +593,10 @@ function formationFor(actor: Actor, elevation: number, passages: readonly WallPa
     const [width, depth] = passage.ranks.extents[count - 1];
     across += (width - across) * passage.amount;
     inward += (depth - inward) * passage.amount;
+  } else if (!wall && actor.previousRanks) {
+    const [width, depth] = actor.previousRanks.extents[count - 1];
+    across = width + (across - width) * actor.rankBlend;
+    inward = depth + (inward - depth) * actor.rankBlend;
   }
   return { ranks, count, width: across + figureWidth, depth: inward + figureDepth, figureWidth, figureDepth,
     compression: 1, point, elevation, cos: Math.cos(axis), sin: Math.sin(axis), passage };
@@ -535,7 +607,8 @@ function compressionAt(left: VisibleFormation, right: VisibleFormation) {
   const y = right.point[1] - left.point[1];
   if (Math.abs(x) > 12 || Math.abs(y) > 12 || Math.abs(left.elevation - right.elevation) > 1.7) return 1;
   const separation = Math.hypot(x, y);
-  if (separation < 0.03) return 0.72;
+  const minimum = 0.94;
+  if (separation < 0.03) return minimum;
   const projection = ({ width, depth, figureWidth, figureDepth, cos, sin }: VisibleFormation) => {
     const across = Math.abs(x * cos + y * sin) / separation;
     const inward = Math.abs(y * cos - x * sin) / separation;
@@ -545,7 +618,44 @@ function compressionAt(left: VisibleFormation, right: VisibleFormation) {
   const b = projection(right);
   const room = separation - 0.08 - a.figure - b.figure;
   const span = a.full + b.full - a.figure - b.figure;
-  return Math.max(0.72, Math.min(1, room / Math.max(0.01, span)));
+  return Math.max(minimum, Math.min(1, room / Math.max(0.01, span)));
+}
+
+function updateGroundContact(actor: Actor, target: Actor | undefined, delta: number, paused: boolean): GroundContact | undefined {
+  const previous = actor.contact;
+  const step = paused || !delta ? 1 : Math.min(1, delta * (target ? 5 : 3.8));
+  if (!target) {
+    if (!previous || previous.blend <= 0.015 || step === 1) return actor.contact = undefined;
+    previous.blend *= 1 - step;
+    return previous;
+  }
+  const dx = target.point[0] - actor.point[0];
+  const dy = target.point[1] - actor.point[1];
+  const gap = Math.hypot(dx, dy);
+  const x = gap > 0.03 ? dx / gap : Math.sin(actor.heading);
+  const y = gap > 0.03 ? dy / gap : -Math.cos(actor.heading);
+  const existing = previous?.blend ?? 0;
+  return actor.contact = { x, y, gap, blend: existing >= 0.99 ? 1 : existing + (1 - existing) * step };
+}
+
+function contactFront(contact: GroundContact, layout: VisibleFormation, foe: VisibleFormation | undefined,
+  cos: number, sin: number, spacing: number): ContactFront {
+  const across = contact.x * cos + contact.y * sin;
+  const inward = contact.y * cos - contact.x * sin;
+  let front = -Infinity;
+  let back = Infinity;
+  for (let index = 0; index < layout.count; index += 1) {
+    const [column, row] = layout.ranks.offsets[index];
+    const reach = (column * across + row * inward) * spacing;
+    front = Math.max(front, reach);
+    back = Math.min(back, reach);
+  }
+  const edge = contact.gap * 0.5 - Math.max(0.63, layout.figureDepth * 0.78 + 0.22);
+  const shift = Math.min(0.66, edge - front);
+  const halfWidth = foe ? Math.max(0.65, (foe.width * Math.abs(contact.y * foe.cos - contact.x * foe.sin)
+    + foe.depth * Math.abs(contact.y * foe.sin + contact.x * foe.cos)) * 0.77) : Math.max(1.1, layout.width);
+  // Translate intact ranks apart when their tactical centers overlap, leaving space for the fighting line.
+  return { ...contact, edge: front, shift, halfWidth, activeDepth: Math.min(1.38, Math.max(0.72, (front - back) * 0.33)) };
 }
 
 function campCompression(camp: TacticalCampPlan, { point, width, depth, cos, sin, compression }: VisibleFormation) {
@@ -591,11 +701,12 @@ export function markerPoint(marker: BoardMarker): Point {
 function makeActor(marker: BoardMarker, scene: Scene, material: StandardMaterial): Actor {
   const actor: Actor = {
     marker, point: markerPoint(marker), badge: badge(marker, scene, material),
-    heading: marker.heading ?? 0, phase: 0, spacing: 1, capacity: 0, visualKey: glyphKey(marker),
+    heading: marker.heading ?? 0, phase: 0, spacing: 1, rankBlend: 1, capacity: 0, visualKey: glyphKey(marker),
   };
   if (marker.kind === 'unit') {
     actor.capacity = figureCapacity(marker);
-    actor.groundRanks = formationRanks(marker, actor.capacity);
+    actor.soldiers = soldierVariations(marker.id, actor.capacity);
+    actor.groundRanks = formationRanks(marker, actor.capacity, actor.soldiers);
     actor.model = actor.distantModel = model(marker, scene, material, false);
     actor.matrices = new Float32Array(actor.capacity * 16);
     actor.model.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);
@@ -665,8 +776,10 @@ export class Actors {
   private items = new Map<string, Actor>();
   private readonly posts: ReadonlyMap<string, WallFooting>;
   private readonly standingGround: (point: Point) => number;
-  private readonly wallPassages: readonly WallPassage[];
-  private openPassages: readonly WallPassage[] = [];
+  private readonly wallPassages: readonly FormationPassage[];
+  private readonly gatePassages: readonly FormationPassage[];
+  private openWalls: readonly FormationPassage[] = [];
+  private openGates: readonly FormationPassage[] = [];
   private inFight = new Map<string, string>();
   private route?: Mesh;
   private routeKey?: string;
@@ -681,7 +794,7 @@ export class Actors {
     private readonly camp?: TacticalCampPlan) {
     this.posts = wallFootings(settlement);
     this.standingGround = settlement ? (point) => settlementElevation(settlement, point) : heightAt;
-    this.wallPassages = settlement?.siege?.sections?.flatMap(({ id, from, to, strength }): WallPassage[] => {
+    this.wallPassages = settlement?.siege?.sections?.flatMap(({ id, from, to, strength }): FormationPassage[] => {
       const dx = to[0] - from[0];
       const dy = to[1] - from[1];
       const length = Math.hypot(dx, dy);
@@ -690,10 +803,16 @@ export class Actors {
         tangent: [dx / length, dy / length], normal: [-dy / length, dx / length], halfWidth: length / 2,
       }] : [];
     }) ?? [];
+    this.gatePassages = settlement?.siege?.entries.flatMap(({ id, kind, position, outside, inside, openingWidth }): FormationPassage[] => {
+      const length = distance(outside, inside);
+      if (kind !== 'gate' || !length || !openingWidth) return [];
+      const normal: Point = [(inside[0] - outside[0]) / length, (inside[1] - outside[1]) / length];
+      return [{ id, center: position, normal, tangent: [-normal[1], normal[0]], halfWidth: openingWidth / 2, strength: 0 }];
+    }) ?? [];
   }
 
   setWallSectionStrengths(strengths?: Readonly<Record<string, number>>) {
-    if (this.wallPassages.length) this.openPassages = this.wallPassages.filter(({ id, strength }) => (strengths?.[id] ?? strength) <= 0);
+    if (this.wallPassages.length) this.openWalls = this.wallPassages.filter(({ id, strength }) => (strengths?.[id] ?? strength) <= 0);
   }
 
   positionOf(marker: BoardMarker) {
@@ -717,7 +836,20 @@ export class Actors {
     });
   }
 
+  figureCasualtyPose(id: string, index: number): { point: Point; height: number; yaw: number; scale: number } | undefined {
+    const actor = this.items.get(id);
+    if (!actor?.matrices || !actor.lastPose || !actor.model?.isEnabled() || index < 0 || index >= actor.model.thinInstanceCount) return;
+    const matrix = actor.matrices;
+    const start = index * 16;
+    return { point: [matrix[start + 12], -matrix[start + 14]], height: matrix[start + 13],
+      yaw: Math.atan2(matrix[start + 8], matrix[start + 10]), scale: Math.hypot(matrix[start], matrix[start + 1], matrix[start + 2]) };
+  }
+
   setMarkers(markers: readonly BoardMarker[]) {
+    if (this.gatePassages.length) {
+      const opened = new Set(markers.filter(({ gateId, strength }) => gateId && strength === 0).map(({ gateId }) => gateId));
+      this.openGates = this.gatePassages.filter(({ id }) => opened.has(id));
+    }
     const liveIds = new Set(markers.map(({ id }) => id));
     const ladders = new Map(markers.flatMap((marker) => marker.ladder ? [[marker.id, marker] as const] : []));
     this.inFight = new Map(markers.flatMap(({ id, climbingContestedBy }) =>
@@ -762,8 +894,10 @@ export class Actors {
         actor.model.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);
         actor.lastPose = undefined;
       }
-      if (actor.model && (mountChanged || actor.marker.formation !== marker.formation)) {
-        actor.groundRanks = formationRanks(marker, actor.capacity);
+      if (actor.soldiers && (mountChanged || actor.marker.formation !== marker.formation || actor.marker.spacing !== marker.spacing)) {
+        actor.previousRanks = mountChanged ? undefined : actor.groundRanks;
+        actor.rankBlend = actor.previousRanks ? 0 : 1;
+        actor.groundRanks = formationRanks(marker, actor.capacity, actor.soldiers);
         actor.passageRanks = undefined;
         actor.lastPose = undefined;
       }
@@ -875,17 +1009,23 @@ export class Actors {
 
   frame(delta: number, paused: boolean, inView: (point: Point) => boolean, pixels: number) {
     let needsAnimation = false;
+    const passages = [...this.openWalls, ...this.openGates, ...bridgePassages];
     const formations = new Map<Actor, VisibleFormation>();
     for (const actor of this.items.values()) {
       if (!actor.model) continue;
-      const formation = formationFor(actor, this.heightAt(actor.point) + (actor.marker.elevation ?? 0), this.openPassages);
+      if (actor.previousRanks) {
+        actor.rankBlend = paused || !delta ? 1 : Math.min(1, actor.rankBlend + delta * 3.5);
+        if (actor.rankBlend >= 1) actor.previousRanks = undefined;
+      }
+      const formation = formationFor(actor, this.heightAt(actor.point) + (actor.marker.elevation ?? 0), passages);
       if (formation) formations.set(actor, formation);
     }
-    const deployed = [...formations.values()];
+    const deployed = [...formations];
     for (let index = 0; index < deployed.length; index += 1) {
-      const left = deployed[index];
+      const [leftActor, left] = deployed[index];
       for (let other = index + 1; other < deployed.length; other += 1) {
-        const right = deployed[other];
+        const [rightActor, right] = deployed[other];
+        if (leftActor.marker.meleeTargetId || rightActor.marker.meleeTargetId) continue;
         const compression = compressionAt(left, right);
         left.compression = Math.min(left.compression, compression);
         right.compression = Math.min(right.compression, compression);
@@ -895,6 +1035,7 @@ export class Actors {
       const { marker, badge, matrices, wake } = actor;
       const layout = formations.get(actor);
       const passage = layout?.passage;
+      const heavyEngine = marker.unitType === 'RAM' || marker.unitType === 'BAL' || marker.unitType === 'S';
       const point = markerPoint(marker);
       const opponent = this.inFight.get(marker.id);
       const opponentCrest = opponent ? this.items.get(opponent)?.climb?.crest : undefined;
@@ -909,13 +1050,20 @@ export class Actors {
       const turn = Math.atan2(Math.sin(heading - actor.heading), Math.cos(heading - actor.heading));
       actor.heading += turn * blend;
       const elevated = atWall(marker);
+      const target = marker.meleeTargetId ? this.items.get(marker.meleeTargetId) : undefined;
+      const contact = layout && !elevated && !passage && !heavyEngine && !marker.routed
+        ? updateGroundContact(actor, target && !atWall(target.marker) && (target.marker.strength ?? 100) > 0 ? target : undefined, delta, paused)
+        : (actor.contact = undefined);
       const supportingHeight = elevated && !marker.climbing ? this.standingGround : this.heightAt;
       const crest = marker.elevation ?? actor.post?.station.elevation ?? 0;
       const elevation = marker.kind === 'fleet' ? 0 : supportingHeight(actor.point) + crest;
       let settling = false;
       let spacing = 1;
+      let front: ContactFront | undefined;
       const formationHeading = elevated ? actor.climb?.heading ?? actor.post?.heading ?? marker.wallHeading ?? actor.heading
         : passage?.heading ?? actor.heading;
+      const cos = Math.cos(formationHeading);
+      const sin = Math.sin(formationHeading);
       const path = actor.climb;
       if (path) {
         const progress = unitInterval(marker.climbingProgress ?? (path.height ? crest / path.height : 0));
@@ -944,11 +1092,19 @@ export class Actors {
       }
       if (layout) {
         if (this.camp && !elevated) layout.compression = campCompression(this.camp, layout);
-        const target = elevated ? 1 : layout.compression;
-        const change = target - actor.spacing;
-        actor.spacing = paused || !delta || Math.abs(change) < 0.008 ? target : actor.spacing + change * Math.min(1, delta * 9);
+        const compression = elevated ? 1 : layout.compression;
+        const change = compression - actor.spacing;
+        actor.spacing = paused || !delta || Math.abs(change) < 0.008 ? compression : actor.spacing + change * Math.min(1, delta * 9);
         spacing = elevated ? 1 : actor.spacing;
-        settling = !paused && !elevated && Math.abs(spacing - target) >= 0.008;
+        settling = !paused && !elevated && Math.abs(spacing - compression) >= 0.008;
+        if (contact) {
+          front = contactFront(contact, layout, target ? formations.get(target) : undefined, cos, sin, spacing);
+          const retreat = Math.min(0, front.shift) * front.blend;
+          const center: Point = [actor.point[0] + front.x * retreat, actor.point[1] + front.y * retreat];
+          actor.displayPoint = center;
+          actor.displayElevation = this.heightAt(center);
+          badge.position.set(center[0], actor.displayElevation, -center[1]);
+        }
         if (passage) {
           badge.position.x += passage.shift[0];
           badge.position.z -= passage.shift[1];
@@ -959,9 +1115,9 @@ export class Actors {
         badge.scaling.z = elevated ? 0.26 : layout.figureDepth + (layout.depth - layout.figureDepth) * spacing;
       }
       const alive = (marker.strength ?? 100) > 0 || (!actor.model && !wake);
-      const visible = alive && ((!actor.model && !wake) || inView(actor.point));
+      const visible = alive && ((!actor.model && !wake) || inView(actor.displayPoint ?? actor.point));
       badge.setEnabled(visible);
-      needsAnimation ||= ((moving || fighting || settling) && visible) || !!actor.travel;
+      needsAnimation ||= ((moving || fighting || settling || !paused && (!!contact || !!actor.previousRanks)) && visible) || !!actor.travel;
       if (wake) {
         const strength = actor.wakeStrength ?? 0;
         actor.wakeStrength = paused ? strength : moving ? Math.min(0.82, strength + delta * 5) : Math.max(0, strength - delta * 2.9);
@@ -977,38 +1133,54 @@ export class Actors {
       const model = actor.model;
       if (!model || !matrices) continue;
       const walking = marker.pace === 'walk';
-      if (moving || fighting) actor.phase += delta * (walking && !engaged ? 8 : 12);
+      if (moving || fighting || contact && !paused) actor.phase += delta * (walking && !engaged && !contact ? 8 : 12);
       model.setEnabled(visible);
       if (!visible || !layout) continue;
       const { ranks, count } = layout;
       const pose = [actor.point[0], actor.point[1], actor.heading, actor.phase, count, moving, elevation, formationHeading, elevated,
         !!marker.climbing, actor.visualClimb ?? -1, engaged, !!marker.climbingRepelled, spacing, !!opponent, dagger, walking,
-        passage?.amount ?? 0, passage?.shift[0] ?? 0, passage?.shift[1] ?? 0, layout.width, layout.depth];
+        passage?.amount ?? 0, passage?.shift[0] ?? 0, passage?.shift[1] ?? 0, layout.width, layout.depth, actor.rankBlend,
+        front?.x ?? 0, front?.y ?? 0, front?.shift ?? 0, front?.blend ?? 0];
       if (actor.lastPose?.every((value, index) => value === pose[index])) continue;
       actor.lastPose = pose;
-      const heavyEngine = marker.unitType === 'RAM' || marker.unitType === 'BAL';
-      const cos = Math.cos(formationHeading);
-      const sin = Math.sin(formationHeading);
-      // Formations close their ranks in a crowd, but the figures themselves keep their size.
+      const marching = moving && !front;
+      const loose = marker.spacing === 'loose';
+      // The formation footprint can change without altering the figures' size.
       const modelScale = ranks.scale;
       this.scale.setAll(modelScale);
-      const x = actor.point[0] + (passage?.shift[0] ?? 0);
-      const y = actor.point[1] + (passage?.shift[1] ?? 0);
+      const [originX, originY] = front ? actor.displayPoint ?? actor.point : actor.point;
+      const x = originX + (passage?.shift[0] ?? 0);
+      const y = originY + (passage?.shift[1] ?? 0);
       const fightColumn = opponentCrest ? (opponentCrest[0] - x) * cos + (opponentCrest[1] - y) * sin : 0;
       for (let index = 0; index < count; index += 1) {
+        const soldier = actor.soldiers?.[index];
+        const rhythm = actor.phase * (soldier?.cadence ?? 1) + (soldier?.phase ?? index * 2.39);
         let [column, row] = marker.climbing ? [0, (index - (count - 1) / 2) * 0.23] : ranks.offsets[index];
         if (passage) {
           const [nextColumn, nextRow] = passage.ranks.offsets[index];
           column += (nextColumn - column) * passage.amount;
           row += (nextRow - row) * passage.amount;
+        } else if (!elevated && actor.previousRanks) {
+          const [oldColumn, oldRow] = actor.previousRanks.offsets[index];
+          column = oldColumn + (column - oldColumn) * actor.rankBlend;
+          row = oldRow + (row - oldRow) * actor.rankBlend;
         }
-        const wave = Math.sin(actor.phase + index * 2.39);
+        const wave = Math.sin(rhythm);
+        const softStep = Math.sin(rhythm * 0.48 + index * 0.11);
+        if (marching && !elevated && !passage && !heavyEngine) {
+          column += softStep * (loose ? 0.14 : 0.048);
+          row += wave * (loose ? 0.15 : 0.067);
+        }
         let figure: Point = [x + (column * cos - row * sin) * spacing, y + (column * sin + row * cos) * spacing];
-        let yaw = elevated ? formationHeading : actor.heading;
-        let pitch = moving ? wave * (heavyEngine ? 0.035 : 0.09) : 0.02;
+        let yaw = elevated || passage ? formationHeading : actor.heading;
+        let pitch = marching ? wave * (heavyEngine ? 0.035 : 0.09) : 0.02;
         let roll = 0;
-        let base = this.heightAt === boardSurfaceHeight ? elevation : this.heightAt(figure);
-        let lift = 0.18 + (moving ? Math.abs(wave) * (heavyEngine ? 0.035 : walking ? 0.08 : 0.14) : 0);
+        let base = this.heightAt === boardSurfaceHeight && !passage && !front ? elevation : this.heightAt(figure);
+        let lift = 0.18 + (marching ? Math.abs(wave) * (heavyEngine ? 0.035 : walking ? 0.08 : 0.14) : 0);
+        if (!elevated && !passage && !heavyEngine && soldier) {
+          yaw += soldier.lateral * (loose ? 0.24 : 0.095) + (marching ? softStep * (loose ? 0.11 : 0.045) : 0);
+          if (marching) roll = softStep * (loose ? 0.065 : 0.035);
+        }
         if (elevated) {
           // The figure origin is just below its boots. The boots rest on the real deck.
           lift = 0.01 - 0.055 * modelScale;
@@ -1039,6 +1211,28 @@ export class Actors {
             lift += strike * 0.035;
           } else if (dagger) {
             pitch = 0.09 + (fighting ? wave * 0.055 : 0);
+          }
+        } else if (front && soldier) {
+          const dx = figure[0] - x;
+          const dy = figure[1] - y;
+          const depth = Math.max(0, front.edge - (dx * front.x + dy * front.y));
+          const across = dx * -front.y + dy * front.x;
+          const frontage = front.blend * unitInterval((front.halfWidth + 0.5 - Math.abs(across)) / 0.62);
+          const active = frontage * Math.sqrt(unitInterval(1 - depth / front.activeDepth));
+          if (active > 0) {
+            const cycle = Math.sin(rhythm * 0.58 + soldier.inward * 2.4);
+            const strike = Math.max(0, cycle) ** 3;
+            const recover = Math.max(0, -cycle) ** 2;
+            const forward = active * (Math.max(0, front.shift) + strike * 0.23 - recover * 0.16 + soldier.inward * 0.09);
+            const sidestep = active * (soldier.lateral * 0.18 + softStep * 0.09);
+            figure = [figure[0] + front.x * forward - front.y * sidestep,
+              figure[1] + front.y * forward + front.x * sidestep];
+            const aim = Math.atan2(front.x, -front.y) + soldier.lateral * 0.33 + softStep * 0.16;
+            yaw += Math.atan2(Math.sin(aim - yaw), Math.cos(aim - yaw)) * active;
+            pitch += active * (0.10 + strike * 0.28 - recover * 0.13);
+            roll += active * (softStep * 0.15 + soldier.lateral * strike * 0.22);
+            lift += active * (strike * 0.08 + Math.abs(softStep) * 0.035);
+            base = this.heightAt(figure);
           }
         } else if (dagger) {
           pitch += 0.09 + (fighting ? wave * 0.065 : 0);

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  battleDurationTicks, battleUnitCombatKind, battleUnitFigureLimit, battleUnitIsMounted, configureBattleDeployment, createBattle,
-  issueBattleOrder, stepBattle, withdrawBattleSide,
+  battleDurationTicks, battleUnitCanRemount, battleUnitCombatKind, battleUnitFigureLimit, battleUnitIsMounted, battleUnitSpacing,
+  configureBattleDeployment, createBattle, issueBattleOrder, stepBattle, withdrawBattleSide,
 } from './battle';
-import type { BattleSpec } from './battle';
+import type { BattleSpec, LandUnitKind } from './battle';
 import { createBattleReplay, stepBattleReplay } from './battle-replay';
 import { createNavalBattle, navalBattleDurationTicks, stepNavalBattle } from './naval-battle';
 import type { NavalBattleSpec } from './naval-battle';
@@ -65,6 +65,83 @@ describe('tactical maneuvers', () => {
     while (replay.status === 'running') stepBattleReplay(replay);
     expect(replay.status).toBe('complete');
     expect(replay.state).toEqual(battle);
+  });
+
+  it('cancels opposite mount toggles during pause and preserves movement through dismount, spacing and remount', () => {
+    const battle = createBattle(land);
+    const opening = structuredClone(battle);
+    const rider = battle.units[0];
+    const destination = [400, 50] as const;
+    expect(issueBattleOrder(battle, rider.id, { type: 'move', to: destination }, flat)).toBe(true);
+    expect(issueBattleOrder(battle, rider.id, { type: 'dismount' })).toBe(true);
+    expect(issueBattleOrder(battle, rider.id, { type: 'spacing', spacing: 'loose' })).toBe(true);
+    expect(issueBattleOrder(battle, rider.id, { type: 'remount' }, flat)).toBe(true);
+    expect(battle.pending.map(({ order }) => order.type)).toEqual(['move']);
+    stepBattle(battle, flat, []);
+    expect(battleUnitIsMounted(rider)).toBe(true);
+
+    expect(issueBattleOrder(battle, rider.id, { type: 'dismount' })).toBe(true);
+    expect(issueBattleOrder(battle, rider.id, { type: 'formation', formation: 'column' })).toBe(true);
+    expect(issueBattleOrder(battle, rider.id, { type: 'spacing', spacing: 'loose' })).toBe(true);
+    stepBattle(battle, flat, []);
+    expect(rider).toMatchObject({ destination, formation: 'column', spacing: 'loose' });
+    expect(battleUnitIsMounted(rider)).toBe(false);
+    expect(issueBattleOrder(battle, rider.id, { type: 'remount' }, flat)).toBe(true);
+    expect(issueBattleOrder(battle, rider.id, { type: 'dismount' })).toBe(true);
+    stepBattle(battle, flat, []);
+    expect(battleUnitSpacing(rider)).toBe('loose');
+    expect(issueBattleOrder(battle, rider.id, { type: 'remount' }, flat)).toBe(true);
+    stepBattle(battle, flat, []);
+    expect(battleUnitIsMounted(rider)).toBe(true);
+    expect(rider.spacing).toBeUndefined();
+    expect(rider.destination).toEqual(destination);
+    withdrawBattleSide(battle, 'defender');
+
+    const replay = createBattleReplay({ kind: 'land', state: opening }, { kind: 'land', state: battle }, flat)!;
+    while (replay.status === 'running') stepBattleReplay(replay);
+    expect(replay.status).toBe('complete');
+    expect(replay.state).toEqual(battle);
+  });
+
+  it('limits remounting to formations on the ground outside melee', () => {
+    const battle = createBattle(land);
+    const [rider, opponent] = battle.units;
+    expect(configureBattleDeployment(battle, rider.id, { type: 'dismount' })).toBe(true);
+    rider.wallStationId = 'parapet';
+    expect(battleUnitCanRemount(battle, rider, flat)).toBe(false);
+    expect(issueBattleOrder(battle, rider.id, { type: 'spacing', spacing: 'loose' })).toBe(false);
+    delete rider.wallStationId;
+    opponent.position = [58, 50];
+    expect(battleUnitCanRemount(battle, rider, flat)).toBe(false);
+    expect(issueBattleOrder(battle, rider.id, { type: 'remount' }, flat)).toBe(false);
+    opponent.position = [72, 50];
+    expect(battleUnitCanRemount(battle, rider, flat)).toBe(true);
+  });
+
+  it('trades protection from arrows for weaker melee and less power against cavalry', () => {
+    const duel = (target: LandUnitKind, opponent: LandUnitKind, distance: number, loose: boolean) => {
+      const state = createBattle({
+        ...land, units: [
+          { ...land.units[0], kind: target },
+          { ...land.units[1], kind: opponent, position: [50 + distance, 50] },
+        ],
+      });
+      if (loose) expect(configureBattleDeployment(state, state.units[0].id, { type: 'spacing', spacing: 'loose' })).toBe(true);
+      for (let tick = 0; tick < 40; tick++) stepBattle(state, flat, []);
+      return state.units.map(({ strength }) => 100 - strength);
+    };
+    const [arrowDamageClose] = duel('P', 'B', 30, false);
+    const [arrowDamageLoose] = duel('P', 'B', 30, true);
+    expect(arrowDamageClose).toBeGreaterThan(0);
+    expect(arrowDamageLoose).toBe(Math.floor(arrowDamageClose * 0.7));
+
+    const [, swordDamageClose] = duel('L', 'L', 9, false);
+    const [, swordDamageLoose] = duel('L', 'L', 9, true);
+    expect(swordDamageLoose).toBeLessThan(swordDamageClose);
+
+    const [, cavalryDamageClose] = duel('P', 'R', 9, false);
+    const [, cavalryDamageLoose] = duel('P', 'R', 9, true);
+    expect(cavalryDamageClose - cavalryDamageLoose).toBeGreaterThan(swordDamageClose - swordDamageLoose);
   });
 
   it('ends new land and sea battles at ten minutes and retains the original clock for saved openings', () => {

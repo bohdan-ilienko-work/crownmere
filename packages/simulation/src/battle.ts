@@ -6,6 +6,8 @@ import { battleDeploymentZone, deploymentZoneFits } from './battle-deployment'
 import type { SettlementPlan } from './settlement-plan'
 import type { RealmCityDamage } from './realm-tax'
 import { unitExperience } from './unit-experience'
+import { recordBattleLoss } from './battle-fallen'
+import type { BattleFallenBatch } from './battle-fallen'
 
 export const BATTLE_TICK_MS = 50
 const TICKS_PER_SECOND = 1000 / BATTLE_TICK_MS
@@ -90,6 +92,15 @@ export function battleUnitPace(unit: Pick<BattleUnit, 'pace'>): BattlePace {
   return unit.pace ?? 'walk'
 }
 
+export function battleUnitCanChangeSpacing(unit: Pick<BattleUnit, 'kind' | 'dismounted' | 'wallStationId' | 'wallTraversal'>): boolean {
+  const kind = battleUnitCombatKind(unit)
+  return !unit.wallStationId && !unit.wallTraversal && (landUnitCanUseWall(kind) || kind === 'ENG')
+}
+
+export function battleUnitSpacing(unit: Pick<BattleUnit, 'kind' | 'spacing' | 'dismounted' | 'wallStationId' | 'wallTraversal'>): BattleSpacing {
+  return unit.spacing === 'loose' && battleUnitCanChangeSpacing(unit) ? 'loose' : 'close'
+}
+
 export function landUnitCanFight(kind: LandUnitKind): boolean {
   return kind !== 'S' && kind !== 'RAM'
 }
@@ -114,13 +125,20 @@ export function landUnitCanUseWall(kind: LandUnitKind): boolean {
 
 export type BattleFormation = 'line' | 'column'
 export type BattlePace = 'walk' | 'run'
+export type BattleSpacing = 'close' | 'loose'
+type BattleMountOrder = { type: 'dismount' } | { type: 'remount' }
 export type BattleConfigurationOrder =
   | { type: 'formation'; formation: BattleFormation }
   | { type: 'pace'; pace: BattlePace }
-  | { type: 'dismount' }
+  | { type: 'spacing'; spacing: BattleSpacing }
+  | BattleMountOrder
+
+function isMountOrder(order: BattleOrder): order is BattleMountOrder {
+  return order.type === 'dismount' || order.type === 'remount'
+}
 
 export function isBattleConfigurationOrder(order: BattleOrder): order is BattleConfigurationOrder {
-  return order.type === 'formation' || order.type === 'pace' || order.type === 'dismount'
+  return order.type === 'formation' || order.type === 'pace' || order.type === 'spacing' || isMountOrder(order)
 }
 
 export type BattleOrder =
@@ -318,6 +336,7 @@ export interface BattleUnit extends BattleUnitSpec {
   destination: BattlePoint | null
   formation?: BattleFormation
   pace?: BattlePace
+  spacing?: BattleSpacing
   fatigue?: number
   dismounted?: true
   blockedTicks?: number
@@ -383,6 +402,7 @@ export interface BattleState {
   courtyardTicks: number
   result: BattleResult | null
   logs: BattleEvent[]
+  fallen?: BattleFallenBatch[]
   structures?: BattleStructure[]
   ladders?: BattleLadder[]
   arrivedReinforcements?: string[]
@@ -960,16 +980,30 @@ function attackDestination(state: BattleState, unit: BattleUnit, enemy: BattleUn
   return add(post.position, scale(direction(post.access, post.position), 8))
 }
 
-function canConfigureUnit(unit: BattleUnit, order: BattleConfigurationOrder): boolean {
+function canFollowOrderMounted(kind: LandUnitKind, order: BattleOrder): boolean {
+  return order.type !== 'wall' && order.type !== 'climb' && order.type !== 'deploy-ladder'
+    && (order.type !== 'gate' || landUnitCanAttackGate(kind))
+}
+
+export function battleUnitCanRemount(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): boolean {
+  if (!unit.dismounted || !landUnitCanDismount(unit.kind) || unit.wallStationId || unit.wallTraversal
+    || unit.ladderDeployment || !battleUnitCanReceiveOrders(unit)) return false
+  const action = state.pending.find(({ unitId, order }) => unitId === unit.id && !isBattleConfigurationOrder(order))?.order ?? unit.order
+  return canFollowOrderMounted(unit.kind, action) && !nearbyMeleeOpponent(state, unit, terrain)
+}
+
+function canConfigureUnit(state: BattleState, unit: BattleUnit, order: BattleConfigurationOrder, terrain?: BattleTerrain): boolean {
   switch (order.type) {
     case 'formation': return order.formation === 'line' || order.formation === 'column'
     case 'pace': return order.pace === 'walk' || order.pace === 'run'
+    case 'spacing': return (order.spacing === 'close' || order.spacing === 'loose') && battleUnitCanChangeSpacing(unit)
     case 'dismount': return battleUnitIsMounted(unit) && !unit.wallStationId && !unit.wallTraversal
+    case 'remount': return battleUnitCanRemount(state, unit, terrain)
   }
 }
 
-function configureUnit(unit: BattleUnit, order: BattleConfigurationOrder): boolean {
-  if (!canConfigureUnit(unit, order)) return false
+function configureUnit(state: BattleState, unit: BattleUnit, order: BattleConfigurationOrder, terrain?: BattleTerrain): boolean {
+  if (!canConfigureUnit(state, unit, order, terrain)) return false
   switch (order.type) {
     case 'formation':
       unit.formation = order.formation
@@ -977,22 +1011,37 @@ function configureUnit(unit: BattleUnit, order: BattleConfigurationOrder): boole
     case 'pace':
       unit.pace = order.pace
       break
+    case 'spacing':
+      unit.spacing = order.spacing
+      break
     case 'dismount':
       unit.dismounted = true
+      break
+    case 'remount':
+      delete unit.dismounted
+      delete unit.spacing
       break
   }
   return true
 }
 
-export function configureBattleDeployment(state: BattleState, unitId: string, order: BattleConfigurationOrder): boolean {
+export function configureBattleDeployment(state: BattleState, unitId: string, order: BattleConfigurationOrder, terrain?: BattleTerrain): boolean {
   if (state.tick || state.result) return false
   const unit = state.units.find(({ id }) => id === unitId)
-  return Boolean(unit && battleUnitCanReceiveOrders(unit) && configureUnit(unit, order))
+  return Boolean(unit && battleUnitCanReceiveOrders(unit) && configureUnit(state, unit, order, terrain))
 }
 
-function prepareOrder(state: BattleState, unit: BattleUnit, order: BattleOrder, terrain?: BattleTerrain): QueuedOrder | null {
+function pendingMountOrder(state: BattleState, id: string): BattleMountOrder | undefined {
+  const order = state.pending.find(({ unitId, order }) => unitId === id && isMountOrder(order))?.order
+  return order && isMountOrder(order) ? order : undefined
+}
+
+function prepareOrder(state: BattleState, original: BattleUnit, order: BattleOrder, terrain?: BattleTerrain): QueuedOrder | null {
+  const mount = pendingMountOrder(state, original.id)
+  const unit: BattleUnit = mount ? { ...original, dismounted: mount.type === 'dismount' ? true : undefined } : original
   if (isBattleConfigurationOrder(order)) {
-    return canConfigureUnit(unit, order) ? { unitId: unit.id, order, destination: null, path: [] } : null
+    const allowed = mount && isMountOrder(order) ? mount.type !== order.type : canConfigureUnit(state, unit, order, terrain)
+    return allowed ? { unitId: unit.id, order, destination: null, path: [] } : null
   }
   if (unit.wallTraversal) return null
   const post = wallPosition(state, unit.wallStationId)
@@ -1113,6 +1162,18 @@ export function issueBattleOrder(state: BattleState, unitId: string, order: Batt
 }
 
 function queueBattleOrder(state: BattleState, queued: QueuedOrder) {
+  const mount = isMountOrder(queued.order) ? pendingMountOrder(state, queued.unitId) : undefined
+  if (mount) {
+    const unit = state.units.find(({ id }) => id === queued.unitId)
+    state.pending = state.pending.filter(({ unitId, order }) => {
+      if (unitId !== queued.unitId) return true
+      if (isMountOrder(order)) return false
+      if (mount.type === 'remount') return true
+      // The canceled dismount was required for these pending foot orders.
+      return order.type !== 'spacing' && (!unit || canFollowOrderMounted(unit.kind, order))
+    })
+    return
+  }
   const configuration = isBattleConfigurationOrder(queued.order)
   state.pending = state.pending.filter((previous) => previous.unitId !== queued.unitId
     || (configuration ? previous.order.type !== queued.order.type : isBattleConfigurationOrder(previous.order)))
@@ -1156,9 +1217,9 @@ export function issueGroupBattleMove(state: BattleState, unitIds: readonly strin
   return accepted
 }
 
-function setOrder(state: BattleState, unit: BattleUnit, queued: QueuedOrder, internal = false): void {
+function setOrder(state: BattleState, unit: BattleUnit, queued: QueuedOrder, internal = false, terrain?: BattleTerrain): void {
   if (isBattleConfigurationOrder(queued.order)) {
-    if (configureUnit(unit, queued.order)) {
+    if (configureUnit(state, unit, queued.order, terrain)) {
       state.logs.push({ type: 'order', tick: state.tick, unitId: unit.id, order: queued.order, destination: null, path: [] })
     }
     return
@@ -2292,9 +2353,8 @@ function stopAtContact(state: BattleState, unit: BattleUnit, terrain?: BattleTer
   if (enemyAhead) hold(unit)
 }
 
-// Use the very same contact for the damage roll, weapon in hand and replay.
-function daggerTarget(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): BattleUnit | undefined {
-  if ((unit.kind !== 'B' && unit.kind !== 'RB') || !isPresent(unit)) return
+function nearbyMeleeOpponent(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain, restrictToOrder = false): BattleUnit | undefined {
+  if (!isPresent(unit)) return
   const preferred = unit.order.type === 'attack' ? unit.order.targetId : undefined
   let nearest: BattleUnit | undefined
   let best = Infinity
@@ -2306,6 +2366,7 @@ function daggerTarget(state: BattleState, unit: BattleUnit, terrain?: BattleTerr
         || (unit.wallTraversal?.contestedBy === enemy.id && !enemy.wallTraversal)) return enemy
       continue
     }
+    if (restrictToOrder && preferred && enemy.id !== preferred) continue
     const gap = distance(unit.position, enemy.position)
     if (gap > MELEE_RANGE + EPSILON || !inRange(state, unit, enemy, terrain, MELEE_RANGE)) continue
     if (enemy.id === preferred) return enemy
@@ -2317,8 +2378,30 @@ function daggerTarget(state: BattleState, unit: BattleUnit, terrain?: BattleTerr
   return nearest
 }
 
+// Use the very same contact for the damage roll, weapon in hand and replay.
+function daggerTarget(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): BattleUnit | undefined {
+  return unit.kind === 'B' || unit.kind === 'RB' ? nearbyMeleeOpponent(state, unit, terrain) : undefined
+}
+
 export function battleArcherInMelee(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): boolean {
   return Boolean(daggerTarget(state, unit, terrain))
+}
+
+export function battleUnitMeleeOpponent(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): string | undefined {
+  if (!isCombatant(unit) || unit.kind === 'BAL') return
+  if (unit.wallStationId || unit.wallTraversal?.direction === 'assault') {
+    return nearbyMeleeOpponent(state, unit, terrain)?.id
+  }
+  const { order } = unit
+  if (unit.wallTraversal || order.type === 'back' || order.type === 'build' || order.type === 'deploy-ladder'
+    || order.type === 'climb' || order.type === 'wall' || order.type === 'wall-section' || order.type === 'siege-tower') return
+  const dagger = daggerTarget(state, unit, terrain)
+  if (order.type === 'gate' || order.type === 'move') {
+    if (order.type === 'move' && !unit.groupMove) return
+    if (dagger) return dagger.id
+    if (!state.spec.siege?.walls?.length) return
+  }
+  return (dagger ?? (attackRange(unit) === MELEE_RANGE ? nearbyMeleeOpponent(state, unit, terrain, true) : undefined))?.id
 }
 
 function closestTarget(state: BattleState, unit: BattleUnit, terrain?: BattleTerrain): BattleUnit | undefined {
@@ -2338,9 +2421,9 @@ function breachContact(state: BattleState, unit: BattleUnit, terrain?: BattleTer
   return enemy && (unit.kind === 'B' || unit.kind === 'RB' || distance(unit.position, enemy.position) <= MELEE_RANGE) ? enemy : undefined
 }
 
-function classBonus(kind: LandUnitKind, enemy: LandUnitKind): number {
+function classBonus(kind: LandUnitKind, enemy: LandUnitKind, loose = false): number {
   if (kind === 'L' && enemy === 'P') return 2
-  if (kind === 'P' && landUnitIsCavalry(enemy)) return 5
+  if (kind === 'P' && landUnitIsCavalry(enemy)) return loose ? 2 : 5
   if (kind === 'RS' && landUnitIsCavalry(enemy)) return 4
   if (kind === 'RW' && (enemy === 'L' || enemy === 'ENG')) return 2
   if (kind === 'RW' && enemy === 'B') return 3
@@ -2564,12 +2647,14 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     const ambush = unit.ambushReady === true && wooded
     const elevation = battleUnitElevation(state, unit, terrain) - battleUnitElevation(state, target, terrain)
     const highGround = ranged ? Math.max(0.7, Math.min(1.3, 1 + elevation * 0.1)) : 1
-    const power = (base + classBonus(kind, targetKind) + (rear ? 2 : 0) + (ambush ? 4 : 0))
-      * (woodedCavalry ? 0.68 : 1) * (stakes ? 0.65 : 1) * highGround * combatReadiness(unit)
+    const looseMelee = !ranged && battleUnitSpacing(unit) === 'loose'
+    const power = (base + classBonus(kind, targetKind, looseMelee) + (rear ? 2 : 0) + (ambush ? 4 : 0))
+      * (woodedCavalry ? 0.68 : 1) * (stakes ? 0.65 : 1) * highGround * combatReadiness(unit) * (looseMelee ? 0.82 : 1)
     const defense = target.commander ? BATTLE_COMMANDER_GUARD.defense : LAND_UNITS[targetKind].defense
     const earthworkCover = ranged && nearStructure(state, target.position, 'earthwork', target.side) ? 0.65 : 1
     const wallCover = ranged && state.spec.siege?.walls?.length && target.wallStationId && elevation <= -1.5 ? 0.76 : 1
-    const cover = earthworkCover * wallCover
+    const dispersedCover = ranged && battleUnitSpacing(target) === 'loose' ? 0.7 : 1
+    const cover = earthworkCover * wallCover * dispersedCover
     const damage = Math.max(1, Math.floor((Math.floor(power * (100 + unit.strength) / 200) - defense) * cover))
     const total = impacts.get(target) ?? { damage: 0, rear: false, sources: 0, ambush: false, interruptsLadder: false }
     total.interruptsLadder ||= !ranged || unit.kind === 'BAL'
@@ -2597,6 +2682,7 @@ function clash(state: BattleState, terrain?: BattleTerrain): void {
     if (!damage) continue
     if (unit.construction) hold(unit)
     unit.strength -= damage
+    recordBattleLoss(state, unit, damage, battleUnitFigureLimit(unit), wallHeight(state, unit), battleUnitIsMounted(unit))
     const outnumbered = pressure.get(unit) ?? 0
     const positional = (impact.rear ? 4 : 0) + (impact.sources > 1 ? 2 : 0)
     const cohesion = unit.commander ? 0 : unitExperience(unit.battles).rank.cohesion
@@ -2721,7 +2807,7 @@ export function stepBattle(state: BattleState, terrain?: BattleTerrain, aiSides:
     const unit = state.units.find(({ id }) => id === order.unitId)
     if (!unit || !isPresent(unit)) continue
     if (order.order.type === 'build' && !beginConstruction(state, unit, order.order, terrain)) continue
-    setOrder(state, unit, order)
+    setOrder(state, unit, order, false, terrain)
   }
   for (const unit of [...state.units].sort(compareBattleIds)) {
     const start = unit.position

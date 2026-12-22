@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState } from "react";
 import type { atlas as baseAtlas, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
+import { useLanguage, type Language } from "../locales/language";
+import { translate } from "../locales/messages";
 import { CampaignArtwork } from "./CampaignArtwork";
 import { codexIllustration } from "./campaign-codex-art";
 import { campaignCodexArticles } from "./campaign-codex-data";
@@ -20,13 +22,14 @@ function searchForm(value: string) {
   return value.toLocaleLowerCase("ru").replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-function searchText(article: CodexArticle) {
-  return searchForm([
+function searchText(article: CodexArticle, language: Language) {
+  const fragments = [
     article.title, codexSections[article.section], article.summary,
     ...(article.keywords ?? []), ...(article.paragraphs ?? []),
     ...(article.facts ?? []).flatMap(({ label, value }) => [label, value]),
     ...(article.choices ?? []).flatMap(({ title, text }) => [title, text]),
-  ].join(" "));
+  ];
+  return searchForm([...fragments, ...fragments.map((text) => translate(text, language))].join(" "));
 }
 
 function CodexIllustration({ article, player, province }: { article: CodexArticle; player: number; province?: Province }) {
@@ -84,6 +87,7 @@ export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close
   atlas: Atlas; realm?: Pick<RealmState, "factions" | "player">; player?: number; close: () => void;
   initialArticle?: string; startTutorial?: () => void;
 }) {
+  const language = useLanguage();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(initialArticle);
   const [trail, setTrail] = useState<string[]>([]);
@@ -95,7 +99,7 @@ export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close
   const factions = realm?.factions;
   const articles = useMemo(() => campaignCodexArticles(atlas, factions ? { factions } : undefined), [atlas, factions]);
   const byId = useMemo(() => new Map(articles.map((article) => [article.id, article])), [articles]);
-  const indexed = useMemo(() => articles.map((article) => ({ article, text: searchText(article) })), [articles]);
+  const indexed = useMemo(() => articles.map((article) => ({ article, text: searchText(article, language) })), [articles, language]);
   const current = selected ? byId.get(selected) : undefined;
   const provinceId = current?.art && "province" in current.art ? current.art.province : undefined;
   const province = provinceId ? atlas.provinces.find(item => item.id === provinceId) : undefined;

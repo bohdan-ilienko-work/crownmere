@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { crossings, worldToTactical, type Point } from './atlas';
-import { createBattle, stepBattle } from './battle';
-import { battleReachability, dot, subtract } from './battle-navigation';
+import { createBattle, landUnitIsCavalry, stepBattle } from './battle';
+import { battleDeploymentZone, deploymentZoneFits } from './battle-deployment';
+import { battleReachability, distance, dot, subtract } from './battle-navigation';
+import { footprintFits } from './battle-placement';
 import { findNavalBattlePath, navalTerrain } from './naval';
 import { realmBattleTerrain } from './realm-land';
 import { planTacticalCamp, whiteBraidCampCity } from './tactical-camp';
@@ -65,6 +67,24 @@ describe('standalone tactical scenarios', () => {
         const defenderDepth = initial.filter(({ side }) => side === 'defender').map(({ position }) => ahead(position));
         expect(Math.min(...attackerDepth) - rampart).toBeGreaterThanOrEqual(16);
         expect(Math.min(...defenderDepth) - Math.max(...attackerDepth)).toBeGreaterThanOrEqual(48);
+        const battle = createBattle(encounter.battle);
+        for (const role of sides) {
+          const force = initial.filter(({ side }) => side === role);
+          const infantry = force.filter((unit) => !unit.commander && !landUnitIsCavalry(unit.kind) && unit.kind !== 'BAL');
+          const artillery = force.filter(({ kind }) => kind === 'BAL');
+          const zone = battleDeploymentZone(encounter.battle, role);
+          const connected = battleReachability(battle, infantry[0].position, terrain);
+          const direction = role === 'attacker' ? 1 : -1;
+          const line = infantry.map(({ position }) => ahead(position) * direction).sort((a, b) => a - b);
+          expect(artillery).toHaveLength(3);
+          for (const unit of artillery) {
+            expect(deploymentZoneFits(zone, unit.position, 4), unit.id).toBe(true);
+            expect(footprintFits(unit.position, 5, (point) => Number.isFinite(terrain.costAt(point)) && !terrain.forestAt?.(point)), unit.id).toBe(true);
+            expect(connected(unit.position), unit.id).toBe(true);
+            expect(ahead(unit.position) * direction, unit.id).toBeLessThan(line[Math.floor(line.length / 2)]);
+            if (role === 'defender') expect(ahead(unit.position)).toBeGreaterThan(Math.max(...infantry.map(({ position }) => ahead(position))));
+          }
+        }
       }
       if (scenario.category === 'bridge') {
         expect(encounter.point).toEqual(bridges[scenario.crossing].center);
@@ -74,6 +94,29 @@ describe('standalone tactical scenarios', () => {
         for (const unit of initial) {
           expect(dot(subtract(unit.position, bridge), encounter.battle.approach) * (unit.side === 'attacker' ? -1 : 1)).toBeGreaterThan(0);
           expect(reachesBridge(unit.position), unit.id).toBe(true);
+        }
+      }
+      if (scenario.id === 'rice-bridge') {
+        const [x, z] = encounter.battle.approach;
+        const lateral = (point: Point) => dot(point, [-z, x]);
+        for (const role of sides) {
+          const force = initial.filter(({ side }) => side === role);
+          for (const [index, unit] of force.entries()) for (const other of force.slice(index + 1)) {
+            expect(distance(unit.position, other.position), `${unit.id} and ${other.id}`).toBeGreaterThanOrEqual(18);
+          }
+          const cavalry = force.filter((unit) => !unit.commander && landUnitIsCavalry(unit.kind));
+          const infantry = force.filter((unit) => !unit.commander && !landUnitIsCavalry(unit.kind));
+          const wing = infantry.map(({ position }) => lateral(position));
+          const flank = cavalry.filter(({ position }) => lateral(position) < Math.min(...wing) || lateral(position) > Math.max(...wing));
+          expect(flank.length).toBeGreaterThanOrEqual(Math.ceil(cavalry.length * 0.75));
+          const openFlank = flank.filter(({ position }) => footprintFits(position, 5, (point) => !terrain.forestAt?.(point)));
+          expect(openFlank.length).toBeGreaterThanOrEqual(Math.ceil(cavalry.length / 2));
+        }
+      }
+      if (scenario.id === 'imperial-meadow') {
+        const force = initial.filter(({ side }) => side === 'defender');
+        for (const [index, unit] of force.entries()) for (const other of force.slice(index + 1)) {
+          expect(distance(unit.position, other.position), `${unit.id} and ${other.id}`).toBeGreaterThanOrEqual(23);
         }
       }
       if (scenario.category === 'ambush') {

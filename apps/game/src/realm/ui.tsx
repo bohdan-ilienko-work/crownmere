@@ -4,6 +4,7 @@ import { atlas, realmFactionIdentity } from "@crownmere/simulation";
 import { factionSign } from "../faction-visuals";
 import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon } from "../icons";
+import { languages, setLanguage, useLanguage, type Language } from "../locales/language";
 import type { Settings } from "./settings";
 
 export function factionById(id: number | null | undefined) {
@@ -63,9 +64,19 @@ const labels = {
 } satisfies Record<keyof Settings, string>;
 
 export function Preferences({ settings, toggle }: { settings: Settings; toggle: (key: keyof Settings) => void }) {
-  return <div className="realm-options">{(Object.keys(labels) as Array<keyof Settings>).map((key) =>
+  const language = useLanguage();
+  const options = Object.entries(languages) as [Language, string][];
+  return <div className="realm-options">
+    <div className="realm-setting realm-language" role="group" aria-label="Язык">
+      <span>Язык</span>
+      <div>{options.map(([id, name]) => <Button key={id} lang={id} aria-pressed={language === id} onClick={() => setLanguage(id)}>
+        <span translate="no">{name}</span>
+      </Button>)}</div>
+    </div>
+    {(Object.keys(labels) as Array<keyof Settings>).map((key) =>
     <label key={key} className="realm-setting">
       <span>{labels[key]}</span>
       <input type="checkbox" checked={settings[key]} onChange={() => toggle(key)} />
-    </label>)}</div>;
+    </label>)}
+  </div>;
 }

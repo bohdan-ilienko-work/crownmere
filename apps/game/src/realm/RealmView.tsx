@@ -13,6 +13,8 @@ import {
 import type { BattleReinforcement, Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simulation";
 import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon } from "../icons";
+import { currentLanguage } from "../locales/language";
+import { translate } from "../locales/messages";
 import { UnitPortrait } from "./UnitPortrait";
 import { BATTLE_APPROACH_MS, Board } from "../view/Board";
 import type { BoardMarker, BoardSelection, CampaignCityProfile } from "../view/Board";
@@ -62,8 +64,11 @@ type Overlay =
   | { kind: "council"; id?: number }
   | { kind: "service" | "hero" | "roster" | "recruit-army" | "restoration"; id: string };
 type AgentRoute = { id: string; target?: { point: Point; label: string } };
-const numbers = new Intl.NumberFormat("ru", { maximumFractionDigits: 1 });
-const fmt = (value: number) => numbers.format(value);
+const numberStyle = { maximumFractionDigits: 1 };
+const numbers = {
+  ru: new Intl.NumberFormat("ru", numberStyle), en: new Intl.NumberFormat("en", numberStyle), uk: new Intl.NumberFormat("uk", numberStyle),
+};
+const fmt = (value: number) => numbers[currentLanguage()].format(value);
 const cityLabel = { capital: "Столица-порт", settlement: "Слобода", marketTown: "Торг", hamlet: "Хутор" };
 const battleReasons: Record<string, string> = {
   "attacker-routed": "Наступающие потеряли боеспособность", "defender-routed": "Защитники потеряли боеспособность",
@@ -1117,7 +1122,7 @@ export function RealmView({ realm, session, settings, toggle }: {
       <input className="realm-city-search" type="search" value={citySearch} placeholder="Поиск города"
         aria-label="Поиск города" onChange={(event) => setCitySearch(event.target.value)} />
       <div className="realm-buy-list">{atlas.provinces
-        .filter(({ name }) => name.toLocaleLowerCase("ru").includes(citySearch.trim().toLocaleLowerCase("ru"))).map((entry) => {
+        .filter(({ name }) => [name, translate(name)].some((label) => label.toLocaleLowerCase().includes(citySearch.trim().toLocaleLowerCase()))).map((entry) => {
         const report = cityIntel[entry.id];
         const capitalSeat = report?.status !== "unknown" && realm.cities.find(({ id }) => id === entry.id)?.capitalSeat;
         return <Button key={entry.id} onClick={() => {

@@ -15,6 +15,7 @@ import { Actors, type BoardMarker } from './actors';
 import { drawDeploymentZones, type BoardDeploymentZone } from './deployment-zones';
 import { drawDistrictDamage, drawDistrictSmoke, tacticalDamageSites, type CityDamageVisual, type DistrictDamageSite } from './district-damage';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
+import { FallenFigures, type BoardFallenFigures } from './fallen-figures';
 import { boardMaterial, distance, isWithin, Surface, type BoardBounds } from './geometry';
 import { CampaignRoutes, type BoardMarchLeg, type BoardTradeRoute } from './map-routes';
 import { battleBackdrop, boardSurfaceHeight, drawCampaignCities, drawOwnership, drawTerrain, WORLD_BOUNDS,
@@ -49,6 +50,7 @@ export interface BoardProps {
   settlementDamage?: CityDamageVisual;
   wallSectionStrengths?: Readonly<Record<string, number>>;
   towerStrengths?: Readonly<Record<string, number>>;
+  fallen?: BoardFallenFigures;
   naturalRelief?: boolean;
   fieldCamp?: BattleSpec['fieldCamp'];
   deploymentZones?: readonly BoardDeploymentZone[];
@@ -194,6 +196,7 @@ export function clearBoardViews(prefix = '') {
 }
 
 class BoardView {
+  private readonly fallen?: FallenFigures;
   private engine: Engine;
   private scene: Scene;
   private camera: FreeCamera;
@@ -294,7 +297,10 @@ class BoardView {
       ? (point) => boardSurfaceHeight(point) + (relief?.height(point) ?? 0) + (settlement ? settlementElevation(settlement, point) : 0)
       : boardSurfaceHeight;
     this.actors = new Actors(this.scene, material, this.groundHeight, settlement, camp);
-    if (!tactical) this.campaignRoutes = new CampaignRoutes(this.scene, material, bounds, this.groundHeight);
+    if (tactical) {
+      const { minX, minY, maxX, maxY } = bounds;
+      this.fallen = new FallenFigures(this.scene, material, { origin: [minX, minY], size: [maxX - minX, maxY - minY] }, this.groundHeight);
+    } else this.campaignRoutes = new CampaignRoutes(this.scene, material, bounds, this.groundHeight);
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
     const terrain = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief, camp);
@@ -358,7 +364,7 @@ class BoardView {
   }
 
   setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean,
-    wallSectionStrengths?: Readonly<Record<string, number>>, towerStrengths?: Readonly<Record<string, number>>) {
+    wallSectionStrengths?: Readonly<Record<string, number>>, towerStrengths?: Readonly<Record<string, number>>, fallen?: BoardFallenFigures) {
     if (paused && !this.paused) {
       this.clearGesture();
       this.takeTouchTap();
@@ -368,6 +374,7 @@ class BoardView {
     this.towerStrengths = towerStrengths;
     this.wallSectionStrengths = wallSectionStrengths;
     this.actors.setWallSectionStrengths(wallSectionStrengths);
+    this.fallen?.set(fallen, (id, index) => this.actors.figureCasualtyPose(id, index));
     this.actors.setMarkers(markers.filter(({ annotation }) => !annotation));
     this.actors.setRoute(route, this.mode === 'campaign');
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);
@@ -554,11 +561,13 @@ class BoardView {
     this.advanceApproach(start);
     this.dirty ||= this.vegetation?.prepareFrame() ?? false;
     const pixelsPerStep = this.width / this.worldWidth;
-    this.animating = this.actors.frame(Math.min(delta, 0.05), this.paused, (point) => {
+    const frameDelta = Math.min(delta, 0.05);
+    this.animating = this.actors.frame(frameDelta, this.paused, (point) => {
       const [x, y] = this.pixelAt(point, this.groundHeight(point));
       const margin = 6 * pixelsPerStep + 4;
       return x >= -margin && x <= this.width + margin && y >= -margin && y <= this.height + margin;
     }, 1.8 * cos * pixelsPerStep);
+    this.animating = (this.fallen?.frame(frameDelta, this.paused) ?? false) || this.animating;
     const measureGpu = !!this.onMetrics && !!this.engine.getCaps().timerQuery;
     let gpuMs = this.pollGpu();
     const startQuery = measureGpu && !this.gpuQuery;
@@ -1234,7 +1243,7 @@ function markerStyle(marker: BoardMarker): CSSProperties {
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, settlementDamage, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp, deploymentZones, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, settlementDamage, wallSectionStrengths, towerStrengths, fallen, naturalRelief, fieldCamp, deploymentZones, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
@@ -1315,8 +1324,8 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
-    view.current?.setData(localMarkers, route, paused, wallSectionStrengths, towerStrengths);
-  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, wallSectionStrengths, towerStrengths, naturalRelief, fieldCamp]);
+    view.current?.setData(localMarkers, route, paused, wallSectionStrengths, towerStrengths, fallen);
+  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, wallSectionStrengths, towerStrengths, fallen, naturalRelief, fieldCamp]);
 
   useLayoutEffect(() => {
     view.current?.setDeploymentZones(deploymentZones);

@@ -188,26 +188,26 @@
 }
 .combat-roster-rail .combat-roster-page { width: 44px; padding: 0; justify-content: center; }
 .combat-roster-page:first-child svg { transform: rotate(180deg); }
-.combat-order-rail { position: relative; display: flex; justify-content: center; max-width: 100%; }
+.combat-order-rail { display: flex; justify-content: center; max-width: 100%; }
 .combat-orders, .combat-cards { max-width: 100%; }
-.combat-orders button:disabled, .combat-command-popover button:disabled { opacity: .5; }
-.combat-stop-mark, .combat-box-mark, .combat-formation-mark { display: inline-block; flex: none; }
+.combat-orders { flex-wrap: wrap; align-items: center; }
+.combat-orders button:disabled { opacity: .5; }
+.combat-orders button svg { width: 14px; height: 14px; flex: none; }
+.combat-stop-mark, .combat-box-mark, .combat-formation-mark, .combat-spacing-mark { display: inline-block; flex: none; }
 .combat-stop-mark { width: 10px; height: 10px; border-radius: 1px; background: currentColor; }
 .combat-box-mark { width: 16px; height: 13px; border: 1.5px dashed currentColor; border-radius: 2px; }
 .combat-formation-mark { width: 13px; height: 9px; border-block: 1px solid currentColor; position: relative; }
 .combat-formation-mark::after { content: ""; position: absolute; inset: 3px 0 auto; border-top: 1px solid currentColor; }
-.combat-command-popover {
-  position: absolute; z-index: 1; bottom: calc(100% + 6px); left: 50%; translate: -50% 0;
-  width: min(250px, calc(100vw - 24px)); max-width: none; max-height: 60dvh; overflow-y: auto;
-  display: grid; justify-content: stretch; gap: 5px; padding: 6px; background: #102b28fa;
-}
-.combat-command-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.combat-command-popover button { min-width: 0; }
-.combat-command-popover button svg { width: 14px; height: 14px; flex: none; }
-.combat-fatigue { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 9px; padding: 1px 5px 3px; color: var(--hint); font-size: var(--realm-label); }
-.combat-fatigue progress { width: 100%; height: 6px; accent-color: var(--gold); }
-.combat-engineering { display: grid; gap: 4px; padding-top: 4px; border-top: 1px solid #718c7044; }
-.combat-engineering .combat-command-row button { white-space: normal; }
+.combat-formation-mark[data-formation=column] { transform: rotate(90deg); }
+.combat-spacing-mark { width: 15px; height: 12px; background: radial-gradient(circle, currentColor 1px, transparent 1.4px) center / 4px 4px; }
+.combat-spacing-mark[data-spacing=loose] { background-size: 7px 7px; }
+.combat-orders .combat-formation-command { min-width: 78px; }
+.combat-orders .combat-pace-command { min-width: 52px; }
+.combat-orders .combat-spacing-command { min-width: 114px; }
+.combat-orders .combat-mount-command { min-width: 85px; }
+.combat-selection-readout { display: flex; gap: 4px; justify-content: center; }
+.combat-selection.combat-fatigue { color: var(--gold); font-variant-numeric: tabular-nums; }
+.combat-engineering { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: 100%; }
 .combat-construction-state { display: grid; gap: 2px; padding: 2px 5px; font-size: var(--realm-label); }
 .combat-construction-state span { color: var(--gold); font-variant-numeric: tabular-nums; }
 .combat-cards .unit-card { min-width: 63px; }
@@ -311,6 +311,9 @@
 .realm-options { display: grid; gap: 4px; }
 .realm-setting { display: flex; justify-content: space-between; align-items: center; gap: 5px; padding: 4px 8px; min-height: var(--target); background: #233f35; border-radius: 6px; }
 .realm-setting input { width: 20px; height: 20px; accent-color: var(--leaf); }
+.realm-language { flex-wrap: wrap; }
+.realm-language > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.realm-language .realm-button[aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
 
 .council-grid { display: grid; grid-template-columns: minmax(116px, 32%) minmax(0, 1fr); gap: 10px; }
 .council-nations, .council-pane { display: grid; gap: 5px; align-content: start; }

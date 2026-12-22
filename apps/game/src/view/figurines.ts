@@ -33,6 +33,7 @@ export interface TrooperStyle {
   commander?: boolean;
   climbing?: boolean;
   closeCombat?: boolean;
+  fallen?: boolean;
 }
 
 function atFigure(surface: Surface, center: Point, size: number, base: number) {
@@ -277,7 +278,7 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
   const shoulder = heavy ? 0.35 : archer ? 0.245 : 0.279;
   const facets = detailed ? 6 : 4;
   if (!mounted) {
-    const boots = detailed || climbing ? [-0.144, 0.144] : [0];
+    const boots = detailed || climbing || style.fallen ? [-0.144, 0.144] : [0];
     for (const x of boots) {
       if (climbing) {
         const raised = x > 0;
@@ -287,8 +288,8 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
         strut(knee, foot, 0.078, 0.065, livery.dark);
         box([x, foot[1] - 0.08], 0.17, 0.28, foot[2] - 0.075, foot[2] + 0.09, hide);
       } else {
-        box([x, x * 0.42 - 0.035], detailed ? 0.17 : 0.36, 0.33, 0.055, 0.29, hide);
-        if (detailed) strut([x, -x * 0.32 - 0.045, 0.20], [x * 0.81, 0.04, 0.58], 0.082, 0.102, livery.dark);
+        box([x, x * 0.42 - 0.035], detailed || style.fallen ? 0.17 : 0.36, 0.33, 0.055, 0.29, hide);
+        if (detailed || style.fallen) strut([x, -x * 0.32 - 0.045, 0.20], [x * 0.81, 0.04, 0.58], 0.082, 0.102, livery.dark);
         if (detailed && heavy) box([x, -x * 0.32 - 0.124], 0.148, 0.055, 0.25, 0.48, '#9C8C70');
       }
     }
@@ -340,6 +341,7 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
   }
   animalHead(figure, style, livery);
   headgear(figure, style, livery);
+  if (style.fallen) return;
   if (drawnBlade) {
     slungBow(figure, detailed);
     dagger(figure, bladeHand);

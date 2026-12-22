@@ -23,10 +23,11 @@ function CityProjection({ city }: { city: TaxCity }) {
     || city.factors.reduce((total, factor) => total + factor.unrest, 0) !== city.unrestDelta;
   return <>
     <dl className="tax-projection">
-      <div><dt>Налоговый доход</dt><dd>{city.gold} <small>зол.</small>{city.goldDelta !== 0 && <small> ({change(city.goldDelta)} к базовому)</small>}</dd></div>
-      <div><dt>Население</dt><dd>{city.population} <small>{change(city.populationDelta)} за ход</small></dd></div>
-      <div><dt>Лояльность</dt><dd>{city.loyalty} <small>{change(city.loyaltyDelta)} за ход</small></dd></div>
-      <div data-tax-risk={risk(city.unrest)}><dt>Беспорядки</dt><dd>{city.unrest} <small>{change(city.unrestDelta)} за ход</small></dd></div>
+      <div><dt>Налоговый доход</dt><dd>{city.gold} <small>зол.</small>{city.goldDelta !== 0 &&
+        <small className="tax-projection-delta"> ({change(city.goldDelta)} к базовому)</small>}</dd></div>
+      <div><dt>Население</dt><dd>{city.population}<small className="tax-projection-delta">{change(city.populationDelta)} за ход</small></dd></div>
+      <div><dt>Лояльность</dt><dd>{city.loyalty}<small className="tax-projection-delta">{change(city.loyaltyDelta)} за ход</small></dd></div>
+      <div data-tax-risk={risk(city.unrest)}><dt>Беспорядки</dt><dd>{city.unrest}<small className="tax-projection-delta">{change(city.unrestDelta)} за ход</small></dd></div>
     </dl>
     {city.factors.length > 0 && <details className="tax-factors" onToggle={(event) => {
       const details = event.currentTarget;
@@ -71,9 +72,12 @@ export function TaxPolicy({ realm, session, initialCityId, close }: {
         <div className="tax-cities">
           {cities.map((item) => <button key={item.cityId} type="button" aria-pressed={item.cityId === city?.cityId}
             data-tax-risk={risk(item.unrest)} onClick={() => setPicked(item.cityId)}>
-            <Icon name="city" /><span><strong>{provinceName(item.cityId)}</strong>
-              <small>{realmTaxRateNames[item.rate]}{item.override && " · местная ставка"}</small></span>
-            <b>{item.gold} <small>зол.</small></b>
+            <Icon name="city" />
+            <span className="tax-city-label">
+              <strong>{provinceName(item.cityId)}</strong>
+              <small>{realmTaxRateNames[item.rate]}{item.override && " · местная ставка"}</small>
+            </span>
+            <b className="tax-city-income">{item.gold} <small>зол.</small></b>
           </button>)}
         </div>
       </nav>
@@ -97,7 +101,7 @@ export function TaxPolicy({ realm, session, initialCityId, close }: {
         </> : <>
           <dl className="tax-projection">
             <div><dt>Налоговый доход</dt><dd>{estimate.gold} <small>зол.</small>{estimate.goldDelta !== 0 &&
-              <small> ({change(estimate.goldDelta)} к базовому)</small>}</dd></div>
+              <small className="tax-projection-delta"> ({change(estimate.goldDelta)} к базовому)</small>}</dd></div>
             <div><dt>Население державы</dt><dd>{estimate.population}</dd></div>
             <div data-tax-risk={estimate.discontent ? "high" : "calm"}><dt>Владения с беспорядками</dt><dd>{estimate.discontent}</dd></div>
             <div><dt>Местные ставки</dt><dd>{estimate.overrides}</dd></div>

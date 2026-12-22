@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BATTLE_TICK_MS, battleArcherInMelee, createBattle, deployBattleWallUnit, issueBattleOrder, stepBattle, withdrawBattleSide } from './battle'
+import { BATTLE_TICK_MS, battleArcherInMelee, battleUnitMeleeOpponent, createBattle, deployBattleWallUnit, issueBattleOrder, stepBattle, withdrawBattleSide } from './battle'
 import type { BattlePoint, BattleSide, BattleSpec, BattleState, BattleTerrain, BattleUnitSpec, LandUnitKind } from './battle'
 import { createBattleReplay, stepBattleReplay } from './battle-replay'
 import { distance } from './battle-navigation'
@@ -78,6 +78,8 @@ describe('archer daggers', () => {
       soldier('mark', 'defender', 'P', [82, 70]))
     const [archer, bank, mark] = state.units
     expect(battleArcherInMelee(state, archer, channel)).toBe(false)
+    expect(battleUnitMeleeOpponent(state, bank, channel)).toBeUndefined()
+    expect(battleUnitMeleeOpponent(state, archer, channel)).toBeUndefined()
     expect(issueBattleOrder(state, 'bow', { type: 'attack', targetId: 'mark' }, channel)).toBe(true)
     advance(state, clashTicks, channel)
     expect(bank.strength).toBe(100)
@@ -141,6 +143,8 @@ describe('archer daggers', () => {
     }
     expect(climber.wallTraversal?.contestedBy).toBe(archer.id)
     expect(battleArcherInMelee(state, archer, plain)).toBe(true)
+    expect(battleUnitMeleeOpponent(state, archer, plain)).toBe(climber.id)
+    expect(battleUnitMeleeOpponent(state, climber, plain)).toBe(archer.id)
     expect(mark.strength).toBeLessThan(100)
     const before = [archer.strength, climber.strength, mark.strength]
     advance(state, clashTicks)

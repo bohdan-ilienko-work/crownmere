@@ -1,16 +1,27 @@
 import { Icon } from "../icons";
+import { useLanguage, type Language } from "../locales/language";
 import type { CampaignSaveSummary } from "./checkpoints";
 import { EnvoyPortrait } from "./EnvoyPortrait";
 import { Button, Dialog, factionColor, factionName } from "./ui";
 import "./campaign-saves.css";
 
-const saveDate = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "short" });
-const checkpointDate = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "medium" });
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+function saveDate(language: Language, precise: boolean) {
+  const key = `${language}/${precise}`;
+  let format = formats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: precise ? "medium" : "short" });
+    formats.set(key, format);
+  }
+  return format;
+}
 
 export function SaveDate({ time, precise = false }: { time: number; precise?: boolean }) {
+  const language = useLanguage();
   const date = new Date(time);
   if (!Number.isFinite(date.getTime())) return <span>Дата неизвестна</span>;
-  return <time dateTime={date.toISOString()}>{(precise ? checkpointDate : saveDate).format(date)}</time>;
+  return <time dateTime={date.toISOString()}>{saveDate(language, precise).format(date)}</time>;
 }
 
 function groupByCampaign(saves: readonly CampaignSaveSummary[]) {

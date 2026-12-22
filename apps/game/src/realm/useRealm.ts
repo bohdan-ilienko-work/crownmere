@@ -2,7 +2,7 @@ import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
   actRealm, advanceRealmBot, battleConstructionQuote, battleDeploymentZone, BATTLE_TICK_MS, cityCount, configureBattleDeployment, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
-  deployNavalShip, deploymentZoneFits, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalDeploymentZone, navalTerrain,
+  deployNavalShip, deploymentZoneFits, isBattleConfigurationOrder, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalDeploymentZone, navalTerrain,
   realmBattleTerrain, resetBattleDeployment, resetNavalDeployment,
   realmFactionIdentity, realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
@@ -449,14 +449,14 @@ export function useRealm(reducedMotion = false) {
     if (!subjects.length) return 0;
     let accepted = 0;
     if (state.combat.kind === "land" && arena.kind === "land") {
+      const terrain = realmBattleTerrain(arena);
+      const landOrder = order as BattleOrder;
       if (state.combat.stage === "deployment") {
-        if (order.type !== "formation" && order.type !== "pace" && order.type !== "dismount") return 0;
-        for (const id of subjects) accepted += Number(configureBattleDeployment(state.combat.state, id, order));
+        if (!isBattleConfigurationOrder(landOrder)) return 0;
+        for (const id of subjects) accepted += Number(configureBattleDeployment(state.combat.state, id, landOrder, terrain));
       } else {
-        const terrain = realmBattleTerrain(arena);
-        if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, subjects, order.to, terrain,
-          "viaBreach" in order ? order.viaBreach : undefined);
-        else for (const id of subjects) accepted += Number(issueBattleOrder(state.combat.state, id, order as BattleOrder, terrain));
+        if (landOrder.type === "move") accepted = issueGroupBattleMove(state.combat.state, subjects, landOrder.to, terrain, landOrder.viaBreach);
+        else for (const id of subjects) accepted += Number(issueBattleOrder(state.combat.state, id, landOrder, terrain));
       }
     } else if (state.combat.stage === "active" && state.combat.kind === "naval" && arena.kind === "naval") {
       const terrain = navalTerrain(arena.spec);

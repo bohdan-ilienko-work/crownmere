@@ -7,10 +7,11 @@
 .tax-navigation { display: grid; align-content: start; gap: 5px; min-width: 0; }
 .tax-cities {
   display: grid;
+  grid-auto-rows: max-content;
   align-content: start;
   gap: 3px;
   max-height: min(41dvh, 284px);
-  overflow: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #9c7d52 #291f16;
@@ -29,8 +30,27 @@
   text-align: left;
 }
 .tax-navigation button > svg { width: 17px; height: 17px; }
-.tax-navigation button > span { display: grid; min-width: 0; }
 .tax-navigation button small { line-height: 1.15; }
+.tax-cities > button {
+  min-height: max(44px, var(--target));
+  column-gap: 8px;
+  padding: 7px 8px;
+  line-height: 1.2;
+  font-size: calc(var(--realm-label) + 1px);
+}
+.tax-city-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tax-city-label > small { color: var(--hint); }
+.tax-city-income {
+  justify-self: end;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .tax-navigation button[aria-pressed=true] {
   background: #d3b27e61;
   border-color: #9c692d;
@@ -58,6 +78,13 @@
 .tax-projection > div { padding: 4px 6px; border-bottom: 1px solid #b0915d; background: #d3b27e29; }
 .tax-projection dt, .tax-projection dd small { font-size: .84em; }
 .tax-projection dd { margin: 0; font-weight: 750; }
+.tax-projection dd .tax-projection-delta {
+  display: block;
+  margin-top: 2px;
+  color: var(--campaign-muted, #b9a98e);
+  font-size: .73em;
+  font-weight: 600;
+}
 .tax-policy [data-tax-risk=high] { color: #f2c07c; }
 .tax-policy [data-tax-risk=critical] { color: #ffb498; }
 .tax-factors { margin-block: 4px; background: #d3b27e15; border: 1px solid #aa8f6485; }

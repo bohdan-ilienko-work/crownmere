@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createTacticalScenario } from "@crownmere/simulation";
+import { useLanguage } from "../locales/language";
 import { unlockAudio, updateAudio } from "./audio";
 import { Button, Dialog } from "./ui";
 import { BattleLibrary } from "./BattleLibrary";
@@ -11,6 +12,7 @@ import "./realm.css";
 import "./campaign-theme.css";
 
 export function Root() {
+  const language = useLanguage();
   const preferences = useSettings();
   const { settings } = preferences;
   const session = useRealm(settings.reducedMotion);
@@ -34,7 +36,7 @@ export function Root() {
     };
   }, [settings, tune]);
 
-  return <div className={`realm-root ${settings.largeText ? "realm-large" : ""} ${settings.reducedMotion ? "realm-reduced" : ""}`}>
+  return <div lang={language} className={`realm-root ${settings.largeText ? "realm-large" : ""} ${settings.reducedMotion ? "realm-reduced" : ""}`}>
     {session.open && realm
       ? <RealmView key={session.snapshot?.campaignId ?? session.snapshot?.tactical?.id} realm={realm} session={session} {...preferences} />
       : <StartScreen saves={session.saves} latest={session.latest} ready={session.ready} loadIssue={session.loadIssue}

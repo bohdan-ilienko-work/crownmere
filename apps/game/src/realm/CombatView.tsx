@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  atlas, battleArcherInMelee, battleDeploymentZone, battleDurationTicks, battleLadderQuote, battleUnitCanAct, battleUnitCanReceiveOrders,
-  battleUnitCombatKind, battleUnitFigureLimit, battleUnitFormation, battleUnitIsMounted, battleUnitPace, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS,
+  atlas, battleArcherInMelee, battleDeploymentZone, battleDurationTicks, battleLadderQuote, battleUnitCanAct, battleUnitCanChangeSpacing,
+  battleUnitCanReceiveOrders, battleUnitCanRemount, battleUnitCombatKind, battleUnitFigureLimit, battleUnitFormation, battleUnitIsMounted,
+  battleUnitMeleeOpponent, battleUnitPace, battleUnitSpacing, battleUnitVisibleTo, BATTLE_CONSTRUCTIONS,
   BATTLE_ENGINEER_SUPPLIES, BATTLE_TICK_MS, COURTYARD_RADIUS, deploymentZoneFits, isBattleConfigurationOrder, LAND_UNITS,
-  landUnitCanAttackWallSection, landUnitCanClimb,
+  landUnitCanAttackWallSection, landUnitCanClimb, landUnitCanDismount,
   navalBattleDurationTicks, navalDeploymentZone, NAVAL_SHIPS, settlementWallMaterial, settlementWallNames, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
 } from "@crownmere/simulation";
 import type {
-  battleConstructionQuote, BattleOrder, BattleReinforcement, BattleSide, BattleSpec, BattleState, BattleUnit, BattleWindow,
+  battleConstructionQuote, BattleConfigurationOrder, BattleOrder, BattleReinforcement, BattleSide, BattleSpec, BattleState, BattleUnit, BattleWindow,
   NavalBattleState, NavalOrder, Point, RealmCityDamage, SettlementPlan,
 } from "@crownmere/simulation";
 import { Icon } from "../icons";
@@ -54,9 +55,14 @@ type UnitView = {
   cavalry?: boolean;
   formation?: BattleUnit["formation"];
   pace?: BattleUnit["pace"];
+  spacing?: BattleUnit["spacing"];
+  canChangeSpacing?: boolean;
+  hasMount?: boolean;
+  canRemount?: boolean;
   fatigue?: number;
   dismounted?: boolean;
   closeCombat?: boolean;
+  meleeTargetId?: string;
   wall?: ReturnType<typeof battleUnitWallView>;
 };
 
@@ -224,13 +230,19 @@ function unitList(combat: Combat, location: CombatLocation): UnitView[] {
     return combat.state.units.filter((unit) => battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => {
       let formation = battleUnitFormation(unit);
       let pace = battleUnitPace(unit);
-      let dismounting = false;
+      let spacing = battleUnitSpacing(unit);
+      let dismounted = unit.dismounted;
       for (const { unitId, order } of combat.state.pending) {
         if (unitId !== unit.id) continue;
         if (order.type === "formation") formation = order.formation;
         if (order.type === "pace") pace = order.pace;
-        if (order.type === "dismount") dismounting = true;
+        if (order.type === "spacing") spacing = order.spacing;
+        if (order.type === "dismount") dismounted = true;
+        if (order.type === "remount") dismounted = undefined;
       }
+      const currentStance = dismounted === unit.dismounted ? unit : { ...unit, dismounted };
+      const canChangeSpacing = battleUnitCanChangeSpacing(currentStance);
+      const hasMount = landUnitCanDismount(unit.kind);
       return {
         id: unit.id, type: unit.kind,
         label: unit.commander ? "Личная охрана" : unit.kind === "L" ? "Мечники" : unit.kind === "H" ? "Тяж. мечники" : LAND_UNITS[unit.kind].name,
@@ -239,9 +251,12 @@ function unitList(combat: Combat, location: CombatLocation): UnitView[] {
         battles: unit.commander ? undefined : unit.battles ?? 0,
         canAct: unit.side === location.playerSide ? battleUnitCanReceiveOrders(unit) : battleUnitCanAct(unit),
         figures: battleUnitFigureLimit(unit), commander: unit.commander?.name, routed: unit.routed,
-        cavalry: battleUnitIsMounted(unit) && !dismounting,
-        formation, pace, fatigue: unit.fatigue, dismounted: unit.dismounted || dismounting,
+        cavalry: battleUnitIsMounted(currentStance),
+        hasMount, canChangeSpacing,
+        canRemount: !!(hasMount && dismounted && (!unit.dismounted || battleUnitCanRemount(combat.state, currentStance, terrain))),
+        formation, pace, spacing: canChangeSpacing ? spacing : "close", fatigue: unit.fatigue, dismounted,
         closeCombat: combat.state.tick > 0 && battleArcherInMelee(combat.state, unit, terrain),
+        meleeTargetId: combat.state.tick > 0 ? battleUnitMeleeOpponent(combat.state, unit, terrain) : undefined,
         wall: battleUnitWallView(combat.state, unit, terrain),
         path: pendingAction(combat.state, unit.id)?.path ?? unit.path,
         moving: unit.destination !== null, heading: Math.atan2(unit.facing[0], -unit.facing[1]),
@@ -317,7 +332,6 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
   const selectionKey = `${campaignId ?? "local"}/${combat.state.id}`;
   const [picked, setPicked] = useState(() => readSelection(selectionKey));
   const [boxSelection, setBoxSelection] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [buildTool, setBuildTool] = useState<Construction>();
   const [confirm, setConfirm] = useState(false);
   const [wallAssignment, setWallAssignment] = useState<{ unitId: string; text: string }>();
@@ -379,7 +393,14 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
   const objectiveName = settlement ? "Цитадель" : "Двор";
   const engineer = deploying ? undefined : landBattle?.units.find((unit) => unit.kind === "ENG" && selection.includes(unit.id));
   const supplies = engineer?.supplies ?? BATTLE_ENGINEER_SUPPLIES;
-  const mountIds = selectedViews.filter((unit) => unit.cavalry && !unit.wall?.climbing && !unit.wall?.wallStationId).map(({ id }) => id);
+  const nextFormation = selectedViews.every((unit) => unit.formation === "column") ? "line" : "column";
+  const nextPace = selectedViews.every((unit) => unit.pace === "run") ? "walk" : "run";
+  const infantry = selectedViews.filter(({ canChangeSpacing }) => canChangeSpacing);
+  const nextSpacing = infantry.every((unit) => unit.spacing === "loose") ? "close" : "loose";
+  const horsemen = selectedViews.filter(({ hasMount }) => hasMount);
+  const mountOrder = horsemen.some(({ cavalry }) => cavalry) ? "dismount" : "remount";
+  const mountIds = horsemen.filter((unit) => mountOrder === "remount" ? unit.canRemount : unit.cavalry && !unit.wall?.climbing && !unit.wall?.wallStationId)
+    .map(({ id }) => id);
   const fatigue = selectedLandUnits.length
     ? Math.round(selectedLandUnits.reduce((total, unit) => total + (unit.fatigue ?? 0), 0) / selectedLandUnits.length) : 0;
   function pageRoster(direction: -1 | 1) {
@@ -426,7 +447,6 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     if (!living.some((unit) => unit.id === id)) return;
     setPicked([id]);
     setBoxSelection(false);
-    setSettingsOpen(false);
     setSiegeTarget(undefined);
     setBuildTool(undefined);
     cue("selected", player, id);
@@ -462,10 +482,17 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     return accepted;
   }
 
-  function configure(value: Extract<BattleOrder, { type: "formation" | "pace" | "dismount" }>, ids = selection) {
+  function configure(value: BattleConfigurationOrder, ids = selection) {
+    setBoxSelection(false);
+    setBuildTool(undefined);
     const accepted = controls.landOrder(ids, value);
     if (!accepted) controls.message("Приказ недоступен для этого отряда.", false);
     else if (value.type === "dismount") controls.message(accepted > 1 ? "Всадники спешились." : "Отряд спешился.", true);
+    else if (value.type === "remount") controls.message("Всадники снова в седле.", true);
+    else if (value.type === "spacing") controls.message(value.spacing === "loose"
+      ? "Рассредоточились · меньше потерь от обстрела, слабее в рукопашной."
+      : "Сомкнули строй · сильнее в рукопашной, уязвимее под обстрелом.", true);
+    else if (buildTool) controls.message("");
   }
 
   function manWall(posts: readonly WallPost[]) {
@@ -531,7 +558,6 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
 
   function mapSelect({ point, markerId, wallPoint, wallId, towerId }: BoardSelection) {
     if (combat.auto || boxSelection) return;
-    setSettingsOpen(false);
     const hit = units.find((unit) => unit.id === markerId);
     const site = markerId && availableSites.find(({ id }) => siegeMarkerId(id) === markerId);
     const tower = towerId && towers.find(({ id }) => id === towerId);
@@ -590,7 +616,6 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
       setPicked(ids);
       setSiegeTarget(undefined);
       setBoxSelection(false);
-      setSettingsOpen(false);
     }
     setReliefView((prior) => ({ center: tacticalToWorld(point, field), key: (prior?.key ?? 0) + 1 }));
   }
@@ -602,8 +627,8 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     label: unit.allied ? `${unit.label} · ${factionName(unit.faction)} · ${unit.side === location.playerSide ? "Союзники · ИИ" : "Противник"}` : undefined,
     selected: selection.includes(unit.id), unitType: unit.type, moving: unit.moving, heading: unit.heading,
     selectionEligible: unit.side === location.playerSide && !unit.allied && unit.canAct,
-    figures: unit.figures, commander: Boolean(unit.commander), routed: unit.routed, closeCombat: unit.closeCombat,
-    formation: unit.formation, pace: unit.pace, dismounted: unit.dismounted, ...unit.wall,
+    figures: unit.figures, commander: Boolean(unit.commander), routed: unit.routed, closeCombat: unit.closeCombat, meleeTargetId: unit.meleeTargetId,
+    formation: unit.formation, pace: unit.pace, spacing: unit.spacing, dismounted: unit.dismounted, ...unit.wall,
   }));
   const land = landBattle && tacticalSettlementTerrain(field, { settlement, cityId: settlement?.cityId, gateOpen: !!location.gate, naturalRelief, fieldCamp });
   if (landBattle && land) markers.push(...battleStructureMarkers(landBattle, location), ...alliedBattleAnnotations(landBattle, location, land));
@@ -632,6 +657,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
       <Board mode="battle" center={reliefView?.center} cameraKey={reliefView?.key} viewKey={`realm/battle/${selectionKey}`}
         bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
         markers={markers} settlement={settlement} settlementDamage={settlementDamage}
+        fallen={landBattle && { batches: landBattle.fallen, attacker: location.attacker, defender: location.defender }}
         wallSectionStrengths={landBattle?.wallSectionStrengths} towerStrengths={landBattle?.towerStrengths}
         naturalRelief={naturalRelief} fieldCamp={fieldCamp}
         route={planned} deploymentZones={deployment?.onBoard} paused={!controls.playing || reducedMotion} showZoomControls onSelect={mapSelect}
@@ -650,7 +676,6 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
             deployGroupAt([target[0] + center[0] - dragged.point[0], target[1] + center[1] - dragged.point[1]]);
           } else if (deployAt(dragged.id, target)) {
             setPicked([dragged.id]);
-            setSettingsOpen(false);
           }
         } : undefined} />
     </div>
@@ -679,7 +704,6 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
         <span className="battle-clock-digits">{remainingTime(duration - combat.state.tick)}</span>
         {deploying ? <Button primary aria-label="Начать бой" onClick={() => {
           setBoxSelection(false);
-          setSettingsOpen(false);
           controls.start();
         }}><Icon name="play" /><span>Начать</span></Button> : <>
           {!combat.auto && <Button aria-label="Скорость боя" onClick={controls.tempo}>{controls.speed}×</Button>}
@@ -703,12 +727,11 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
         && <span className="combat-message">Коснитесь стены или метки, чтобы занять пост.</span>}
       {!boxSelection && !tacticalNotice && !moraleNotice && !seekingWall && selected?.cover && <span className="combat-message">{selected.cavalry ? "В лесу конница медленнее и слабее."
         : selected.cover === "ambush" ? "Засада готова" : "Удерживайте отряд в лесу для засады."}</span>}
-      {deploying && selected && !boxSelection && !settingsOpen && !tacticalNotice && !moraleNotice && !seekingWall && !selected.cover
+      {deploying && selected && !boxSelection && !tacticalNotice && !moraleNotice && !seekingWall && !selected.cover
         && <span className="combat-message">Коснитесь своей зоны, чтобы поставить войска.</span>}
       <div className="combat-order-rail">
-        <div className="orders combat-orders" aria-label="Приказы">
+        <div className="orders combat-orders" role="group" aria-label="Приказы">
           {!deploying && <button type="button" disabled={!selected} onClick={() => {
-            setSettingsOpen(false);
             setBoxSelection(false);
             setBuildTool(undefined);
             order({ type: "hold" });
@@ -716,54 +739,45 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
           <button type="button" aria-pressed={boxSelection} className={boxSelection ? "active" : ""}
             aria-label={water ? "Выделить суда рамкой" : "Выделить отряды рамкой"} onClick={() => {
               setBoxSelection(!boxSelection);
-              setSettingsOpen(false);
               setBuildTool(undefined);
               controls.message("");
             }}><span className="combat-box-mark" aria-hidden="true" />Выделить</button>
-          {!water && <button type="button" disabled={!selected} aria-label="Строй и темп" aria-expanded={settingsOpen && !!selected}
-            className={settingsOpen && selected ? "active" : ""} onClick={() => {
-              setSettingsOpen(!settingsOpen);
-              setBoxSelection(false);
-              if (buildTool) controls.message("");
-              setBuildTool(undefined);
-            }}><span className="combat-formation-mark" aria-hidden="true" />Строй</button>}
-        </div>
-        {settingsOpen && selected && !water && <div className="orders combat-command-popover" role="group" aria-label="Настройки отряда">
-          <div className="combat-command-row" role="group" aria-label="Построение">
-            {(["line", "column"] as const).map((formation) => {
-              const active = selectedViews.every((unit) => unit.formation === formation);
-              return <button key={formation} type="button" aria-pressed={active} className={active ? "active" : ""}
-                onClick={() => configure({ type: "formation", formation })}>{formation === "line" ? "Шеренга" : "Колонна"}</button>;
-            })}
-          </div>
-          <div className="combat-command-row" role="group" aria-label="Темп">
-            {(["walk", "run"] as const).map((pace) => {
-              const active = selectedViews.every((unit) => unit.pace === pace);
-              return <button key={pace} type="button" aria-pressed={active} className={active ? "active" : ""}
-                onClick={() => configure({ type: "pace", pace })}>{pace === "walk" ? "Шаг" : "Бег"}</button>;
-            })}
-          </div>
-          <label className="combat-fatigue"><span>Усталость {fatigue}%</span><progress max={100} value={fatigue} /></label>
-          {!!mountIds.length && <button type="button" onClick={() => configure({ type: "dismount" }, mountIds)}>
-            <Icon name="boot" />Спешиться
-          </button>}
+          {!water && selected && <>
+            <button type="button" className="combat-formation-command" onClick={() => configure({ type: "formation", formation: nextFormation })}>
+              <span className="combat-formation-mark" data-formation={nextFormation} aria-hidden="true" />
+              {nextFormation === "line" ? "Шеренга" : "Колонна"}
+            </button>
+            <button type="button" className="combat-pace-command" onClick={() => configure({ type: "pace", pace: nextPace })}>
+              <Icon name="boot" />{nextPace === "walk" ? "Шаг" : "Бег"}
+            </button>
+            {!!infantry.length && <button type="button" className="combat-spacing-command"
+              onClick={() => configure({ type: "spacing", spacing: nextSpacing }, infantry.map(({ id }) => id))}>
+              <span className="combat-spacing-mark" data-spacing={nextSpacing} aria-hidden="true" />
+              {nextSpacing === "loose" ? "Рассредоточить" : "Сомкнуть строй"}
+            </button>}
+            {!!horsemen.length && <button type="button" className="combat-mount-command" disabled={!mountIds.length}
+              title={mountOrder === "remount" ? "Сесть в седло на земле вне ближнего боя" : undefined}
+              onClick={() => configure({ type: mountOrder }, mountIds)}>
+              <Icon name="cavalry" />{mountOrder === "dismount" ? "Спешиться" : "В седло"}
+            </button>}
+          </>}
           {engineer && <div className="combat-engineering" role="group" aria-label="Укрепления">
             <div className="combat-construction-state">
               <strong>Материалы {supplies}</strong>
               {construction && <span>{BATTLE_CONSTRUCTIONS[construction.kind].name} · {Math.ceil((construction.completeTick - combat.state.tick) * BATTLE_TICK_MS / 1000)} с</span>}
               {!construction && buildOrder?.type === "build" && <span>Приказ на строительство</span>}
             </div>
-            <div className="combat-command-row">
-              {constructionTools.map((kind) => <button type="button" key={kind}
-                disabled={!!construction || buildOrder?.type === "build" || supplies < BATTLE_CONSTRUCTIONS[kind].cost}
-                onClick={() => {
-                  setBuildTool(kind);
-                  setSettingsOpen(false);
-                  controls.message("Коснитесь свободного места для заграждения.");
-                }}><Icon name={kind} />{BATTLE_CONSTRUCTIONS[kind].name}</button>)}
-            </div>
+            {constructionTools.map((kind) => <button type="button" key={kind} aria-pressed={buildTool === kind}
+              className={buildTool === kind ? "active" : ""}
+              disabled={!!construction || buildOrder?.type === "build" || supplies < BATTLE_CONSTRUCTIONS[kind].cost}
+              onClick={() => {
+                const next = buildTool === kind ? undefined : kind;
+                setBuildTool(next);
+                setBoxSelection(false);
+                controls.message(next ? "Коснитесь свободного места для заграждения." : "");
+              }}><Icon name={kind} />{BATTLE_CONSTRUCTIONS[kind].name}</button>)}
           </div>}
-        </div>}
+        </div>
       </div>
       <div className="combat-roster-rail" data-large={largeRoster || undefined}>
         {largeRoster && <Button className="combat-roster-page" aria-label="Предыдущие отряды" onClick={() => pageRoster(-1)}><Icon name="arrow" /></Button>}
@@ -789,7 +803,10 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
         </div>
         {largeRoster && <Button className="combat-roster-page" aria-label="Следующие отряды" onClick={() => pageRoster(1)}><Icon name="arrow" /></Button>}
       </div>
-      {selection.length > 1 && <span className="combat-selection" role="status">Выбрано: {selection.length}</span>}
+      {(selection.length > 1 || fatigue > 0) && <div className="combat-selection-readout">
+        {selection.length > 1 && <span className="combat-selection" role="status">Выбрано: {selection.length}</span>}
+        {fatigue > 0 && <span className="combat-selection combat-fatigue">Усталость {fatigue}%</span>}
+      </div>}
     </div>}
     {confirm && <Dialog title="Пауза" onClose={() => setConfirm(false)}>
       <p><Crest id={location.attacker} /> {factionName(location.attacker)} <span> — </span> <Crest id={location.defender} /> {factionName(location.defender)}</p>

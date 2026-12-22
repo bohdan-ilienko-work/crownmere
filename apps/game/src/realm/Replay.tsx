@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
-  atlas, battleArcherInMelee, battleUnitFigureLimit, battleUnitVisibleTo, BATTLE_TICK_MS, createBattleReplay, NAVAL_CIRCLE_RADIUS, stepBattleReplay,
+  atlas, battleArcherInMelee, battleUnitFigureLimit, battleUnitMeleeOpponent, battleUnitSpacing, battleUnitVisibleTo, BATTLE_TICK_MS, createBattleReplay, NAVAL_CIRCLE_RADIUS, stepBattleReplay,
   tacticalSettlementTerrain, tacticalToWorld,
 } from "@crownmere/simulation";
 import type { BattleSide, Point, ReplayCombat } from "@crownmere/simulation";
@@ -52,8 +52,9 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
     faction: unit.faction ?? factionOf(unit.side), color: factionColor(unit.faction ?? factionOf(unit.side)), side: alignment(unit.side),
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
-    formation: unit.formation, pace: unit.pace, dismounted: unit.dismounted,
+    formation: unit.formation, spacing: battleUnitSpacing(unit), pace: unit.pace, dismounted: unit.dismounted,
     closeCombat: combat.state.tick > 0 && battleArcherInMelee(combat.state, unit, terrain),
+    meleeTargetId: combat.state.tick ? battleUnitMeleeOpponent(combat.state, unit, terrain) : undefined,
     figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed, ...battleUnitWallView(combat.state, unit, terrain),
   }));
   markers.push(...battleStructureMarkers(combat.state, location), ...alliedBattleAnnotations(combat.state, location, terrain),
@@ -138,6 +139,7 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
           markers={replayMarkers(current, location)} settlement={settlement} settlementDamage={settlementDamage}
           wallSectionStrengths={current.kind === "land" ? current.state.wallSectionStrengths : undefined}
           towerStrengths={current.kind === "land" ? current.state.towerStrengths : undefined}
+          fallen={current.kind === "land" ? { batches: current.state.fallen, attacker: location.attacker, defender: location.defender } : undefined}
           naturalRelief={naturalRelief} fieldCamp={fieldCamp} paused={!playing || reducedMotion}
           showZoomControls pickMode="none" onSelect={ignoreBoardSelection} />
         {current.kind === "land" && <BattleReinforcements state={current.state} location={location}

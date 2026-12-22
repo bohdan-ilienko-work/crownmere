@@ -1,9 +1,10 @@
-import { atlas, battleWindow, cityCourtyard, findLandRoute, findTerrainRoute, landCost, limitRoute, provinceAt, tacticalToWorld, worldToTactical } from './atlas';
+import { atlas, battleWindow, cityCourtyard, crossings, findLandRoute, findTerrainRoute, landCost, limitRoute, provinceAt, tacticalToWorld, worldToTactical } from './atlas';
 import type { LandRoute, Point, Province } from './atlas';
-import { BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, createBattle, landUnitCanFight, LAND_UNITS } from './battle';
+import { BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, createBattle, landUnitCanFight, landUnitIsCavalry, LAND_UNITS } from './battle';
 import type { BattleAITemperament, BattleReinforcement, BattleSpec, BattleTerrain, BattleUnitSpec } from './battle';
-import { BATTLE_FRONT_GATE, battleReachability, insideBattleCourt } from './battle-navigation';
-import { footprintFits } from './battle-placement';
+import { battleDeploymentZone, deploymentZoneFits } from './battle-deployment';
+import { BATTLE_FRONT_GATE, battleReachability, crossesWall, dot, insideBattleCourt, subtract } from './battle-navigation';
+import { footprintFits, nearbyBattlePoints } from './battle-placement';
 import { canEnterLand, diplomaticStatus, getDiplomaticPair, treatyPartner } from './diplomacy';
 import { factionTraditionBonus } from './faction-traditions';
 import { heroBattleEffects, heroForGroup } from './heroes';
@@ -485,6 +486,185 @@ function deployRealmUnits(state: RealmState, encounter: RealmLandEncounter, own:
   return deployed;
 }
 
+function spreadFieldDeployment(encounter: RealmLandEncounter, terrain: BattleTerrain): BattleUnitSpec[] {
+  const { battle, field } = encounter;
+  const approach = battle.approach;
+  const across: Point = [-approach[1], approach[0]];
+  const meeting = battle.meeting!;
+  const camp = battle.fieldCamp && planTacticalCamp(field, whiteBraidCampCity,
+    battle.fieldCamp === true ? 'original' : 'populated');
+  const legal = ([x, y]: Point) => x > 0 && y > 0 && x < battle.size[0] && y < battle.size[1]
+    && Number.isFinite(terrain.costAt([x, y]));
+  return (['attacker', 'defender'] as const).flatMap((side) => {
+    const units = battle.units.filter((unit) => unit.side === side);
+    if (units.length < 2) return units;
+    const zone = battleDeploymentZone(battle, side);
+    const sign = side === 'attacker' ? -1 : 1;
+    const lateral = (point: Point) => dot(subtract(point, meeting), across);
+    const depth = (point: Point) => dot(subtract(point, meeting), approach) * sign;
+    const offsets = units.map(({ position }) => lateral(position));
+    const center = (Math.min(...offsets) + Math.max(...offsets)) / 2;
+    const front = Math.min(...units.map(({ position }) => depth(position)));
+    const ground = units.map((unit) => ({ unit, forest: !!terrain.forestAt?.(unit.position) }));
+    const forestUnits = ground.filter(({ forest }) => forest).length;
+    const countByCover = (forest: boolean) => forest ? forestUnits : units.length - forestUnits;
+    // Secure the smaller clearings or woodland pockets before fitting the larger ranks.
+    ground.sort((a, b) => countByCover(a.forest) - countByCover(b.forest));
+
+    const fitRanks = (minimum: number, wider: number, deeper: number) => {
+      const positions = new Map<string, Point>();
+      for (const { unit, forest } of ground) {
+        const start = unit.position;
+        const target = add(add(start, across, (lateral(start) - center) * wider), approach, (depth(start) - front) * sign * deeper);
+        let position: Point | undefined;
+        for (const point of nearbyBattlePoints(target, 6)) {
+          if (!deploymentZoneFits(zone, point, 5) || [...positions.values()].some((other) => distance(other, point) < minimum - EPSILON)
+            || !!terrain.forestAt?.(point) !== forest || !footprintFits(point, 5, legal)
+            || camp && tacticalCampContains(camp, tacticalToWorld(point, field), 4.1)
+            || !directLegal(start, point, (sample) => footprintFits(sample, 2, legal), 2)) continue;
+          position = point;
+          break;
+        }
+        if (!position) return;
+        positions.set(unit.id, position);
+      }
+      return units.map((unit) => ({ ...unit, position: positions.get(unit.id)! }));
+    };
+    return (units.length >= 12 ? fitRanks(23, 1, 0.6) : undefined) ?? fitRanks(18, 0.55, 0.35) ?? units;
+  });
+}
+
+function openingRole(unit: BattleUnitSpec): 'cavalry' | 'artillery' | 'ram' | undefined {
+  if (unit.commander) return;
+  if (landUnitIsCavalry(unit.kind)) return 'cavalry';
+  if (unit.kind === 'BAL') return 'artillery';
+  if (unit.kind === 'RAM' || unit.kind === 'S') return 'ram';
+}
+
+function placeOpeningSpecialists(encounter: RealmLandEncounter, deployment: ReturnType<typeof siegeDeploymentTerrain>,
+  ranks?: readonly [CampBattleRanks, CampBattleRanks]): BattleUnitSpec[] {
+  const { battle, field } = encounter;
+  const { terrain, state: siege } = deployment;
+  const { approach } = battle;
+  const across: Point = [-approach[1], approach[0]];
+  const meeting = battle.meeting!;
+  const camp = battle.fieldCamp && planTacticalCamp(field, whiteBraidCampCity,
+    battle.fieldCamp === true ? 'original' : 'populated');
+  const lateral = (point: Point) => dot(subtract(point, meeting), across);
+  const signedDepth = (point: Point) => dot(subtract(point, meeting), approach);
+  const elevation = terrain.elevationAt ?? (() => 0);
+  const openGround = (point: Point) => footprintFits(point, 5, (sample) => !terrain.forestAt?.(sample));
+  const narrowApproach = encounter.mode === 'field' && crossings.some(({ kind, center }) =>
+    kind === 'bridge' && distance(center, encounter.point) <= 5);
+  let routing = siege;
+
+  return (['attacker', 'defender'] as const).flatMap((side, index) => {
+    const units = battle.units.filter((unit) => unit.side === side);
+    // Small bridge detachments run in the established approach order.
+    if (narrowApproach && units.length <= 10) return units;
+    const infantry = units.filter((unit) => !unit.commander && !openingRole(unit));
+    if (!infantry.length || !units.some(openingRole)) return units;
+    const zone = battleDeploymentZone(battle, side);
+    const sign = side === 'attacker' ? -1 : 1;
+    const depth = (point: Point) => sign * signedDepth(point);
+    const ranksForSide = ranks?.[index];
+    const deployed = units.map((unit) => ({ ...unit }));
+    const front = Math.min(...infantry.map(({ position }) => depth(position)));
+    const rear = Math.max(...infantry.map(({ position }) => depth(position)));
+    const left = Math.min(...infantry.map(({ position }) => lateral(position)));
+    const right = Math.max(...infantry.map(({ position }) => lateral(position)));
+    const center = (left + right) / 2;
+    const fitsSpacing = (minimum: number) => units.every(({ position }, i) =>
+      units.slice(i + 1).every((other) => distance(position, other.position) >= minimum - EPSILON));
+    const spacing = battle.gate ? 12 : fitsSpacing(23) ? 23 : fitsSpacing(18) ? 18 : 14;
+    const groundHeight = infantry.reduce((total, { position }) => total + elevation(position), 0) / infantry.length;
+    const at = (offset: number, back: number) => add(add(meeting, across, offset), approach, sign * back);
+    const flankDepth = front + (rear - front) * 0.4;
+    const ballistaDepth = rear + spacing;
+    const ramDepth = battle.gate && side === 'attacker' ? front + spacing : rear + spacing;
+    const campClear = (point: Point) => (!ranksForSide || signedDepth(point) * ranksForSide.direction >= ranksForSide.minimum - EPSILON)
+      && (!camp || !tacticalCampContains(camp, tacticalToWorld(point, field), 4.1));
+    const legal = ([x, y]: Point) => x > 0 && y > 0 && x < battle.size[0] && y < battle.size[1]
+      && Number.isFinite(terrain.costAt([x, y]));
+    const flank = [-1, 1].map((direction) => at((direction < 0 ? left : right) + direction * spacing, flankDepth));
+    const targets = {
+      cavalry: flank.flatMap((point) => [...nearbyBattlePoints(point, 11)]),
+      artillery: [center, (left + center) / 2, (right + center) / 2, left, right]
+        .flatMap((offset) => [...nearbyBattlePoints(at(offset, ballistaDepth), 10)]),
+      ram: [battle.gate ? 0 : center, (left + center) / 2, (right + center) / 2]
+        .flatMap((offset) => [...nearbyBattlePoints(at(offset, ramDepth), 9)]),
+    };
+    const specialists = deployed.filter(openingRole).sort((a, b) => Number(openingRole(b) === 'ram') - Number(openingRole(a) === 'ram'));
+    let nextFlank = -1;
+
+    for (const unit of specialists) {
+      const role = openingRole(unit)!;
+      const start = unit.position;
+      const outside = siege && insideBattleCourt(siege, start);
+      const inner = siege && insideBattleCourt(siege, start, 'inner');
+      const inCompartment = (point: Point) => !siege || insideBattleCourt(siege, point) === outside
+        && insideBattleCourt(siege, point, 'inner') === inner;
+      const score = (point: Point) => {
+        const x = lateral(point);
+        const back = depth(point);
+        const woodland = openGround(point) ? 0 : terrain.forestAt?.(point) ? 320 : 160;
+        const travel = distance(start, point) * 0.15;
+        if (role === 'cavalry') {
+          const direction = x < center ? -1 : 1;
+          const wing = direction < 0 ? left - x : x - right;
+          return woodland + travel + Math.abs(back - flankDepth) * 0.5
+            + Math.min(Math.abs(wing - spacing), Math.abs(wing - spacing * 2)) + Math.max(0, spacing - wing) * 2
+            + (direction === nextFlank ? 0 : 7);
+        }
+        if (role === 'ram') return woodland + travel + Math.abs(back - ramDepth) * 1.8
+          + Math.abs(x - (battle.gate ? 0 : center)) * 0.9;
+        const height = elevation(point);
+        const grade = Math.max(...[[-5, 0], [5, 0], [0, -5], [0, 5]]
+          .map(([dx, dy]) => Math.abs(elevation([point[0] + dx, point[1] + dy]) - height)));
+        const rise = Math.min(4, Math.max(0, height - groundHeight));
+        return woodland + travel + Math.abs(back - ballistaDepth) * 1.2 + Math.abs(x - center) * 0.35
+          + Math.max(0, grade - 1.2) * 14 - rise * 4;
+      };
+      const originalScore = score(start);
+      const choices = targets[role].map((point) => ({ point, cost: score(point) }))
+        .filter(({ cost }) => cost < originalScore - EPSILON).sort((a, b) => a.cost - b.cost);
+      const available = (point: Point) => deploymentZoneFits(zone, point, 5) && campClear(point)
+        && deployed.every((other) => other === unit || distance(other.position, point) >= spacing - EPSILON)
+        && footprintFits(point, 5, (sample) => legal(sample) && inCompartment(sample));
+      const straight = (point: Point) => (!siege || !crossesWall(siege, start, point))
+        && directLegal(start, point, (sample) => footprintFits(sample, 2, legal), 2);
+      let preferred = choices.find(({ point }) => available(point) && straight(point))?.point;
+      if (role !== 'cavalry' && !openGround(preferred ?? start)) {
+        const clear = choices.filter(({ point }) => openGround(point) && available(point));
+        routing ??= createBattle(battle);
+        const routeTerrain: BattleTerrain = siege ? { costAt: (point) => inCompartment(point) ? terrain.costAt(point) : Infinity } : terrain;
+        const reachable = battleReachability(routing, start, routeTerrain);
+        let open = clear.find(({ point }) => reachable(point))?.point;
+        if (!open) {
+          // A narrow clearing can fit an engine between the regular rank slots.
+          const back = role === 'artillery' ? ballistaDepth : ramDepth;
+          const pockets: { point: Point; cost: number }[] = [];
+          const sample = 2;
+          const firstRow = Math.ceil((back - spacing * 3) / sample) * sample;
+          const firstOffset = Math.ceil((left - spacing * 3) / sample) * sample;
+          for (let row = firstRow; row <= back + spacing * 2; row += sample) {
+            for (let offset = firstOffset; offset <= right + spacing * 3; offset += sample) {
+              const point = at(offset, row);
+              if (available(point) && openGround(point)) pockets.push({ point, cost: score(point) });
+            }
+          }
+          pockets.sort((a, b) => a.cost - b.cost);
+          open = pockets.find(({ point }) => reachable(point))?.point;
+        }
+        preferred = open ?? preferred;
+      }
+      if (preferred) unit.position = preferred;
+      if (role === 'cavalry') nextFlank = lateral(unit.position) < center ? 1 : -1;
+    }
+    return deployed;
+  });
+}
+
 // Strategic steps, including the cost of detours to a ford or a bridge.
 export const REINFORCEMENT_RANGE = 42;
 const MAX_RELIEF_COST = 52;
@@ -700,17 +880,20 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
       canRetreat: mode === 'field' && defender && !defender.retreated ? landRetreatOptions(state, defender, attacker.position, attacker.id, axis) : [],
     };
     const defending = [...(defender?.units ?? []), ...(mode === 'assault' ? city?.garrison.filter(({ strength }) => strength > 0) ?? [] : [])];
-    const ranks = campBattleRanks(encounter, attacker.units.length, defending.length, broadRanks);
+    let ranks = campBattleRanks(encounter, attacker.units.length, defending.length, broadRanks);
     const deployment = siegeDeploymentTerrain(encounter);
     let attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, deployment, city, broadRanks, ranks?.[0]);
     let defenders = deployRealmUnits(state, encounter, defender, defending, false, deployment, city, broadRanks, ranks?.[1]);
     if (ranks && (!attackers || !defenders)) {
+      ranks = undefined;
       attackers = deployRealmUnits(state, encounter, attacker, attacker.units, true, deployment, city, broadRanks);
       defenders = deployRealmUnits(state, encounter, defender, defending, false, deployment, city, broadRanks);
     }
     if (attackers && defenders) {
-      encounter.battle.units = [...attackers, ...defenders];
+      battle.units = [...attackers, ...defenders];
+      if (!state.tutorial && mode === 'field' && !ranks) battle.units = spreadFieldDeployment(encounter, deployment.terrain);
       if (!state.tutorial) {
+        battle.units = placeOpeningSpecialists(encounter, deployment, ranks);
         const reserves = enlistReinforcements(state, encounter);
         if (reserves.length) battle.reinforcements = reserves;
         const invitation = reserves.find(({ allied, faction }) => allied && faction === state.player);

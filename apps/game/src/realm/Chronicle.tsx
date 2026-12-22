@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { HERO_TRAITS, immediateProvinceEffects, LAND_UNITS, realmProvinceEventChoices, realmProvinceEventEffects, realmProvinceWeatherList } from "@crownmere/simulation";
 import type { HeroTrait, RealmLogEntry, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
+import { translate } from "../locales/messages";
 import { UnitPortrait } from "./UnitPortrait";
 import { Button, Crest, Dialog, factionName, provinceName } from "./ui";
 import type { RealmSession } from "./useRealm";
@@ -160,10 +161,13 @@ export function Chronicle({ realm, session, close, replay }: { realm: RealmState
   }), [realm]);
   const selected = news.find(({ id }) => id === entryId);
   const text = searchable(query.trim());
-  const matching = news.filter(({ entry, style, story, text: headline }) => (filter === "all" || filter === style.filter) && (!text || searchable(
-    [headline, entry.text, entry.details, story?.title, story?.lead, ...(story?.details ?? []), style.label,
-      entry.faction === null ? "" : factionName(entry.faction), `раунд ${entry.round}`].join(" "),
-  ).includes(text)));
+  const matching = news.filter(({ entry, style, story, text: headline }) => {
+    if (filter !== "all" && filter !== style.filter) return false;
+    if (!text) return true;
+    const labels = [headline, entry.text, entry.details, story?.title, story?.lead, ...(story?.details ?? []), style.label,
+      entry.faction === null ? "" : factionName(entry.faction), `раунд ${entry.round}`].filter((label): label is string => !!label);
+    return searchable(labels.join(" ")).includes(text) || searchable(labels.map((label) => translate(label)).join(" ")).includes(text);
+  });
   const entries = matching.slice(0, visible);
 
   return <>
