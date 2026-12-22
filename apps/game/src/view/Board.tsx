@@ -75,6 +75,8 @@ export interface BoardProps {
   onSelect: (selection: BoardSelection) => void;
   onDeploy?: (selection: BoardSelection) => void;
   dragDeployment?: boolean;
+  boxSelection?: boolean;
+  onBoxSelection?: (ids: readonly string[]) => void;
   registerMarchViewport?: (probe?: (path: readonly Point[]) => boolean) => void;
 }
 
@@ -114,6 +116,7 @@ interface PointerDrag {
   last: Point;
   moved: boolean;
   formation?: string;
+  box?: boolean;
   firstTap?: Point;
   quickZoom?: 'waiting' | 'active';
 }
@@ -258,6 +261,8 @@ class BoardView {
     private readonly select: (selection: BoardSelection) => void,
     private readonly deploy: (selection?: BoardSelection) => boolean,
     private readonly pickMode: () => BoardProps['pickMode'],
+    private readonly selectionFrame: HTMLDivElement,
+    private readonly boxAction: () => BoardProps['onBoxSelection'],
     private readonly showChoices: (choices: BoardChoices | null) => void,
     reportError: (message: string | null) => void,
     profile: RenderProfile,
@@ -814,6 +819,15 @@ class BoardView {
       const base = this.pixelAt(position, elevation + (marker.kind === 'unit' ? 0.9 : 0.3));
       const box = this.placedLabels.get(marker.id);
       const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
+      if (marker.kind === 'unit' && this.mode === 'battle' && !clickedLabel) {
+        const tolerance = Math.max(12, scale * 0.65 + 4);
+        if (distance(base, pixel) > scale * 25 + tolerance) continue;
+        const anchors = this.actors.visibleFigureAnchors(marker.id);
+        let score = Infinity;
+        for (const [x, y, level] of anchors) score = Math.min(score, distance(pixel, this.pixelAt([x, y], level)) / tolerance);
+        if (score <= 1) hits.push({ marker, point: base, score });
+        continue;
+      }
       const markerRadius = marker.kind === 'unit' ? 3.7 * scale : marker.kind === 'city' ? 2 * scale : this.mode === 'battle' ? 1.65 * scale : 3.0 * scale;
       const radius = Math.max(14, markerRadius + 3);
       const fromBase = distance(base, pixel);
@@ -822,6 +836,46 @@ class BoardView {
       if (score <= 1) hits.push({ marker, point: base, score });
     }
     return hits.sort((a, b) => a.score - b.score);
+  }
+
+  private boxBounds(from: Point, to: Point): LabelBox {
+    const clamp = (point: Point): Point => [
+      Math.max(0, Math.min(this.width, point[0])),
+      Math.max(0, Math.min(this.height, point[1])),
+    ];
+    const a = clamp(from);
+    const b = clamp(to);
+    return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(a[0] - b[0]), height: Math.abs(a[1] - b[1]) };
+  }
+
+  private showBox(bounds?: LabelBox) {
+    const frame = this.selectionFrame;
+    frame.hidden = !bounds;
+    if (!bounds) return;
+    frame.style.transform = `translate(${bounds.x}px, ${bounds.y}px)`;
+    frame.style.width = `${bounds.width}px`;
+    frame.style.height = `${bounds.height}px`;
+  }
+
+  private selectBox(start: Point, end: Point, moved: boolean) {
+    const eligible = (marker: BoardMarker) => marker.side === 'friendly' && (marker.kind === 'unit' || marker.kind === 'fleet')
+      && marker.selectionEligible !== false && !marker.routed && (marker.strength ?? 100) > 0;
+    const pick = this.boxAction();
+    if (!pick) return;
+    this.meter.markInput(performance.now());
+    if (!moved) {
+      const hit = this.markerHits(end).find(({ marker }) => eligible(marker));
+      pick(hit ? [hit.marker.id] : []);
+      return;
+    }
+    const { x, y, width, height } = this.boxBounds(start, end);
+    const contains = ([left, top]: Point) => left >= x && top >= y && left <= x + width && top <= y + height;
+    pick(this.markers.filter((marker) => {
+      if (!eligible(marker)) return false;
+      const anchors = this.actors.visibleFigureAnchors(marker.id);
+      if (anchors.length) return anchors.some(([x, y, level]) => contains(this.pixelAt([x, y], level)));
+      return marker.kind === 'fleet' && contains(this.pixelAt(this.actors.positionOf(marker), this.actors.elevationOf(marker) + 0.3));
+    }).map(({ id }) => id));
   }
 
   // A tap on the parapet projects to ground behind the wall. Intersect the screen
@@ -969,10 +1023,15 @@ class BoardView {
 
   private canDoubleTapZoom(first: Point, second: Point) {
     const mode = this.pickMode();
-    return mode !== 'point' && mode !== 'target' && !this.deploy()
-      && !this.markerHits(first).length && !this.markerHits(second).length
-      && (mode !== 'siege' || !this.wallAt(first) && !this.wallAt(second) && !this.towerAt(first) && !this.towerAt(second))
+    return mode !== 'point' && mode !== 'target' && mode !== 'none'
+      && !this.tacticalTapTarget(first, mode) && !this.tacticalTapTarget(second, mode)
       && !this.tradeRouteAt(first) && !this.tradeRouteAt(second);
+  }
+
+  private tacticalTapTarget(point: Point, mode = this.pickMode()) {
+    return this.markerHits(point).length > 0
+      || (mode === 'siege' || mode === 'direct') && !!this.wallAt(point)
+      || mode === 'siege' && !!this.towerAt(point);
   }
 
   private down = (event: PointerEvent) => {
@@ -988,22 +1047,27 @@ class BoardView {
       this.takeTouchTap();
       this.pinch = this.pinchState();
       this.drag = undefined;
+      this.showBox();
       this.actors.setDeploymentGhost();
       this.invalidate();
       return;
     }
     const pending = this.takeTouchTap();
+    if (this.mode === 'battle' && this.boxAction()) {
+      this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false, box: true };
+      return;
+    }
     if (pending && event.pointerType === 'touch' && performance.now() - pending.time <= doubleTapDelay
       && distance(point, pending.point) <= doubleTapRadius
-      && (this.pickMode() !== 'siege' || this.canDoubleTapZoom(pending.point, point))) {
+      && (this.mode !== 'battle' || this.canDoubleTapZoom(pending.point, point))) {
       this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false,
         firstTap: pending.point, quickZoom: 'waiting' };
       return;
     }
     if (pending) this.tap(pending.point);
     const picked = this.deploy() ? this.markerHits(point)[0]?.marker : undefined;
-    const formation = this.markers.find(({ id, kind, side }) =>
-      id === picked?.id && side === 'friendly' && (kind === 'unit' || kind === 'fleet'))?.id;
+    const formation = picked?.side === 'friendly' && picked.selectionEligible !== false
+      && (picked.kind === 'unit' || picked.kind === 'fleet') ? picked.id : undefined;
     this.drag = { pointerId: event.pointerId, start: point, last: point, moved: false, formation };
   };
 
@@ -1032,6 +1096,10 @@ class BoardView {
     }
     if (distance(this.drag.start, point) > dragThreshold) this.drag.moved = true;
     if (!this.drag.moved) return;
+    if (this.drag.box) {
+      this.showBox(this.boxBounds(this.drag.start, point));
+      return;
+    }
     if (this.drag.formation) {
       const world = this.worldAt(point, true);
       const naval = this.markers.find(({ id }) => id === this.drag?.formation)?.kind === 'fleet';
@@ -1050,8 +1118,12 @@ class BoardView {
     const point = this.relative(event);
     if (this.drag?.pointerId === event.pointerId) {
       const moved = this.drag.moved || distance(this.drag.start, point) > dragThreshold;
-      if (!moved) {
-        if (event.pointerType === 'touch' && !this.drag.quickZoom) this.queueTouchTap(point);
+      if (this.drag.box) {
+        this.selectBox(this.drag.start, point, moved);
+      } else if (!moved) {
+        const mode = this.pickMode();
+        if (event.pointerType === 'touch' && !this.drag.quickZoom
+          && ((mode !== 'direct' && mode !== 'siege') || !this.tacticalTapTarget(point, mode))) this.queueTouchTap(point);
         else if (this.drag.firstTap && this.canDoubleTapZoom(this.drag.firstTap, point)) this.zoom(doubleTapScale, point);
         else this.tap(point);
       } else if (this.drag.formation) {
@@ -1082,6 +1154,7 @@ class BoardView {
     const captures = [...this.pointers.keys()];
     this.pointers.clear();
     const preview = this.drag?.formation && this.drag.moved;
+    if (this.drag?.box) this.showBox();
     this.drag = undefined;
     this.pinch = undefined;
     if (this.pinchFrame !== undefined) cancelAnimationFrame(this.pinchFrame);
@@ -1165,14 +1238,16 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
-  pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, onMetrics, registerMarchViewport }: BoardProps) {
+  pickMode = 'markers', onSelect, onDeploy, dragDeployment = false, boxSelection = false, onBoxSelection, onMetrics, registerMarchViewport }: BoardProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const approachOutline = useRef<HTMLDivElement>(null);
+  const selectionFrame = useRef<HTMLDivElement>(null);
   const view = useRef<BoardView>(null);
   const labelNodes = useRef(new Map<string, HTMLSpanElement>());
   const onSelectRef = useRef(onSelect);
   const onDeployRef = useRef(onDeploy);
   const dragDeploymentRef = useRef(dragDeployment);
+  const boxActionRef = useRef(boxSelection ? onBoxSelection : undefined);
   const pickModeRef = useRef(pickMode);
   const [message, setMessage] = useState<string | null>(null);
   const [choices, setChoices] = useState<BoardChoices | null>(null);
@@ -1193,16 +1268,17 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
     onSelectRef.current = onSelect;
     onDeployRef.current = onDeploy;
     dragDeploymentRef.current = dragDeployment;
+    boxActionRef.current = boxSelection ? onBoxSelection : undefined;
     pickModeRef.current = pickMode;
-  }, [dragDeployment, onDeploy, onSelect, pickMode]);
+  }, [boxSelection, dragDeployment, onBoxSelection, onDeploy, onSelect, pickMode]);
 
   useLayoutEffect(() => {
     if (view.current) view.current.interruptGesture();
     else setChoices(null);
-  }, [mode, cameraKey, viewKey, pickMode, dragDeployment, pickTradeRoutes]);
+  }, [mode, cameraKey, viewKey, pickMode, dragDeployment, boxSelection, pickTradeRoutes]);
 
   useLayoutEffect(() => {
-    if (!canvas.current) return;
+    if (!canvas.current || !selectionFrame.current) return;
     setMessage(null);
     try {
       view.current = new BoardView(canvas.current, mode, { minX, minY, maxX, maxY }, labelNodes.current,
@@ -1210,7 +1286,8 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
           if (!dragDeploymentRef.current) return false;
           if (selection) onDeployRef.current?.(selection);
           return Boolean(onDeployRef.current);
-        }, () => pickModeRef.current, setChoices, setMessage, 'basic', settlement, naturalRelief, fieldCamp);
+        }, () => pickModeRef.current, selectionFrame.current, () => boxActionRef.current, setChoices, setMessage, 'basic',
+        settlement, naturalRelief, fieldCamp);
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
       setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
@@ -1297,6 +1374,9 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
           </span>
         ))}
       </div>
+      <div ref={selectionFrame} hidden aria-hidden="true" data-battle-selection-box=""
+        style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', boxSizing: 'border-box',
+          border: '2px dashed #fff0b8', background: '#c4e7a033', boxShadow: '0 0 0 1px #28211690' }} />
       {showZoomControls && !message && <div style={{ position: 'absolute', top: '50%', [zoomSide]: `max(12px, env(safe-area-inset-${zoomSide}))`,
         transform: 'translateY(-50%)', display: 'grid', background: '#231e17f5', border: '1px solid #aa8c61',
         borderRadius: 2, boxShadow: '0 3px 8px #1a120b60' }}>

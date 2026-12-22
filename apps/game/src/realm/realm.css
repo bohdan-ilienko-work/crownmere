@@ -188,11 +188,27 @@
 }
 .combat-roster-rail .combat-roster-page { width: 44px; padding: 0; justify-content: center; }
 .combat-roster-page:first-child svg { transform: rotate(180deg); }
-.combat-order-rail { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; }
+.combat-order-rail { position: relative; display: flex; justify-content: center; max-width: 100%; }
 .combat-orders, .combat-cards { max-width: 100%; }
-.combat-order-rail > .combat-engineering { flex-wrap: wrap; align-items: center; padding: 3px; }
-.combat-engineering button:disabled { opacity: .58; }
-.combat-construction-state { display: grid; gap: 2px; padding: 2px 6px; font-size: var(--realm-label); }
+.combat-orders button:disabled, .combat-command-popover button:disabled { opacity: .5; }
+.combat-stop-mark, .combat-box-mark, .combat-formation-mark { display: inline-block; flex: none; }
+.combat-stop-mark { width: 10px; height: 10px; border-radius: 1px; background: currentColor; }
+.combat-box-mark { width: 16px; height: 13px; border: 1.5px dashed currentColor; border-radius: 2px; }
+.combat-formation-mark { width: 13px; height: 9px; border-block: 1px solid currentColor; position: relative; }
+.combat-formation-mark::after { content: ""; position: absolute; inset: 3px 0 auto; border-top: 1px solid currentColor; }
+.combat-command-popover {
+  position: absolute; z-index: 1; bottom: calc(100% + 6px); left: 50%; translate: -50% 0;
+  width: min(250px, calc(100vw - 24px)); max-width: none; max-height: 60dvh; overflow-y: auto;
+  display: grid; justify-content: stretch; gap: 5px; padding: 6px; background: #102b28fa;
+}
+.combat-command-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.combat-command-popover button { min-width: 0; }
+.combat-command-popover button svg { width: 14px; height: 14px; flex: none; }
+.combat-fatigue { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 9px; padding: 1px 5px 3px; color: var(--hint); font-size: var(--realm-label); }
+.combat-fatigue progress { width: 100%; height: 6px; accent-color: var(--gold); }
+.combat-engineering { display: grid; gap: 4px; padding-top: 4px; border-top: 1px solid #718c7044; }
+.combat-engineering .combat-command-row button { white-space: normal; }
+.combat-construction-state { display: grid; gap: 2px; padding: 2px 5px; font-size: var(--realm-label); }
 .combat-construction-state span { color: var(--gold); font-variant-numeric: tabular-nums; }
 .combat-cards .unit-card { min-width: 63px; }
 .combat-cards .unit-card > span { flex: 1 1 0; min-width: 0; }
@@ -372,9 +388,7 @@
 }
 .realm-map-bottom.under-route { visibility: hidden; }
 .combat-cards { touch-action: pan-x; user-select: none; -webkit-user-select: none; }
-.combat-cards[data-grouping] { touch-action: none; }
 .combat-selection { color: var(--leaf); font-size: 10px; text-align: center; background: #132d29; padding-inline: 5px; border-radius: 4px; }
-.camera-command { width: 44px; }
 
 .ownership-stat[aria-pressed=true] { border-radius: 6px; background: #35523c; }
 

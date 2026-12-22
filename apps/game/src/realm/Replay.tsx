@@ -52,6 +52,7 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
     faction: unit.faction ?? factionOf(unit.side), color: factionColor(unit.faction ?? factionOf(unit.side)), side: alignment(unit.side),
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
+    formation: unit.formation, pace: unit.pace, dismounted: unit.dismounted,
     closeCombat: combat.state.tick > 0 && battleArcherInMelee(combat.state, unit, terrain),
     figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed, ...battleUnitWallView(combat.state, unit, terrain),
   }));

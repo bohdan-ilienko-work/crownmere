@@ -229,7 +229,7 @@ it('defends the level-six palace against a starting army and preserves its quart
   expect(palaceState().owner).toBe(1);
   expect(cityDevelopment(palaceState())).toMatchObject({ level: 6, districts });
   expect(palaceState().garrison).toHaveLength(5);
-}, 20_000);
+}, 90_000);
 
 it('normalizes old saves without moving provinces or unlocking scripted tutorial districts', () => {
   const original = createRealm({ player: 1, opponents: [4] });

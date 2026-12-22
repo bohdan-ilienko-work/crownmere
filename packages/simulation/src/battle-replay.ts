@@ -67,8 +67,9 @@ function matches<T>(actual: T, expected: T): boolean {
 
 function landMatches({ state, ending }: LandReplay): boolean {
   const units = (battle: BattleState) => battle.units.map(({ id, strength, morale, shield, position, routed, supplies, construction,
-    wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied }) =>
-    [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied]);
+    wallStationId, wallTraversal, ladderDeployment, reinforcementArmyId, faction, allied, formation, pace, fatigue, dismounted }) =>
+    [id, strength, morale, shield, position, routed, supplies, construction, wallStationId, wallTraversal, ladderDeployment,
+      reinforcementArmyId, faction, allied, formation, pace, fatigue, dismounted]);
   const checkpoints = (battle: BattleState) => battle.logs.filter(({ type }) =>
     type === 'gate-open' || type === 'wall-breach' || type === 'tower-destroyed'
     || type === 'ladder-ready' || type === 'ladder-repelled' || type === 'reinforcement-arrived');

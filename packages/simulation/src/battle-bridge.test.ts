@@ -47,7 +47,7 @@ function playCrossing(heading: number, count: number, staged: boolean, toBank = 
   const destinationIds = attackers.map(({ id }) => id);
   expect(issueGroupBattleMove(battle, destinationIds, target, terrain)).toBe(count);
   const before = formations.map(({ position }) => world(position));
-  for (let tick = 0; tick < 800; tick += 1) {
+  for (let tick = 0; tick < 900; tick += 1) {
     stepBattle(battle, terrain, []);
     for (const [index, unit] of formations.entries()) {
       const now = world(unit.position);

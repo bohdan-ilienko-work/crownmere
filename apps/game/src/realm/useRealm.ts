@@ -1,7 +1,7 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, battleConstructionQuote, battleDeploymentZone, BATTLE_TICK_MS, cityCount, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
+  actRealm, advanceRealmBot, battleConstructionQuote, battleDeploymentZone, BATTLE_TICK_MS, cityCount, configureBattleDeployment, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
   deployNavalShip, deploymentZoneFits, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalDeploymentZone, navalTerrain,
   realmBattleTerrain, resetBattleDeployment, resetNavalDeployment,
   realmFactionIdentity, realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
@@ -441,18 +441,27 @@ export function useRealm(reducedMotion = false) {
     const state = current.current;
     const arena = state?.realm.pending;
     if (!state?.combat || state.combat.auto || kind !== state.combat.kind || arena?.kind !== kind) return 0;
+    const side = state.realm.player === arena.attackerFaction ? "attacker" : state.realm.player === arena.defenderFaction ? "defender" : undefined;
+    if (!side) return 0;
+    const forces = state.combat.kind === "land" ? state.combat.state.units : state.combat.state.ships;
+    const requested = new Set(ids);
+    const subjects = forces.filter((unit) => unit.side === side && requested.has(unit.id)).map(({ id }) => id);
+    if (!subjects.length) return 0;
     let accepted = 0;
     if (state.combat.kind === "land" && arena.kind === "land") {
-      if (state.combat.stage !== "active" && (order.type === "build" || order.type === "wall" || order.type === "climb"
-        || order.type === "deploy-ladder" || order.type === "wall-section" || order.type === "siege-tower")) return 0;
-      const terrain = realmBattleTerrain(arena);
-      if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, ids, order.to, terrain,
-        "viaBreach" in order ? order.viaBreach : undefined);
-      else for (const id of ids) accepted += Number(issueBattleOrder(state.combat.state, id, order as BattleOrder, terrain));
-    } else if (state.combat.kind === "naval" && arena.kind === "naval") {
+      if (state.combat.stage === "deployment") {
+        if (order.type !== "formation" && order.type !== "pace" && order.type !== "dismount") return 0;
+        for (const id of subjects) accepted += Number(configureBattleDeployment(state.combat.state, id, order));
+      } else {
+        const terrain = realmBattleTerrain(arena);
+        if (order.type === "move") accepted = issueGroupBattleMove(state.combat.state, subjects, order.to, terrain,
+          "viaBreach" in order ? order.viaBreach : undefined);
+        else for (const id of subjects) accepted += Number(issueBattleOrder(state.combat.state, id, order as BattleOrder, terrain));
+      }
+    } else if (state.combat.stage === "active" && state.combat.kind === "naval" && arena.kind === "naval") {
       const terrain = navalTerrain(arena.spec);
-      if (order.type === "move") accepted = issueGroupNavalMove(state.combat.state, ids, order.to, terrain);
-      else for (const id of ids) accepted += Number(issueNavalOrder(state.combat.state, id, order as NavalOrder, terrain));
+      if (order.type === "move") accepted = issueGroupNavalMove(state.combat.state, subjects, order.to, terrain);
+      else for (const id of subjects) accepted += Number(issueNavalOrder(state.combat.state, id, order as NavalOrder, terrain));
     }
     if (accepted) publish(state);
     return accepted;
@@ -561,6 +570,34 @@ export function useRealm(reducedMotion = false) {
           ? deployNavalShip(state.combat.state, id, point, navalTerrain(arena.spec)) : false;
       if (placed) publish(state);
       return placed;
+    },
+    deployGroup(ids: string[], point: Point) {
+      const state = current.current;
+      const arena = state?.realm.pending;
+      if (!state?.combat || state.combat.auto || state.combat.stage !== "deployment" || !arena) return 0;
+      const side = state.realm.player === arena.attackerFaction ? "attacker" : "defender";
+      const currentBattle = state.combat;
+      const draft: Combat = currentBattle.kind === "land"
+        ? { ...currentBattle, state: { ...currentBattle.state, units: currentBattle.state.units.map((unit) => ({ ...unit })) } }
+        : { ...currentBattle, state: { ...currentBattle.state, ships: currentBattle.state.ships.map((unit) => ({ ...unit })),
+          weight: { ...currentBattle.state.weight } } };
+      const forces = draft.kind === "land" ? draft.state.units : draft.state.ships;
+      const selected = new Set(ids);
+      const group = forces.filter(({ id, side: alignment }) => selected.has(id) && alignment === side);
+      if (group.length < 2) return 0;
+      const center = group.reduce<Point>(([x, y], { position }) => [
+        x + position[0] / group.length, y + position[1] / group.length,
+      ], [0, 0]);
+      const target = ([x, y]: Point): Point => [x + point[0] - center[0], y + point[1] - center[1]];
+      const distanceToTarget = ([x, y]: Point) => Math.hypot(x - point[0], y - point[1]);
+      group.sort((a, b) => distanceToTarget(a.position) - distanceToTarget(b.position));
+      const terrain = arena.kind === "land" ? realmBattleTerrain(arena) : navalTerrain(arena.spec);
+      const placed = draft.kind === "land"
+        ? group.every(({ id, position }) => deployBattleUnit(draft.state, id, target(position), terrain))
+        : group.every(({ id, position }) => deployNavalShip(draft.state, id, target(position), terrain));
+      if (!placed) return 0;
+      publish({ ...state, combat: draft });
+      return group.length;
     },
     deployWall(id: string, stationId: string) {
       const state = current.current;

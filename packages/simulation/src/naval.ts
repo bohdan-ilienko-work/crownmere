@@ -81,7 +81,7 @@ export function prepareNavalEncounter(
   for (let index = 0; index < atlas.coordinates.windowSizes.length; index++) {
     const field = battleWindow(center, index);
     const spec: NavalBattleSpec = {
-      id, field, approach, meeting: worldToTactical(center, field), ships: [],
+      id, field, approach, meeting: worldToTactical(center, field), ships: [], tacticalRules: 'paced',
       size: scale(field.size, atlas.coordinates.tacticalUnitsPerStep),
     };
     if (!placeShips(spec, attacker, false, options.attackerShield, options.broadFormation)

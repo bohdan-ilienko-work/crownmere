@@ -1,6 +1,6 @@
 import { findTerrainRoute, tacticalToWorld, waterCost } from './atlas';
 import type { BattleWindow, Point } from './atlas';
-import { BATTLE_TICK_MS } from './battle';
+import { BATTLE_TICK_MS, PACED_BATTLE_TICKS } from './battle';
 import type { BattleSide } from './battle';
 import { add, compareBattleIds, direction, distance, scale, subtract, tangent } from './battle-navigation';
 import { battleLineDeploymentZone, deploymentZoneFits } from './battle-deployment';
@@ -30,6 +30,11 @@ export interface NavalBattleSpec {
   approach: Point;
   size: Point;
   ships: NavalShipSpec[];
+  tacticalRules?: 'paced';
+}
+
+export function navalBattleDurationTicks(spec: NavalBattleSpec): number {
+  return spec.tacticalRules === 'paced' ? PACED_BATTLE_TICKS : NAVAL_MAX_TICKS;
 }
 
 export interface NavalTerrain {
@@ -322,7 +327,8 @@ function progressShip(state: NavalBattleState, ship: NavalBattleShip, terrain: N
       ship.path = resumed.path;
     }
   }
-  let budget = NAVAL_SHIPS[ship.kind].speed / TICKS_PER_SECOND;
+  const pace = state.spec.tacticalRules === 'paced' ? 0.72 : 1;
+  let budget = NAVAL_SHIPS[ship.kind].speed * pace / TICKS_PER_SECOND;
   while (ship.path.length && budget > EPSILON) {
     const waypoint = ship.path[0];
     const remaining = distance(ship.position, waypoint);
@@ -431,7 +437,7 @@ export function stepNavalBattle(
     state.holdTicks.defender = difference < 0 ? state.holdTicks.defender + 1 : 0;
     const controlling = SIDES.find((side) => state.holdTicks[side] >= NAVAL_HOLD_TICKS);
     if (controlling) finishNavalBattle(state, controlling, 'circle');
-    else if (state.tick >= NAVAL_MAX_TICKS) finishNavalBattle(state, 'defender', 'timeout');
+    else if (state.tick >= navalBattleDurationTicks(state.spec)) finishNavalBattle(state, 'defender', 'timeout');
   }
   return state;
 }

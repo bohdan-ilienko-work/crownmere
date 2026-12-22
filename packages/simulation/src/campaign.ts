@@ -193,7 +193,7 @@ function prepareEncounter(campaign: Campaign, type: Encounter["type"], route: Ro
       id: `willow-${campaign.nextEncounter}`,
       kind: isAssault ? "assault" : "field",
       size: [field.size[0] * 4, field.size[1] * 4],
-      units: [], approach, meeting: meet, gate,
+      units: [], approach, meeting: meet, gate, tacticalRules: "paced",
     },
   };
   const terrain = terrainFor(encounter);

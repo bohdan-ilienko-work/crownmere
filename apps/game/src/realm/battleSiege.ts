@@ -1,4 +1,4 @@
-import { battleGateStrength, battleSiegeEntries, battleSiegeTowerStrength, battleUnitCanAct, battleUnitCanReceiveOrders, battleUnitElevation, battleWallClimbProgress, battleWallPostCovers,
+import { battleGateStrength, battleSiegeEntries, battleSiegeTowerStrength, battleUnitCanAct, battleUnitCanReceiveOrders, battleUnitCombatKind, battleUnitElevation, battleWallClimbProgress, battleWallPostCovers,
   battleWallSectionOpenAt, battleWallSectionStrength,
   landUnitCanAttackGate, landUnitCanClimb, landUnitCanUseWall, tacticalToWorld } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, BattleState, BattleTerrain, BattleUnit, BattleWall, BattleWindow, Point } from "@crownmere/simulation";
@@ -45,17 +45,17 @@ export interface SiegeWallSection extends SiegeDamageSite {
 
 export function canDefendWall(unit: BattleUnit): boolean {
   return unit.side === "defender" && !unit.commander && !unit.wallTraversal
-    && battleUnitCanReceiveOrders(unit) && landUnitCanUseWall(unit.kind);
+    && battleUnitCanReceiveOrders(unit) && landUnitCanUseWall(battleUnitCombatKind(unit));
 }
 
 export function siegeActionFor(site: SiegeSite, units: readonly BattleUnit[], side: BattleSide, deploying: boolean): SiegeAction | undefined {
   if (side === "attacker" && !deploying && site.kind === "gate") {
-    const enabled = site.strength ? units.some((unit) => !unit.commander && landUnitCanAttackGate(unit.kind)) : units.length > 0;
+    const enabled = site.strength ? units.some((unit) => !unit.commander && landUnitCanAttackGate(battleUnitCombatKind(unit))) : units.length > 0;
     return { enabled,
       reason: "Выберите отряд, способный повредить ворота.", order: site.strength ? { type: "gate", gateId: site.id } : { type: "move", to: site.inside } };
   }
   if (side === "attacker" && !deploying && site.kind === "ladder") {
-    return { enabled: units.some((unit) => landUnitCanClimb(unit.kind)),
+    return { enabled: units.some((unit) => !unit.commander && landUnitCanClimb(battleUnitCombatKind(unit))),
       reason: "Выберите пехоту для подъёма.", order: { type: "climb", entryId: site.id } };
   }
 }

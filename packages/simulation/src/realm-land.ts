@@ -650,7 +650,7 @@ export function prepareRealmLandBattle(state: RealmState, id: string, attacker: 
     const meeting = worldToTactical(settlement?.gate ?? point, field);
     const battle: BattleSpec = {
       id, kind: mode === 'assault' ? 'assault' : 'field', size: [field.size[0] * 4, field.size[1] * 4],
-      approach: courtAxis, meeting, units: [],
+      approach: courtAxis, meeting, units: [], tacticalRules: 'paced',
       ...(aiTemperaments ? { aiTemperaments } : {}),
       ...(state.tutorial ? {} : { moraleRules: 'witness', naturalRelief: true }),
       ...(!state.tutorial && mode !== 'assault' ? { fieldCamp: 'populated' } : {}),
