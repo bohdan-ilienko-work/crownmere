@@ -32,20 +32,20 @@ function ConquestChoices({ decision, realm, session }: { decision: Occupation; r
   const subject = restore ?? (picked?.choice === "vassalize" ? defender : faction);
   const loot = decision.canPlunder ? realmOccupationLoot(realm, cityId) : undefined;
   const spoils = loot && [
-    `+${loot.gold} зол.`,
+    `+${loot.gold} gold`,
     ...provinceCommodities.flatMap((id) => loot.materials[id] ? [`${commodityNames[id]} +${loot.materials[id]}`] : []),
   ].join(" · ");
   const damage = loot && [
-    `лояльность станет ${loot.loyalty}`,
-    loot.developmentLevels ? `уровень города −${loot.developmentLevels}` : "",
-    loot.gateDamage ? `прочность ворот −${loot.gateDamage}` : "",
-    loot.dockDamage ? `состояние порта −${loot.dockDamage}` : "",
-    loot.populationLoss ? `население −${loot.populationLoss}` : "",
+    `loyalty becomes ${loot.loyalty}`,
+    loot.developmentLevels ? `city level −${loot.developmentLevels}` : "",
+    loot.gateDamage ? `gate condition −${loot.gateDamage}` : "",
+    loot.dockDamage ? `port condition −${loot.dockDamage}` : "",
+    loot.populationLoss ? `population −${loot.populationLoss}` : "",
   ].filter(Boolean).join(" · ");
-  return <Dialog title={decision.secured ? "Город взят" : "Судьба завоёванной провинции"} wide blocked footer={<div className="conquest-footer">
+  return <Dialog title={decision.secured ? "City captured" : "Fate of conquered province"} wide blocked footer={<div className="conquest-footer">
     {session.notice && <small role="status">{session.notice}</small>}
     <Button primary onClick={() => session.send({ type: "resolve-occupation", id: decision.id, ...picked })}>
-      <Icon name="check" /> Утвердить решение
+      <Icon name="check" /> Confirm decision
     </Button>
   </div>}>
     <article className="conquest-decision campaign-artwork-layout">
@@ -53,21 +53,21 @@ function ConquestChoices({ decision, realm, session }: { decision: Occupation; r
         faction={subject} variant="panel" />
       <div>
         <h3>{provinceName(cityId)}</h3>
-        <div className="conquest-options" role="group" aria-label="Решение о провинции">
-          <OutcomeOption selected={picked?.choice === "annex"} icon="city" faction={faction} label="Занять без разграбления"
-            description="Оставить город под своим управлением. Сохранить кварталы, население и текущую лояльность."
+        <div className="conquest-options" role="group" aria-label={"Province decision"}>
+          <OutcomeOption selected={picked?.choice === "annex"} icon="city" faction={faction} label={"Occupy peacefully"}
+            description={"Keep the city under your rule. Preserve districts, population and current loyalty."}
             onSelect={() => setPicked({ choice: "annex" })} />
-          {loot && <OutcomeOption selected={picked?.choice === "plunder"} icon="sword" faction={faction} label="Разграбить и занять"
-            description={<>Забрать добычу. {spoils}
+          {loot && <OutcomeOption selected={picked?.choice === "plunder"} icon="sword" faction={faction} label={"Loot and occupy"}
+            description={<>Take the spoils. {spoils}
               {damage && <span className="conquest-plunder-preview">{damage}</span>}</>}
             onSelect={() => setPicked({ choice: "plunder" })} />}
           {decision.canVassalize && defender !== null && <OutcomeOption selected={picked?.choice === "vassalize"} icon="guard" faction={defender}
-            label={`Сделать державу «${factionName(defender)}» вассалом`}
-            description="Передать город вассалу и закончить войну."
+            label={`Make ${factionName(defender)} a vassal`}
+            description={"Transfer city to vassal and end the war."}
             onSelect={() => setPicked({ choice: "vassalize" })} />}
           {decision.restoreFactions.map((id) => <OutcomeOption key={id} selected={restore === id} icon="flag"
-            faction={id} label={`Восстановить державу «${factionName(id)}»`}
-            description="Возрождённая держава получит провинцию и признает вас сюзереном."
+            faction={id} label={`Restore ${factionName(id)}`}
+            description={"The restored realm will receive the province and acknowledge you as its suzerain."}
             onSelect={() => setPicked({ choice: "restore", subject: id })} />)}
         </div>
       </div>
@@ -87,21 +87,21 @@ export function RestorationDecision({ realm, session, cityId, close }: {
   const candidates = realmRestorationCandidates(realm, realm.player, cityId);
   const [selected, setSelected] = useState<number>();
   const picked = selected !== undefined && candidates.includes(selected) ? selected : undefined;
-  return <Dialog title="Восстановление державы" onClose={close} footer={<div className="conquest-footer">
+  return <Dialog title={"Realm restoration"} onClose={close} footer={<div className="conquest-footer">
     {session.notice && <small role="status">{session.notice}</small>}
     <Button primary disabled={picked === undefined || realm.turn !== realm.player} onClick={() => {
       if (picked !== undefined) session.send({ type: "restore-vassal", cityId, subject: picked }, close);
-    }}><Icon name="flag" /> Восстановить державу</Button>
+    }}><Icon name="flag" /> Restore realm</Button>
   </div>}>
     <article className="conquest-decision campaign-artwork-layout">
       <CampaignArtwork scene="council" faction={picked ?? candidates[0] ?? realm.player} variant="panel" />
       <div>
         <h3>{provinceName(cityId)}</h3>
-        {candidates.length > 0 ? <div className="conquest-options" role="group" aria-label="Возрождаемая держава">
+        {candidates.length > 0 ? <div className="conquest-options" role="group" aria-label={"Realm to restore"}>
           {candidates.map((id) => <OutcomeOption key={id} selected={picked === id} icon="flag"
-            faction={id} label={factionName(id)} description="Получит провинцию и станет вашим вассалом."
+            faction={id} label={factionName(id)} description={"Will receive the province and become your vassal."}
             onSelect={() => setSelected(id)} />)}
-        </div> : <p>В этой провинции сейчас нельзя восстановить державу.</p>}
+        </div> : <p>A realm cannot be restored in this province at present.</p>}
       </div>
     </article>
   </Dialog>;

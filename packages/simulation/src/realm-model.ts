@@ -1,5 +1,6 @@
 import type { BattleWindow, LandRoute, Point, Province } from './atlas';
 import type { BattleSide, BattleSpec, BattleState, LandUnitKind } from './battle';
+import type { BattleReportRecord } from './battle-report-record';
 import { canEnterLand, diplomaticStatus } from './diplomacy';
 import type { Agreement, DiplomacyState, PeaceTreaty } from './diplomacy';
 import type { HeroBranch, HeroRoster } from './heroes';
@@ -169,6 +170,7 @@ export interface RealmLedger {
   foodShortage?: number;
   tributePaid?: number;
   foodTributePaid?: number;
+  materialTributePaid?: Partial<ProvinceStock>;
   tradeTributePaid?: number;
   tradeLevyPaid?: number;
   supportGold?: number;
@@ -214,6 +216,7 @@ export interface RealmLogEntry {
   provinceId?: string;
   eventKind?: string;
   capture?: { from: number | null; to: number; cause?: RealmCaptureCause; actor?: number };
+  battleReport?: RealmChronicleBattleReport;
 }
 
 export interface RealmLandEncounter {
@@ -264,6 +267,18 @@ export interface RealmBattleReport {
     rank: UnitRank;
     garrison?: true;
   }[];
+}
+
+export interface RealmChronicleBattleReport extends BattleReportRecord {
+  kind: 'land' | 'naval';
+  id: string;
+  attacker: number;
+  defender: number | null;
+  point?: Point;
+  cityId?: string;
+  reliefPortId?: string;
+  playerReliefSide?: BattleSide;
+  rulerFallen?: true;
 }
 
 export const BOT_NAVAL_RETRY_TURNS = 3;
@@ -341,6 +356,8 @@ export interface RealmState {
   serial: number;
   botActions: number;
   botGroups: Record<string, number>;
+  botLandOperations?: Record<number, import('./realm-ai-operations').RealmLandOperation>;
+  landAidPledges?: import('./realm-ai-operations').RealmLandAidPledge[];
 }
 
 export type RealmAction = (RealmAgentAction
@@ -443,10 +460,12 @@ export const realmRecruitOptions: Record<LandUnitKind, {
   RS: { gold: 105, reserves: 15, upkeep: 9 }, RW: { gold: 115, reserves: 16, upkeep: 10 },
   RB: { gold: 125, reserves: 17, upkeep: 10 }, ENG: { gold: 90, reserves: 14, upkeep: 7 },
   RAM: { gold: 110, reserves: 18, upkeep: 10 }, BAL: { gold: 155, reserves: 22, upkeep: 12 },
+  CAT: { gold: 185, reserves: 24, upkeep: 13, materials: { timber: 10, iron: 4 } },
+  TREB: { gold: 280, reserves: 32, upkeep: 18, materials: { timber: 16, iron: 7 } },
 };
 
 const coreRecruits = ['L', 'P', 'H', 'B'] as const;
-const campaignRecruits = ['M', ...coreRecruits, 'R', 'RS', 'RW', 'RB', 'ENG', 'S', 'RAM', 'BAL'] as const;
+const campaignRecruits = ['M', ...coreRecruits, 'R', 'RS', 'RW', 'RB', 'ENG', 'S', 'RAM', 'BAL', 'CAT', 'TREB'] as const;
 const tutorialRecruits = ['M', ...coreRecruits, 'R', 'S'] as const;
 
 export function realmRecruitKinds(tutorial = false): readonly LandUnitKind[] {

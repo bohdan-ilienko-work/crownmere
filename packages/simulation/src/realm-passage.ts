@@ -80,7 +80,7 @@ function withdraw(state: RealmState, item: RealmPassage, army: RealmArmy) {
     army.held = true;
     army.movement = 0;
     dismiss(state, item);
-    noteRealm(state, 'diplomacy', 'Выход к границе закрыт. Войска ждут безопасного возвращения.', army.faction, [item.owner, item.visitor]);
+    noteRealm(state, 'diplomacy', 'The route to the border is closed. Troops await safe withdrawal.', army.faction, [item.owner, item.visitor]);
     return;
   }
   if (state.turn !== army.faction || army.movement <= 0) return;
@@ -90,7 +90,7 @@ function withdraw(state: RealmState, item: RealmPassage, army: RealmArmy) {
   army.movement = 0;
   if (ownerAt(state, army.position) !== item.owner) {
     dismiss(state, item);
-    noteRealm(state, 'march', 'Войска отошли за границу и ждут приказа.', army.faction, [item.owner, item.visitor]);
+    noteRealm(state, 'march', 'Troops withdrew across the border and await orders.', army.faction, [item.owner, item.visitor]);
   } else item.exit = borderExit(state, army, item.owner);
 }
 
@@ -113,7 +113,7 @@ export function advanceRealmDepartures(state: RealmState, faction: number) {
 export function interruptRealmFleetPassage(state: RealmState, fleet: Fleet, owner: number, portId: string) {
   delete fleet.marchOrder;
   if (state.passages?.some((p) => p.armyId === fleet.id)) return;
-  noteRealm(state, 'naval', 'Маршрут отменён. Причал больше недоступен.', fleet.faction, [fleet.faction]);
+  noteRealm(state, 'naval', 'Route cancelled. The pier is no longer available.', fleet.faction, [fleet.faction]);
   if (fleet.faction === state.player) (state.passages ??= []).push({
     id: nextRealmId(state, 'passage'), armyId: fleet.id, fleet: true, owner, visitor: fleet.faction,
     stage: 'notice', provinceId: portId,
@@ -128,7 +128,7 @@ export function interruptRealmPassage(state: RealmState, army: RealmArmy, owner:
   const prior = state.passages?.find((item) => item.armyId === army.id);
   if (prior && (!inside || prior.stage !== 'notice')) return;
   if (prior) dismiss(state, prior);
-  noteRealm(state, 'diplomacy', `Проход через земли державы «${factionName(owner)}» закрыт. Приказ отменён.`,
+  noteRealm(state, 'diplomacy', `Passage through the lands of ${factionName(owner)} is closed. The order was cancelled.`,
     army.faction, inside ? [army.faction, owner] : [army.faction]);
   if (!inside && army.faction !== state.player) return;
   const item: RealmPassage = {
@@ -171,7 +171,8 @@ function strengthNear(state: RealmState, army: RealmArmy, faction: number) {
 
 function resolveWithdrawal(state: RealmState, item: RealmPassage, army: RealmArmy, accepted: boolean) {
   const { owner, visitor } = item;
-  noteRealm(state, 'diplomacy', `Держава «${factionName(visitor)}» ${accepted ? 'согласилась вывести войска' : 'отклонила ультиматум'}.`, visitor, [owner, visitor]);
+  const name = factionName(visitor);
+  noteRealm(state, 'diplomacy', accepted ? `${name} agreed to withdraw its troops.` : `${name} rejected the ultimatum.`, visitor, [owner, visitor]);
   if (accepted) {
     withdraw(state, item, army);
     return;
@@ -182,19 +183,19 @@ function resolveWithdrawal(state: RealmState, item: RealmPassage, army: RealmArm
 
 function demandWithdrawal(state: RealmState, item: RealmPassage) {
   item.stage = 'ultimatum';
-  noteRealm(state, 'diplomacy', `Держава «${factionName(item.owner)}» требует вывода войск державы «${factionName(item.visitor)}».`,
+  noteRealm(state, 'diplomacy', `${factionName(item.owner)} demands the withdrawal of ${factionName(item.visitor)}’s troops.`,
     item.owner, [item.owner, item.visitor]);
 }
 
 function tolerate(state: RealmState, item: RealmPassage) {
   item.stage = 'standing';
-  noteRealm(state, 'diplomacy', `Держава «${factionName(item.owner)}» не стала обострять конфликт. Войска остаются на месте без права прохода.`,
+  noteRealm(state, 'diplomacy', `${factionName(item.owner)} chose not to escalate the conflict. Troops remain without passage rights.`,
     item.owner, [item.owner, item.visitor]);
 }
 
 function startBorderWar(state: RealmState, item: RealmPassage) {
   const decision = declareWar(state.diplomacy, item.owner, item.visitor, { confirmBreach: true });
-  if (!decision.war) return { error: 'Действующие обязательства запрещают войну.' };
+  if (!decision.war) return { error: 'Active obligations prohibit war.' };
   dismiss(state, item);
   return { war: decision.war };
 }
@@ -237,10 +238,10 @@ export function settleBotPassages(state: RealmState): DiplomacyDecision['war'] {
 export function answerRealmPassage(state: RealmState, action: Extract<RealmAction, { type: 'answer-passage' }>):
   { error?: string; war?: DiplomacyDecision['war'] } {
   const item = realmPassageDecision(state);
-  if (!item || action.id !== item.id) return { error: 'Это требование больше не действует.' };
+  if (!item || action.id !== item.id) return { error: 'This demand is no longer in force.' };
   const { owner, visitor, stage } = item;
   if (stage === 'notice') {
-    if (action.choice !== 'acknowledge') return { error: 'Подтвердите отмену приказа.' };
+    if (action.choice !== 'acknowledge') return { error: 'Confirm cancellation of the order.' };
     dismiss(state, item);
     return {};
   }
@@ -259,6 +260,6 @@ export function answerRealmPassage(state: RealmState, action: Extract<RealmActio
     tolerate(state, item);
   } else if (stage === 'refused' && action.choice === 'war') {
     return startBorderWar(state, item);
-  } else return { error: 'Выберите доступный ответ.' };
+  } else return { error: 'Choose an available response.' };
   return {};
 }

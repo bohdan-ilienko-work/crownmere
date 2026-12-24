@@ -106,11 +106,13 @@ it('randomizes connected holdings and produces both outbreak and peaceful border
   expect(ownersOf(acknowledged)).toEqual(preview.owners);
 });
 
-it('allows a scenario vassal to keep acting or rebel only against a suzerain at war', () => {
+it('ends vassalage immediately on declaration even if the suzerain is at peace', () => {
   const state = createRealm(scenario());
   const noThirdParty = createRealm({ ...scenario(), opponents: [2] });
-  expect(independenceAvailability(noThirdParty.diplomacy, 1, 2).reason).toBe('suzerain-at-peace');
-  expect(actRealm(noThirdParty, { type: 'independence', target: 2 }).state).toBe(noThirdParty);
+  expect(independenceAvailability(noThirdParty.diplomacy, 1, 2).ok).toBe(true);
+  const alone = actRealm(noThirdParty, { type: 'independence', target: 2 }).state;
+  expect(diplomaticStatus(alone.diplomacy, 1, 2)).toBe('war');
+  expect(vassalageBetween(alone.diplomacy, 1, 2)).toBeUndefined();
   expect(declareWar(state.diplomacy, 1, 2).reason).toBe('vassalage');
   expect(getDiplomaticPair(actRealm(state, { type: 'acknowledge-campaign-start' }).state.diplomacy, 1, 2)?.status).toBe('peace');
   const { state: rebelling, error } = actRealm(state, { type: 'independence', target: 2 });
@@ -118,7 +120,8 @@ it('allows a scenario vassal to keep acting or rebel only against a suzerain at 
   expect(ownersOf(rebelling)).toEqual(ownersOf(state));
   expect(rebelling.armies.map(({ id }) => id)).toEqual(state.armies.map(({ id }) => id));
   expect(diplomaticStatus(rebelling.diplomacy, 2, 1)).toBe('war');
-  expect(vassalageBetween(rebelling.diplomacy, 1, 2)?.independenceSince).toBe(1);
+  expect(vassalageBetween(rebelling.diplomacy, 1, 2)).toBeUndefined();
+  expect(rebelling.diplomacy.history).toContainEqual(expect.objectContaining({ kind: 'independence-war', from: 1, to: 2 }));
   const diplomacy = JSON.parse(JSON.stringify(rebelling.diplomacy)) as RealmState['diplomacy'];
   expect(offerAgreement(diplomacy, 2, 1, 'truce').ok).toBe(true);
   expect(respondToAgreement(diplomacy, 1, diplomacy.pending!.id, true).ok).toBe(true);

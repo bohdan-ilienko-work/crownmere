@@ -17,7 +17,7 @@ export const realmTaxRates = ['off', 'low', 'normal', 'high'] as const;
 export type RealmTaxRate = typeof realmTaxRates[number];
 
 export const realmTaxRateNames: Record<RealmTaxRate, string> = {
-  off: 'Без налога', low: 'Низкие', normal: 'Обычные', high: 'Высокие',
+  off: 'Tax exempt', low: 'Low', normal: 'Normal', high: 'High',
 };
 
 export const realmTaxRateFactors: Record<RealmTaxRate, number> = { off: 0, low: 0.75, normal: 1, high: 1.35 };
@@ -203,33 +203,33 @@ function cityPressure(state: RealmState, city: RealmCity, rate: RealmTaxRate, mi
     if (loyalty || unrest) factors.push({ id, label, loyalty, unrest });
   };
   const recovery = Math.min(loyalty, Math.max(0, recoveryLimit - currentLoyalty));
-  add('tax-rate', `Налоговая ставка · ${realmTaxRateNames[rate].toLowerCase()}`, shortage ? Math.min(0, recovery) : recovery, shortage ? Math.max(0, unrest) : unrest);
-  if (shortage) add('food-shortage', `Не хватает продовольствия · ${missingFood}`, -shortage, 8 + shortage);
-  else add('food-supply', 'Стабильное снабжение', Number(currentLoyalty < 85), -2);
+  add('tax-rate', `Tax rate · ${realmTaxRateNames[rate].toLowerCase()}`, shortage ? Math.min(0, recovery) : recovery, shortage ? Math.max(0, unrest) : unrest);
+  if (shortage) add('food-shortage', `Food shortage · ${missingFood}`, -shortage, 8 + shortage);
+  else add('food-supply', 'Steady supplies', Number(currentLoyalty < 85), -2);
   const occupationAge = state.round - (city.conqueredRound ?? -Infinity);
-  if (occupationAge >= 0 && occupationAge < 3) add('recent-conquest', 'Недавний захват', occupationAge - 4, 7 - 2 * occupationAge);
+  if (occupationAge >= 0 && occupationAge < 3) add('recent-conquest', 'Recent capture', occupationAge - 4, 7 - 2 * occupationAge);
   const presence = city.owner === null ? undefined : localPresence(state, city, city.owner, preview);
   const uprising = state.factions.some(({ eliminated, uprising }) => !eliminated && uprising?.cityId === city.id
     && uprising.against === city.owner && uprising.foundedRound === undefined);
-  if (besieged) add('siege', 'Город в осаде', -2, 8);
-  else if (uprising || presence?.hostileArmy) add('armed-resistance', 'Вооружённое сопротивление', -2, 5);
-  if (presence?.ownArmy) add('friendly-army', 'Своя армия поблизости', 1, -2);
-  if (presence?.alliedArmy) add('allied-army', 'Союзная армия поблизости', 1, -2);
-  if ((city.agentProtectedThrough ?? 0) >= state.round) add('agent-protection', 'Город под защитой монаха', 1, -4);
-  else if (presence?.allyAgent) add('agent-presence', 'Свой или союзный агент поблизости', 1, -2);
-  if (city.structuralDamage && Object.keys(missingStructures(city)).length) add('damaged-districts', 'Разрушенные кварталы', -2, 4);
-  if (cityProvision(city).irrigation && cityIrrigationCondition(city) < 50) add('damaged-irrigation', 'Разрушенное орошение', -2, 3);
+  if (besieged) add('siege', 'City under siege', -2, 8);
+  else if (uprising || presence?.hostileArmy) add('armed-resistance', 'Armed resistance', -2, 5);
+  if (presence?.ownArmy) add('friendly-army', 'Your army nearby', 1, -2);
+  if (presence?.alliedArmy) add('allied-army', 'Allied army nearby', 1, -2);
+  if ((city.agentProtectedThrough ?? 0) >= state.round) add('agent-protection', 'City protected by a monk', 1, -4);
+  else if (presence?.allyAgent) add('agent-presence', 'Your agent or an allied agent nearby', 1, -2);
+  if (city.structuralDamage && Object.keys(missingStructures(city)).length) add('damaged-districts', 'Ruined districts', -2, 4);
+  if (cityProvision(city).irrigation && cityIrrigationCondition(city) < 50) add('damaged-irrigation', 'Destroyed irrigation', -2, 3);
   else if (cityDevelopment(city).level >= 2 || Object.values(cityDevelopment(city).districts).some((rank) => rank > 0)) {
-    add('intact-districts', 'Исправные кварталы', 0, -1);
+    add('intact-districts', 'Intact districts', 0, -1);
   }
   if (city.gate < cityGateCapacity(city) * 0.7 || Object.values(city.flankGateDamage ?? {}).some((damage) => damage >= 25)) {
-    add('damaged-defenses', 'Повреждённые укрепления', -1, 2);
+    add('damaged-defenses', 'Damaged fortifications', -1, 2);
   }
-  if (cityPortLevel(city) && cityPortCondition(city) < 80) add('damaged-port', 'Повреждённый причал', -1, 2);
-  if (illness) add('illness', 'Болезнь', -2, 6);
+  if (cityPortLevel(city) && cityPortCondition(city) < 80) add('damaged-port', 'Damaged dock', -1, 2);
+  if (illness) add('illness', 'Illness', -2, 6);
   const nextLoyalty = bounded(currentLoyalty + factors.reduce((sum, factor) => sum + factor.loyalty, 0), 0, 100);
   if (shortage || besieged || uprising || rate === 'high') {
-    add('community-tension', 'Острый недостаток лояльности', 0, Math.ceil(Math.max(0, 52 - nextLoyalty) / 8));
+    add('community-tension', 'Critically low loyalty', 0, Math.ceil(Math.max(0, 52 - nextLoyalty) / 8));
   }
   const nextUnrest = bounded(realmCityUnrest(city) + factors.reduce((sum, factor) => sum + factor.unrest, 0), 0, 100);
   const people = realmCityPopulation(city);
@@ -271,20 +271,20 @@ export function realmFactionTaxes(state: RealmState, faction = state.player) {
 }
 
 export function setRealmTaxPolicy(state: RealmState, rate: RealmTaxRate, resetCityOverrides = false): string | undefined {
-  if (state.tutorial) return 'Налоги доступны в основной кампании.';
+  if (state.tutorial) return 'Taxes are available in the main campaign.';
   const faction = state.factions.find(({ id, eliminated }) => id === state.turn && !eliminated);
-  if (!faction || !validRate(rate)) return 'Эта налоговая ставка недоступна.';
+  if (!faction || !validRate(rate)) return 'This tax rate is unavailable.';
   faction.taxPolicy = rate;
   if (resetCityOverrides) for (const city of state.cities) if (city.owner === faction.id) delete city.taxOverride;
 }
 
 export function setRealmCityTax(state: RealmState, cityId: string, rate: RealmTaxRate | null): string | undefined {
-  if (state.tutorial) return 'Налоги доступны в основной кампании.';
+  if (state.tutorial) return 'Taxes are available in the main campaign.';
   const city = state.cities.find(({ id, owner }) => id === cityId && owner === state.turn);
-  if (!city) return 'Налоги можно устанавливать только для своего города.';
+  if (!city) return 'Taxes can only be set for your own city.';
   if (rate === null) delete city.taxOverride;
   else if (validRate(rate)) city.taxOverride = { owner: state.turn, rate };
-  else return 'Эта налоговая ставка недоступна.';
+  else return 'This tax rate is unavailable.';
 }
 
 export function applyRealmCityTaxTurn(state: RealmState, city: RealmCity, missingFood: number) {
@@ -296,8 +296,8 @@ export function applyRealmCityTaxTurn(state: RealmState, city: RealmCity, missin
   if (city.structuralDamage && !Object.keys(missingStructures(city)).length) delete city.structuralDamage;
   if (nextUnrest) city.unrest = nextUnrest;
   else delete city.unrest;
-  const alert = initialUnrest < 80 && nextUnrest >= 80 ? 'Город на грани восстания.'
-    : initialUnrest < 50 && nextUnrest >= 50 ? 'В городе растёт недовольство.' : undefined;
+  const alert = initialUnrest < 80 && nextUnrest >= 80 ? 'The city is on the verge of rebellion.'
+    : initialUnrest < 50 && nextUnrest >= 50 ? 'Unrest is rising in the city.' : undefined;
   return { cityGrowth, alert };
 }
 

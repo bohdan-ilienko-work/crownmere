@@ -39,9 +39,9 @@ function portBlockaded(state: RealmState, cityId: string): boolean {
 }
 
 function interruption(state: RealmState, city: RealmCity, request: CityProjectRequest): string | undefined {
-  if (city.siegeArmyId) return 'Работы приостановлены сухопутной осадой.';
-  if (request.kind === 'repair-port' && portBlockaded(state, city.id)) return 'Ремонт приостановлен морской блокадой.';
-  if (city.owner === state.turn && (city.servicesBlocked || city.servicesTurn !== state.turnSerial)) return 'Городские услуги возобновятся на следующем ходу.';
+  if (city.siegeArmyId) return 'Work is suspended by the land siege.';
+  if (request.kind === 'repair-port' && portBlockaded(state, city.id)) return 'Repairs are suspended by the naval blockade.';
+  if (city.owner === state.turn && (city.servicesBlocked || city.servicesTurn !== state.turnSerial)) return 'City services resume next turn.';
 }
 
 function builderDiscount(state: RealmState, city: RealmCity): number {
@@ -86,7 +86,7 @@ function estimate(state: RealmState, city: RealmCity, currentTurn: number) {
 }
 
 function unavailableProject(request: CityProjectRequest): string {
-  return request.kind === 'demolish' ? 'Этот район нельзя снести.' : 'Улучшение недоступно или уже запланировано полностью.';
+  return request.kind === 'demolish' ? 'This district cannot be demolished.' : 'The upgrade is unavailable or has already been fully scheduled.';
 }
 
 export function realmConstructionQuote(state: RealmState, cityId: string, request: CityProjectRequest): RealmConstructionQuote {
@@ -94,7 +94,7 @@ export function realmConstructionQuote(state: RealmState, cityId: string, reques
   const owner = realmFaction(state, state.turn);
   const empty = { gold: 0, supplies: {}, turns: 0, speedBonus: 0, discount: 0 };
   if (!city || !owner || state.tutorial || state.phase !== 'orders' || state.pending || state.report) {
-    return { ...empty, status: 'unavailable', reason: 'Городские работы доступны в свой ход.' };
+    return { ...empty, status: 'unavailable', reason: 'City projects are available on your turn.' };
   }
   const { projected, startTurn } = estimate(state, city, owner.turns);
   const base = cityProjectQuote(projected, request);
@@ -106,8 +106,8 @@ export function realmConstructionQuote(state: RealmState, cityId: string, reques
   const current = cityProjectRank(projected, request);
   if (price.reason) return { ...price, ...effects, turns, current, status: 'unavailable' };
   const development = cityDevelopment(city);
-  const reason = interruption(state, city, request) ?? (development.project || development.projectQueue?.length ? 'Уже идут работы. Заявка начнётся после них.'
-    : !canAffordCityProject(owner, price) ? 'Недостаточно золота или материалов.' : undefined);
+  const reason = interruption(state, city, request) ?? (development.project || development.projectQueue?.length ? 'Work is underway. The requested project will start after it finishes.'
+    : !canAffordCityProject(owner, price) ? 'Insufficient gold or materials.' : undefined);
   if (reason) return { ...price, ...effects, turns, current, status: 'waiting', reason };
   return { ...price, ...effects, turns, current, status: 'start', readyTurn: owner.turns + turns };
 }
@@ -129,7 +129,7 @@ function startQueuedConstruction(state: RealmState, city: RealmCity): void {
     const project = city.development!.project!;
     Object.assign(project, { id: order.id, turns: price.turns, payment: { gold: price.gold, supplies: price.supplies } });
     development.projectQueue = development.projectQueue.filter(({ id }) => id !== order.id);
-    noteRealm(state, 'construction', `${province(city.id).name} · начаты работы «${cityProjectName(city.id, order.request)}».`, faction.id, [faction.id]);
+    noteRealm(state, 'construction', `${province(city.id).name} · work started on ${cityProjectName(city.id, order.request)}.`, faction.id, [faction.id]);
     break;
   }
   if (!development.projectQueue.length) delete development.projectQueue;
@@ -171,7 +171,7 @@ export function cancelRealmConstruction(state: RealmState, cityId: string, order
   const city = state.cities.find(({ id, owner }) => id === cityId && owner === state.turn);
   const development = city?.development;
   const faction = realmFaction(state, state.turn);
-  if (!city || !development || !faction) return 'Работы недоступны.';
+  if (!city || !development || !faction) return 'The work is unavailable.';
   const project = development.project;
   if (project && (project.id ?? `existing-${cityId}`) === orderId) {
     const { gold, supplies } = refundProject(project);
@@ -182,7 +182,7 @@ export function cancelRealmConstruction(state: RealmState, cityId: string, order
     return;
   }
   const index = development.projectQueue?.findIndex(({ id, faction }) => id === orderId && faction === state.turn) ?? -1;
-  if (index < 0) return 'Работы недоступны.';
+  if (index < 0) return 'The work is unavailable.';
   development.projectQueue!.splice(index, 1);
   if (!development.projectQueue!.length) delete development.projectQueue;
 }
@@ -202,9 +202,9 @@ export function realmCityConstruction(state: RealmState, cityId: string): RealmC
   for (const { id, request, target } of projectQueue ?? []) {
     const owner = realmFaction(state, city.owner);
     const base = cityProjectQuote(city, request);
-    const reason = interruption(state, city, request) ?? (base?.target !== target ? 'Нужен предыдущий уровень или район.' : base.reason
-      ?? (owner && !canAffordCityProject(owner, adjustedProjectPrice(base, builderDiscount(state, city))) ? 'Недостаточно золота или материалов.'
-        : 'Ожидает свободной строительной бригады.'));
+    const reason = interruption(state, city, request) ?? (base?.target !== target ? 'The previous level or district is required.' : base.reason
+      ?? (owner && !canAffordCityProject(owner, adjustedProjectPrice(base, builderDiscount(state, city))) ? 'Insufficient gold or materials.'
+        : 'Waiting for a construction crew.'));
     orders.push({ id, request, target, status: 'waiting', reason, refund: { gold: 0, supplies: {} } });
   }
   return orders;

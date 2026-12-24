@@ -93,7 +93,7 @@ it('resolves two bot armies and their two allies without interrupting an unrelat
   expect(state.applied).toHaveLength(1);
   expect(west.movement).toBe(0);
   expect(east.movement).toBe(0);
-  expect(state.log.at(-1)?.text).toMatch(/Бобры.*Цапли|Цапли.*Бобры/);
+  expect(state.log.at(-1)?.text).toMatch(/Beavers.*Herons|Herons.*Beavers/);
 }, 15000);
 
 it.each([3, 4])('asks for consent before committing the player’s army as allied relief (%s)', (player) => {

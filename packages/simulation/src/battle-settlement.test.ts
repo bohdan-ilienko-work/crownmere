@@ -45,15 +45,15 @@ it('deploys a ballista on a passable hill and extends its shot beyond flat range
     ]);
   }
   const summit: BattlePoint = [65, 70];
-  const longShot = artillery(155);
+  const longShot = artillery(168);
   expect(deployBattleUnit(longShot, 'ballista', summit, hill(65))).toBe(true);
   expect(issueBattleOrder(longShot, 'ballista', { type: 'attack', targetId: 'target' }, hill(65))).toBe(true);
   advance(longShot, 40, hill(65));
   expect(longShot.units[0].position).toEqual(summit);
   expect(longShot.units[1].strength).toBeLessThan(100);
 
-  const flat = artillery(155);
-  const masked = artillery(155);
+  const flat = artillery(168);
+  const masked = artillery(168);
   expect(deployBattleUnit(flat, 'ballista', summit)).toBe(true);
   expect(deployBattleUnit(masked, 'ballista', summit, hill(65))).toBe(true);
   advance(flat, 40);
@@ -61,12 +61,12 @@ it('deploys a ballista on a passable hill and extends its shot beyond flat range
   expect(flat.units[1].strength).toBe(100);
   expect(masked.units[1].strength).toBe(100);
 
-  const flatShorter = artillery(145);
-  const uphill = artillery(145);
+  const flatShorter = artillery(161);
+  const uphill = artillery(161);
   expect(deployBattleUnit(flatShorter, 'ballista', summit)).toBe(true);
-  expect(deployBattleUnit(uphill, 'ballista', summit, hill(145))).toBe(true);
+  expect(deployBattleUnit(uphill, 'ballista', summit, hill(161))).toBe(true);
   advance(flatShorter, 40);
-  advance(uphill, 40, hill(145));
+  advance(uphill, 40, hill(161));
   expect(flatShorter.units[1].strength).toBeLessThan(100);
   expect(uphill.units[1].strength).toBe(100);
 });
@@ -74,10 +74,10 @@ it('deploys a ballista on a passable hill and extends its shot beyond flat range
 it('uses the same height advantage when firing a ballista at a gate', () => {
   const spec = {
     id: 'hill-and-gate', kind: 'assault', size: [220, 140], approach: [1, 0], naturalRelief: true,
-    gate: { position: [140, 70], courtyard: [166, 70], strength: 100, depth: 40, wallWidth: 42, openingWidth: 8 },
+    gate: { position: [161, 70], courtyard: [188, 70], strength: 100, depth: 40, wallWidth: 42, openingWidth: 8 },
     units: [
       { id: 'ballista', side: 'attacker', kind: 'BAL', strength: 100, position: [38, 70] },
-      { id: 'guard', side: 'defender', kind: 'P', strength: 100, position: [169, 70] },
+      { id: 'guard', side: 'defender', kind: 'P', strength: 100, position: [190, 70] },
     ],
   } as const;
   const live = createBattle({ ...spec, units: [...spec.units] });

@@ -247,30 +247,30 @@ function scenarioDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDisput
   setupTreaty(diplomacy, 5, 6, 'nonaggression');
   setupTreaty(diplomacy, 4, 8, 'nonaggression');
   setupTreaty(diplomacy, 7, 9, 'trade');
-  addDispute(disputes, diplomacy, 2, 4, 'border', 'Карпы требуют открыть дорогу к восточной переправе через Белую Косицу.', 'P14');
-  addDispute(disputes, diplomacy, 4, 2, 'border', 'Цапли считают переправу частью рубежа Белой Косицы и требуют отвода карповых войск.', 'P14');
-  addDispute(disputes, diplomacy, 6, 3, 'port', 'Выдры требуют восстановить торговый проход через Плотинскую гавань, закрытый Бобрами.', 'P09');
-  addDispute(disputes, diplomacy, 1, 2, 'history', 'Жабы считают грамоту подчинения недействительной после того, как Карпы нарушили обещание защитить их купцов.');
-  addDispute(disputes, diplomacy, 3, 4, 'history', 'Бобры требуют возмещения за караваны, потерянные во время прошлой пограничной войны.');
-  addDispute(disputes, diplomacy, 6, 7, 'border', 'Выдры требуют признать их право на старую дорогу к Вересковому порту.', 'P28');
-  addDispute(disputes, diplomacy, 8, 2, 'port', 'Косари добиваются свободного прохода своих судов в Студёную гавань.', 'P36');
-  addDispute(disputes, diplomacy, 9, 6, 'port', 'Островники оспаривают сбор Выдр с судов, идущих к Кедровой гавани.', 'P25');
+  addDispute(disputes, diplomacy, 2, 4, 'border', 'The Carps demand that the road to the eastern crossing over the White Braid be opened.', 'P14');
+  addDispute(disputes, diplomacy, 4, 2, 'border', 'The Herons claim the crossing as part of the White Braid frontier and demand that the Carps withdraw their troops.', 'P14');
+  addDispute(disputes, diplomacy, 6, 3, 'port', 'The Otters demand that the Beavers reopen the trade passage through Damhold Harbor.', 'P09');
+  addDispute(disputes, diplomacy, 1, 2, 'history', 'The Toads consider their charter of fealty void after the Carps broke their promise to protect Toad merchants.');
+  addDispute(disputes, diplomacy, 3, 4, 'history', 'The Beavers demand compensation for caravans lost during the last border war.');
+  addDispute(disputes, diplomacy, 6, 7, 'border', 'The Otters demand recognition of their right to use the old road to Heather Port.', 'P28');
+  addDispute(disputes, diplomacy, 8, 2, 'port', 'The Reapers seek free passage for their ships into Frost Harbor.', 'P36');
+  addDispute(disputes, diplomacy, 9, 6, 'port', 'The Islanders dispute the toll the Otters charge ships bound for Cedar Harbor.', 'P25');
   const frontierClaims = [
-    { from: 10, against: 2, province: 'P36', kind: 'port', text: 'Омутники требуют права выгружать северный улов в Студёной гавани.' },
-    { from: 11, against: 2, province: 'P07', kind: 'border', text: 'Плотники требуют вернуть лесную дорогу от Подгорья к Соляным рядам.' },
-    { from: 12, against: 5, province: 'P20', kind: 'border', text: 'Полозы оспаривают сбор за проход сквозь Лисью Гриву.' },
-    { from: 13, against: 7, province: 'P28', kind: 'port', text: 'Рябинники требуют снять пошлину с их зерновых барж в Вересковом порту.' },
-    { from: 14, against: 9, province: 'P25', kind: 'port', text: 'Тиховоды требуют прохода между островами без новых кедровых сборов.' },
-    { from: 15, against: 4, province: 'P15', kind: 'border', text: 'Белокрылы считают рисовые поля у южней дороги своими.' },
-    { from: 16, against: 8, province: 'P48', kind: 'port', text: 'Яркочешуй требуют восстановить льготы в Северном моле.' },
-    { from: 17, against: 3, province: 'P43', kind: 'border', text: 'Короеды требуют разделить выручку с пограничных лесов Дальней межи.' },
-    { from: 18, against: 1, province: 'P30', kind: 'border', text: 'Лунники считают, что старые межевые знаки отдают им западные кряжи Кремнёвой пади.' },
-    { from: 19, against: 8, province: 'P48', kind: 'port', text: 'Вересковые добиваются безопасного причала для северных караванов.' },
-    { from: 20, against: 2, province: 'P07', kind: 'border', text: 'Багряники требуют провести новую межу у соляной дороги.' },
-    { from: 21, against: 16, province: 'P60', kind: 'port', text: 'Ольховики оспаривают пошлину за выход из Яшмовой пристани.' },
-    { from: 22, against: 15, province: 'P46', kind: 'port', text: 'Тростниковые требуют вернуть старые причальные права на Багряном берегу.' },
-    { from: 23, against: 22, province: 'P45', kind: 'port', text: 'Темноводы требуют отменить досмотр лодок у Светлого рейда.' },
-    { from: 24, against: 9, province: 'P25', kind: 'border', text: 'Ракушники оспаривают границу промыслов на Кедровом острове.' },
+    { from: 10, against: 2, province: 'P36', kind: 'port', text: 'The Poolfolk demand the right to unload their northern catch at Frost Harbor.' },
+    { from: 11, against: 2, province: 'P07', kind: 'border', text: 'The Damwrights demand the return of the forest road from Foothills to Salt Row.' },
+    { from: 12, against: 5, province: 'P20', kind: 'border', text: 'The Runners dispute the toll for passage through Fox Ridge.' },
+    { from: 13, against: 7, province: 'P28', kind: 'port', text: 'The Rowanfolk demand that Heather Port lift the duty on their grain barges.' },
+    { from: 14, against: 9, province: 'P25', kind: 'port', text: 'The Stillwaters demand passage between the islands free of the new Cedar tolls.' },
+    { from: 15, against: 4, province: 'P15', kind: 'border', text: 'The Whitewings claim the rice fields along the southern road.' },
+    { from: 16, against: 8, province: 'P48', kind: 'port', text: 'The Brightscales demand the restoration of their privileges at North Pier.' },
+    { from: 17, against: 3, province: 'P43', kind: 'border', text: 'The Barkfolk demand a share of the proceeds from the border woods of the Far March.' },
+    { from: 18, against: 1, province: 'P30', kind: 'border', text: 'The Moonfolk say the old boundary markers grant them the western ridges of Flint Hollow.' },
+    { from: 19, against: 8, province: 'P48', kind: 'port', text: 'The Heatherfolk seek a safe berth for their northern caravans.' },
+    { from: 20, against: 2, province: 'P07', kind: 'border', text: 'The Crimsons demand that a new boundary be drawn along the salt road.' },
+    { from: 21, against: 16, province: 'P60', kind: 'port', text: 'The Alderfolk dispute the duty charged on ships leaving Jasper Wharf.' },
+    { from: 22, against: 15, province: 'P46', kind: 'port', text: 'The Reedfolk demand the return of their old docking rights at Crimson Shore.' },
+    { from: 23, against: 22, province: 'P45', kind: 'port', text: 'The Darkwaters demand an end to boat inspections at Bright Roads.' },
+    { from: 24, against: 9, province: 'P25', kind: 'border', text: 'The Shellfolk dispute the boundary of the fishing grounds on Cedar Island.' },
   ] as const;
   for (const { from, against, province, kind, text } of frontierClaims) {
     setStartAttitude(diplomacy, from, against, -24);
@@ -316,11 +316,11 @@ function randomDiplomacy(diplomacy: DiplomacyState, disputes: RealmStartDispute[
       const distanceFromBoth = ({ gate }: Province) => dist(gate, originA.gate) + dist(gate, originB.gate);
       const neutralShore = maritime && rand() < 0.53 ? atlas.provinces.filter(({ id, dock }) => owners[id] === null && dock)
         .sort((left, right) => mainland(left) - mainland(right) || distanceFromBoth(left) - distanceFromBoth(right))[0] : undefined;
-      if (subject) addDispute(disputes, diplomacy, from, against, 'border', `Претензия на провинцию «${subject.name}» и её пограничные дороги.`, subject.id);
+      if (subject) addDispute(disputes, diplomacy, from, against, 'border', `A claim to the province of ${subject.name} and its border roads.`, subject.id);
       else if (neutralShore) addDispute(disputes, diplomacy, from, against, 'border',
-        `Державы оспаривают морскую границу у провинции «${neutralShore.name}».`, neutralShore.id);
-      else if (port) addDispute(disputes, diplomacy, from, against, 'port', `Спор о праве торговых судов заходить в порт «${port.name}».`, port.id);
-      else addDispute(disputes, diplomacy, from, against, 'history', 'Требование возмещения за купцов, задержанных после нарушения прежнего соглашения.');
+        `The realms dispute the maritime border off the province of ${neutralShore.name}.`, neutralShore.id);
+      else if (port) addDispute(disputes, diplomacy, from, against, 'port', `A dispute over merchant ships’ right to call at the port of ${port.name}.`, port.id);
+      else addDispute(disputes, diplomacy, from, against, 'history', 'A demand for compensation for merchants detained after a previous agreement was broken.');
     }
     if (status === 'peace') {
       if (!disputed && rand() < 0.16) setupTreaty(diplomacy, a, b, maritime ? 'trade' : 'alliance');

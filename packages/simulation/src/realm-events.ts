@@ -18,6 +18,7 @@ export interface RealmProvinceNotice {
   cityId: string;
   text: string;
   kind?: string;
+  details?: string;
 }
 
 export interface RealmProvinceEventOffer {
@@ -148,22 +149,22 @@ export function realmProvinceEventChoices(state: RealmState, viewer = state.play
   if (!house) return [];
   return (state.eventsPending ?? []).filter(({ faction, cityId }) => faction === viewer && ownerOf(state, cityId) === viewer).map((offer) => ({
     ...offer, canAccept: house.gold >= offer.cost,
-    reason: house.gold < offer.cost ? 'В казне не хватает золота.' : undefined,
+    reason: house.gold < offer.cost ? 'Not enough gold in the treasury.' : undefined,
   }));
 }
 
 export function answerRealmProvinceEvent(state: RealmState, eventId: string, choice: 'accept' | 'decline') {
   const offer = realmProvinceEventChoices(state, state.turn).find(({ id }) => id === eventId);
-  if (!offer || (choice !== 'accept' && choice !== 'decline')) return { error: 'Городское предложение уже закрыто или недоступно.' };
-  if (choice === 'accept' && !offer.canAccept) return { error: offer.reason ?? 'Предложение недоступно.' };
+  if (!offer || (choice !== 'accept' && choice !== 'decline')) return { error: 'The city offer has closed or is unavailable.' };
+  if (choice === 'accept' && !offer.canAccept) return { error: offer.reason ?? 'The offer is unavailable.' };
   state.eventsPending = state.eventsPending!.filter(({ id }) => id !== eventId);
   if (choice === 'accept') {
     houseFor(state, offer.faction)!.gold -= offer.cost;
     applyProvinceEvent(state, offer, true);
   }
   const details = choice === 'accept'
-    ? `${offer.title}. Уплачено ${offer.cost} золота. Бонусы действуют следующие ${offer.turns} собственных хода.`
-    : `${offer.title}. Совет отказался от услуг.`;
+    ? `${offer.title}. Paid ${offer.cost} gold. Bonuses last for the next ${offer.turns} of your turns.`
+    : `${offer.title}. The council declined the services.`;
   return { notice: { ...notice(offer.cityId, details), kind: offer.kind } };
 }
 
@@ -259,7 +260,7 @@ function rollProvinceEvent(state: RealmState, faction: number): RealmProvinceNot
     return { ...notice(city.id, offer.title + '.'), kind: offer.kind };
   }
   applyProvinceEvent(state, offer, false);
-  return { ...notice(city.id, `${offer.title}. ${offer.effects.map(({ label }) => label).join(' · ')}${offer.turns ? ` · срок ${offer.turns} хода` : ''}.`), kind: offer.kind };
+  return { ...notice(city.id, `${offer.title}. ${offer.effects.map(({ label }) => label).join(' · ')}${offer.turns ? ` · duration ${offer.turns} turns` : ''}.`), kind: offer.kind };
 }
 
 export function reconcileRealmProvinceEvents(state: RealmState) {
@@ -307,11 +308,11 @@ export function advanceRealmProvinceEvents(state: RealmState, factionId: number)
     } else if (weather === 'storm') {
       const severe = (Math.floor(state.round / 12) + provinceNumber(city.id)) % 2 === 0;
       provision.dockCondition = Math.max(0, (provision.dockCondition ?? 100) - (severe ? 62 : 36));
-      const status = provision.dockCondition < 45 ? 'порт закрыт до ремонта' : 'торговый доход порта снизился';
-      details = `Причал повреждён · ${provision.dockCondition}% · ${status}. Дождь принёс дополнительный урожай.`;
+      const status = provision.dockCondition < 45 ? 'port closed for repairs' : 'port trade income fell';
+      details = `Pier damaged · ${provision.dockCondition}% · ${status}. Rain brought an additional harvest.`;
     }
-    const rounds = active.remaining === 1 ? '1 раунд' : `${active.remaining} раунда`;
-    events.push({ ...notice(city.id, `${active.title} · ${rounds}. ${details}`), kind: `weather-${weather}` });
+    const rounds = active.remaining === 1 ? '1 round' : `${active.remaining} rounds`;
+    events.push({ ...notice(city.id, `${active.title} · ${rounds}`), kind: `weather-${weather}`, details });
   }
   const region = rollProvinceEvent(state, factionId);
   if (region) events.push(region);
@@ -389,8 +390,8 @@ export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): R
       paid += transfer;
     }
     settlement.upkeep += due - paid;
-    if (due) events.push(notice(city.id, paid === due ? `Портовая дань · передано ${paid} ед. продовольствия.`
-      : `Портовая дань · передано ${paid} из ${due} ед. продовольствия. Город испытывает нехватку.`));
+    if (due) events.push(notice(city.id, paid === due ? `Port tribute · ${paid} food delivered.`
+      : `Port tribute · ${paid} of ${due} food delivered. The city faces shortages.`));
   }
   const { distribution, abundant, remaining } = allocateCityFood(settlements, stock.food);
   stock.food = remaining;
@@ -403,12 +404,12 @@ export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): R
       provision.hunger += 1;
       provision.growth = Math.max(0, provision.growth - 12 + Math.min(0, cityGrowth));
       if (provision.hunger >= 2) weakenGuards(city, Math.min(12, 4 + missing));
-      events.push(notice(city.id, `Голод · не хватило ${missing} ед. продовольствия, рост города остановился.`));
+      events.push(notice(city.id, `Famine · short of ${missing} food. City growth has stopped.`));
       continue;
     }
     if (provision.hunger > 0) {
       provision.hunger = 0;
-      events.push(notice(city.id, 'Запасы еды пополнены. Голод отступил.'));
+      events.push(notice(city.id, 'Food stores replenished. Famine has ended.'));
     }
     if (city.siegeArmyId) continue;
     const development = cityDevelopment(city);
@@ -423,7 +424,7 @@ export function applyRealmFoodAndGrowth(state: RealmState, factionId: number): R
       if (provision.growth === 100 && !development.project && development.level < 6) {
         development.level += 1;
         provision.growth = 0;
-        events.push(notice(city.id, `Город вырос до уровня ${development.level}.`));
+        events.push(notice(city.id, `The city grew to level ${development.level}.`));
       }
     }
   }

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { crossings, worldToTactical, type Point } from './atlas';
-import { createBattle, landUnitIsCavalry, stepBattle } from './battle';
+import { BATTLE_TICK_MS, autoResolveBattle, battleBaseAttackRange, battleRangeAtHeight, createBattle, issueBattleOrder, landUnitIsCavalry, stepBattle } from './battle';
 import { battleDeploymentZone, deploymentZoneFits } from './battle-deployment';
-import { battleReachability, distance, dot, subtract } from './battle-navigation';
+import { battleReachability, distance, dot, insideBattleCourt, subtract } from './battle-navigation';
 import { footprintFits } from './battle-placement';
+import { landUnitIsHeavyEngine, landUnitIsRangedSiege } from './battle-siege-weapons';
 import { findNavalBattlePath, navalTerrain } from './naval';
 import { prepareRealmLandBattle, realmBattleTerrain } from './realm-land';
 import { planTacticalCamp, whiteBraidCampCity } from './tactical-camp';
@@ -19,7 +20,7 @@ describe('standalone tactical scenarios', () => {
     expect(new Set(tacticalScenarios.map(({ id }) => id)).size).toBe(tacticalScenarios.length);
     expect(new Set(tacticalScenarios.map(({ category }) => category))).toEqual(new Set(['siege', 'bridge', 'ambush', 'field', 'naval']));
     expect(tacticalScenarios.find(({ id }) => id === 'white-braid')).toMatchObject({ attackerCount: 40, defenderCount: 40 });
-    expect(tacticalScenarios.find(({ id }) => id === 'southern-convoy')).toMatchObject({ attackerCount: 20, defenderCount: 20 });
+    expect(tacticalScenarios.find(({ id }) => id === 'southern-convoy')).toMatchObject({ attackerCount: 16, defenderCount: 16 });
     expect(createTacticalScenario('unknown')).toBeUndefined();
   });
 
@@ -37,7 +38,11 @@ describe('standalone tactical scenarios', () => {
           expect(findNavalBattlePath(encounter.spec, ship.position, encounter.spec.meeting, terrain, ship.shoalSpeed), ship.id).not.toBeNull();
         }
         for (const role of sides) {
-          expect(encounter.spec.ships.filter((ship) => ship.side === role)).toHaveLength(scenario[`${role}Count`]);
+          const fleet = encounter.spec.ships.filter((ship) => ship.side === role);
+          expect(fleet).toHaveLength(scenario[`${role}Count`]);
+          for (const { kind, count } of tacticalScenarioRoster(scenario, role)) {
+            expect(fleet.filter((ship) => ship.kind === kind)).toHaveLength(count);
+          }
         }
         continue;
       }
@@ -47,7 +52,7 @@ describe('standalone tactical scenarios', () => {
       const units = [...initial, ...waves.flatMap((wave) => wave.units)];
       const terrain = realmBattleTerrain(encounter);
       for (const unit of units) expect(Number.isFinite(terrain.costAt(unit.position)), unit.id).toBe(true);
-      for (const engine of initial.filter(({ kind }) => kind === 'BAL' || kind === 'RAM' || kind === 'S')) {
+      for (const engine of initial.filter(({ kind }) => landUnitIsHeavyEngine(kind))) {
         expect(footprintFits(engine.position, 5, (point) => !terrain.forestAt?.(point)), engine.id).toBe(true);
       }
       const counts = (units: typeof initial, role: BattleSide) => {
@@ -73,13 +78,14 @@ describe('standalone tactical scenarios', () => {
         const battle = createBattle(encounter.battle);
         for (const role of sides) {
           const force = initial.filter(({ side }) => side === role);
-          const infantry = force.filter((unit) => !unit.commander && !landUnitIsCavalry(unit.kind) && unit.kind !== 'BAL');
-          const artillery = force.filter(({ kind }) => kind === 'BAL');
+          const infantry = force.filter((unit) => !unit.commander && !landUnitIsCavalry(unit.kind) && !landUnitIsRangedSiege(unit.kind));
+          const artillery = force.filter(({ kind }) => landUnitIsRangedSiege(kind));
           const zone = battleDeploymentZone(encounter.battle, role);
           const connected = battleReachability(battle, infantry[0].position, terrain);
           const direction = role === 'attacker' ? 1 : -1;
           const line = infantry.map(({ position }) => ahead(position) * direction).sort((a, b) => a - b);
           expect(artillery).toHaveLength(3);
+          expect(artillery.filter(({ kind }) => kind === (role === 'attacker' ? 'CAT' : 'TREB'))).toHaveLength(1);
           for (const unit of artillery) {
             expect(deploymentZoneFits(zone, unit.position, 4), unit.id).toBe(true);
             expect(footprintFits(unit.position, 5, (point) => Number.isFinite(terrain.costAt(point)) && !terrain.forestAt?.(point)), unit.id).toBe(true);
@@ -98,6 +104,13 @@ describe('standalone tactical scenarios', () => {
           expect(dot(subtract(unit.position, bridge), encounter.battle.approach) * (unit.side === 'attacker' ? -1 : 1)).toBeGreaterThan(0);
           expect(reachesBridge(unit.position), unit.id).toBe(true);
         }
+      }
+      if (scenario.category === 'field') {
+        const front = (role: BattleSide) => initial.filter(({ side }) => side === role)
+          .map(({ position }) => dot(position, encounter.battle.approach));
+        const gap = Math.min(...front('defender')) - Math.max(...front('attacker'));
+        const range = Math.max(...initial.map(({ kind }) => battleRangeAtHeight(battleBaseAttackRange(kind, encounter.battle.weather), Infinity, false, kind)));
+        expect(gap).toBeGreaterThan(range + 10);
       }
       if (scenario.id === 'rice-bridge') {
         const [x, z] = encounter.battle.approach;
@@ -129,33 +142,80 @@ describe('standalone tactical scenarios', () => {
       if (scenario.category === 'siege') {
         expect(encounter.cityId).toBe(scenario.cityId);
         expect(encounter.battle.siege?.walls?.length).toBeGreaterThan(0);
+        const battle = createBattle(encounter.battle);
+        const defenders = battle.units.filter(({ side }) => side === 'defender');
+        const court = defenders.filter(({ wallStationId }) => !wallStationId);
+        if (scenario.level === 4) {
+          expect(defenders.length).toBeLessThanOrEqual(12);
+          expect(defenders.length - court.length).toBeGreaterThanOrEqual(3);
+        }
+        for (const [index, unit] of court.entries()) {
+          const spacing = scenario.level === 6 ? 24 : 16;
+          for (const other of court.slice(index + 1)) {
+            expect(distance(unit.position, other.position), `${unit.id} and ${other.id}`).toBeGreaterThanOrEqual(spacing);
+          }
+        }
+        if (scenario.id === 'palace-assault' || scenario.id === 'highwater-assault') {
+          const artillery = scenario.id === 'palace-assault' ? 'TREB' : 'CAT';
+          expect(initial.filter(({ kind, side }) => side === 'attacker' && kind === artillery)).toHaveLength(1);
+        }
         if (scenario.reserve) {
           const reserve = waves.find((wave) => wave.side === 'defender')!;
           expect(reserve.units).toHaveLength(scenario.reserve);
-          const battle = createBattle(encounter.battle);
           battle.tick = reserve.arrivalTick - 1;
           stepBattle(battle, terrain, []);
-          expect(battle.units.filter(({ id }) => id.startsWith('scenario-reserve-'))).toHaveLength(scenario.reserve);
+          const arrived = battle.units.filter(({ id }) => id.startsWith('scenario-reserve-'));
+          expect(arrived).toHaveLength(scenario.reserve);
+          expect(arrived.every(({ position }) => !insideBattleCourt(battle, position))).toBe(true);
         }
       }
     }
   });
 
+  it('lets the Highwater catapult march to a firing position before the wall can exchange fire', () => {
+    const encounter = createTacticalScenario('highwater-assault')?.pending;
+    if (encounter?.kind !== 'land') throw new Error('Expected land battle.');
+    const battle = createBattle(encounter.battle);
+    const terrain = realmBattleTerrain(encounter);
+    const catapult = battle.units.find(({ kind, side }) => kind === 'CAT' && side === 'attacker')!;
+    const initial = catapult.position;
+    const gateStrength = battle.gateStrength;
+    const startForces = battle.units.map(({ strength }) => strength);
+    expect(issueBattleOrder(battle, catapult.id, { type: 'gate' }, terrain)).toBe(true);
+    expect(battle.pending.find(({ unitId }) => unitId === catapult.id)?.path.length).toBeGreaterThan(0);
+    for (let tick = 0; tick < 2000 / BATTLE_TICK_MS; tick++) stepBattle(battle, terrain);
+    expect(distance(catapult.position, initial)).toBeGreaterThan(0);
+    expect(battle.gateStrength).toBe(gateStrength);
+    expect(battle.units.map(({ strength }) => strength)).toEqual(startForces);
+  });
+
+  it('finds the last defenders at White Braid in mist before the battle timer expires', () => {
+    const encounter = createTacticalScenario('white-braid', 'attacker', 'mist')?.pending;
+    if (encounter?.kind !== 'land') throw new Error('Expected land battle.');
+    const battle = autoResolveBattle(encounter.battle, realmBattleTerrain(encounter));
+    expect(battle.result?.reason).toMatch(/-routed$/);
+  }, 40000);
+
   it.each([
     ['lone artillery', ['BAL']],
     ['mounted detachment', ['R', 'RS', 'RW']],
     ['siege train', ['S', 'RAM', 'BAL']],
+    ['bombardment battery', ['CAT', 'TREB']],
   ] as readonly [string, readonly LandUnitKind[]][])('finds clear campaign positions for a %s', (_, kinds) => {
     const state = createTacticalScenario('submontane-charge')!;
     if (state.pending?.kind !== 'land') throw new Error('Expected land battle.');
     const source = state.armies.find(({ id }) => id === state.pending!.attackerId)!;
     const defender = state.armies.find(({ id }) => id === state.pending!.defenderId)!;
-    const army = { ...source, units: kinds.map((kind, index) => ({ id: `specialist-${index}`, kind, strength: 100 })) };
-    const encounter = prepareRealmLandBattle(state, 'specialist-campaign', army, 'field', defender)!;
+    const army = { ...source, position: [920, 353] as Point,
+      units: kinds.map((kind, index) => ({ id: `specialist-${index}`, kind, strength: 80 + index })) };
+    const opposingArmy = { ...defender, position: [920, 369] as Point };
+    const encounter = prepareRealmLandBattle(state, 'specialist-campaign', army, 'field', opposingArmy)!;
     const terrain = realmBattleTerrain(encounter);
     const zone = battleDeploymentZone(encounter.battle, 'attacker');
     const specialists = encounter.battle.units.filter(({ side, commander }) => side === 'attacker' && !commander);
-    expect(specialists).toHaveLength(kinds.length);
+    expect(specialists.map(({ id, kind, strength }) => ({ id, kind, strength }))).toEqual(army.units);
+    expect(encounter.battle.units.filter(({ commander, side }) => !commander && side === 'defender')
+      .map(({ id, kind, strength }) => ({ id, kind, strength }))).toEqual(opposingArmy.units);
     for (const unit of specialists) {
       expect(deploymentZoneFits(zone, unit.position, 4), unit.id).toBe(true);
       expect(footprintFits(unit.position, 5, (point) =>

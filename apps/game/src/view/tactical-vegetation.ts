@@ -1,4 +1,4 @@
-import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import type { Material } from '@babylonjs/core/Materials/material';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import type { Point } from '@crownmere/simulation';
@@ -7,13 +7,13 @@ import { drawGroundPlant, type GroundPlant } from './tactical-plant-models';
 import { planTacticalPlants } from './tactical-plant-placement';
 
 type Patch = { x: number; y: number; plants: GroundPlant[]; mesh?: Mesh };
-const patchSize = 16;
-const margin = 1.5;
+const patchSize = 21;
+const margin = 2.4;
 const detailEnter = 13;
 const detailExit = 11;
 const patchesPerFrame = 2;
 
-export function tacticalVegetation(scene: Scene, material: StandardMaterial, bounds: BoardBounds,
+export function tacticalVegetation(scene: Scene, material: Material, bounds: BoardBounds,
   excluded?: (point: Point) => boolean, elevation?: (point: Point) => number) {
   const { cover, detail } = planTacticalPlants(bounds, excluded, elevation);
   if (!cover.length && !detail.length) return;

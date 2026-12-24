@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import {
   actRealm, advanceRealmBot, battleConstructionQuote, battleDeploymentZone, BATTLE_TICK_MS, cityCount, configureBattleDeployment, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
   deployNavalShip, deploymentZoneFits, isBattleConfigurationOrder, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalDeploymentZone, navalTerrain,
-  realmBattleTerrain, resetBattleDeployment, resetNavalDeployment,
+  clearLegacyIndependenceWars, realmBattleTerrain, resetBattleDeployment, resetNavalDeployment,
   realmFactionIdentity, realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
@@ -27,6 +27,7 @@ const recentSaveKey = "crownmere.recent-campaign-save";
 interface RealmSnapshot {
   campaignId?: string;
   campaign?: CampaignIdentity;
+  practice?: boolean;
   tactical?: { id: string; title: string };
   realm: RealmState;
   combat: Combat | null;
@@ -39,9 +40,9 @@ interface RealmSnapshot {
 export type CampaignResumeResult = "loaded" | "recovered" | "damaged" | "incompatible" | "missing" | "error";
 
 function defaultCampaignName({ realm }: RealmSnapshot): string {
-  if (realm.tutorial) return "Обучение";
-  const name = realmFactionIdentity(realm.player)?.name ?? "Кампания";
-  return `${name} · ${realm.campaignStart?.mode === "random" ? "Случайный старт" : "Сценарная кампания"}`;
+  if (realm.tutorial) return "Training";
+  const name = realmFactionIdentity(realm.player)?.name ?? "Campaign";
+  return `${name} · ${realm.campaignStart?.mode === "random" ? "Random Start" : "Scenario Campaign"}`;
 }
 
 function isSnapshot(raw: unknown): raw is RealmSnapshot {
@@ -482,7 +483,7 @@ export function useRealm(reducedMotion = false) {
     void checkpoint(state).then((saved) => {
       switching.current = false;
       if (!saved) {
-        message("Не удалось сохранить кампанию перед выходом.", false);
+        message("Could not save the campaign before exiting.", false);
         return;
       }
       active.current = false;
@@ -513,10 +514,11 @@ export function useRealm(reducedMotion = false) {
       if (result.kind === "loaded") {
         const { value, time, recovered } = result.checkpoint;
         if (recovered && !recover) return "recovered";
+        clearLegacyIndependenceWars(value.realm.diplomacy);
         const restoredDeployment = restoreSavedDeployment(value.combat);
         activate(value, time);
         rememberRecent(saveId);
-        if (restoredDeployment) message("Восстановлена начальная расстановка. Теперь отряды можно ставить в своей зоне.", false);
+        if (restoredDeployment) message("Initial deployment restored. You can place units in your deployment zone.", false);
         if (recovered || restoredDeployment) revision.current++;
         if (recovered) void checkpoint(value);
         return "loaded";
@@ -647,6 +649,13 @@ export function useRealm(reducedMotion = false) {
       const state = { ...start, campaign };
       activate(state, null);
       void checkpoint(state);
+    },
+    startPracticeCampaign(starter: boolean) {
+      if (switching.current) return false;
+      const realm = createRealm({ player: 1, difficulty: "calm", ...(starter && { opponents: [4], tutorial: true }) });
+      activate({ campaignId: newCampaignId(), practice: true, realm, combat: null, opening: null,
+        lastBattle: null, hints: starter, tutorialMarks: [] }, null);
+      return true;
     },
     startTactical(realm: RealmState, id: string, title: string) {
       const combat = setupCombat(realm);

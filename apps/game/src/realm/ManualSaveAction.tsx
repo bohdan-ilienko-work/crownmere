@@ -21,11 +21,11 @@ export function ManualSaveAction({ save }: { save: () => Promise<boolean> }) {
 
   return <div className="manual-save-action">
     <Button disabled={saving} onClick={() => { void saveNow(); }}>
-      <Icon name={status === "saved" ? "check" : "book"} /> Сохранить
+      <Icon name={status === "saved" ? "check" : "book"} /> Save
     </Button>
     <span className="manual-save-status" data-status={status} role="status">
-      {saving ? "Запись сохранения…" : status === "saved" ? "Ручное сохранение создано."
-        : status === "error" ? "Не удалось сохранить. Попробуйте ещё раз." : ""}
+      {saving ? "Saving…" : status === "saved" ? "Game saved manually."
+        : status === "error" ? "Could not save. Try again." : ""}
     </span>
   </div>;
 }

@@ -26,7 +26,7 @@ import { realmProvinceEventCatalog } from './realm-event-catalog';
 import { adjustRealmProvinceEconomy, advanceRealmProvinceEvents, applyRealmFoodAndGrowth, realmProvinceEffectValue,
   reconcileRealmProvinceEvents, resolveBotProvinceEventChoices } from './realm-events';
 import type { RealmProvinceNotice } from './realm-events';
-import { advanceRealmNegotiations, payRealmTributes } from './realm-negotiation';
+import { advanceRealmNegotiations, payRealmTributes, tributeAmount } from './realm-negotiation';
 import { advanceRealmTradeContracts, realmTradeContractText } from './realm-commerce';
 import { collectRealmTradeRoutes } from './realm-trade-routes';
 import { realmProvinceWeatherKind } from './realm-weather';
@@ -89,7 +89,7 @@ export function nextRealmId(state: RealmState, prefix: string): string {
 
 export function noteRealm(state: RealmState, type: RealmLogEntry['type'], text: string,
   faction: number | null = state.turn, visibleTo?: number[], details?: string,
-  context?: Pick<RealmLogEntry, 'provinceId' | 'capture'>): void {
+  context?: Pick<RealmLogEntry, 'provinceId' | 'capture' | 'battleReport'>): void {
   state.log.push({ sequence: state.log.length + 1, round: state.round, faction, type, text, visibleTo, ...(details ? { details } : {}), ...context });
 }
 
@@ -101,7 +101,7 @@ export function makeGarrison(city: string, strength: number, development?: CityD
 
 export function noteRealmProvinceEvent(state: RealmState, event: RealmProvinceNotice, faction: number) {
   const entry = event.kind && realmProvinceEventCatalog.find(item => item.kind === event.kind);
-  const details = entry ? [entry.description, ...(entry.cost ? entry.effects.map(e => e.label) : [])].join(' · ') : undefined;
+  const details = event.details ?? (entry ? [entry.description, ...(entry.cost ? entry.effects.map(e => e.label) : [])].join(' · ') : undefined);
   state.log.push({ sequence: state.log.length + 1, round: state.round, faction, type: 'event', text: event.text,
     visibleTo: [faction], provinceId: event.cityId, eventKind: event.kind, details });
 }
@@ -187,10 +187,10 @@ export function relocateRealmPortFleet(state: RealmState, fleet: Fleet): void {
   if (destination) {
     fleet.position = destination;
     delete fleet.held;
-    if (wasHeld) noteRealm(state, 'naval', 'Флот вернулся на карту.', fleet.faction, [fleet.faction]);
+    if (wasHeld) noteRealm(state, 'naval', 'The fleet returned to the map.', fleet.faction, [fleet.faction]);
   } else {
     fleet.held = true;
-    if (!wasHeld) noteRealm(state, 'naval', 'Флот ждёт безопасной точки для возвращения.', fleet.faction, [fleet.faction]);
+    if (!wasHeld) noteRealm(state, 'naval', 'The fleet is waiting for a safe return point.', fleet.faction, [fleet.faction]);
   }
 }
 
@@ -240,10 +240,10 @@ export function evictRealmGuests(state: RealmState, departing?: { from: number; 
     army.movement = 0;
     if (destination) {
       army.position = destination;
-      noteRealm(state, 'diplomacy', 'Армия выведена из закрытой провинции.', army.faction, [army.faction]);
+      noteRealm(state, 'diplomacy', 'The army withdrew from the closed province.', army.faction, [army.faction]);
     } else {
       army.held = true;
-      noteRealm(state, 'diplomacy', 'Армия ждёт безопасной точки для возвращения.', army.faction, [army.faction]);
+      noteRealm(state, 'diplomacy', 'The army is waiting for a safe return point.', army.faction, [army.faction]);
     }
   }
   const ports = realmPorts(state);
@@ -283,7 +283,7 @@ export function noteRealmBlockade(state: RealmState, { portId, fleetId }: Blocka
   if (!city || !fleet) return;
   city.marineBlocked = true;
   if (city.owner !== null) recordBlockade(state.diplomacy, city.owner, fleet.faction, portId, eventId);
-  noteRealm(state, 'naval', `${province(portId).name} · блокада порта.`, fleet.faction,
+  noteRealm(state, 'naval', `${province(portId).name} · port blockade.`, fleet.faction,
     realmEventWitnesses(state, fleet.position, fleet.faction, city.owner));
 }
 
@@ -307,7 +307,7 @@ function receiveRiverPost(state: RealmState, routes: Point[][]): void {
       visible: false, strength: fleet.ships.reduce((sum, ship) => sum + ship.condition, 0) });
   }
   state.seen[2] = sightings;
-  noteRealm(state, 'naval', `Речная почта · отмечено флотилий ${found.length}.`, 2, [2]);
+  noteRealm(state, 'naval', `River Post · ${found.length} flotillas spotted.`, 2, [2]);
 }
 
 function knowsWar(state: RealmState, observer: number, a: number, b: number): boolean {
@@ -321,7 +321,7 @@ export function realmKnownCommonEnemy(state: RealmState, observer: number, a: nu
 }
 
 export function realmIndependenceForecast(state: RealmState, vassal: number, suzerain: number, confirmBreach = false) {
-  return independenceAvailability(state.diplomacy, vassal, suzerain, confirmBreach, (a, b) => knowsWar(state, vassal, a, b));
+  return independenceAvailability(state.diplomacy, vassal, suzerain, confirmBreach);
 }
 
 function addPortTradition(faction: number, trade: TradeIncome): TradeIncome {
@@ -472,7 +472,7 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
       }
       army.position = position;
       delete army.held;
-      noteRealm(state, 'march', 'Армия вернулась на карту.', army.faction, [army.faction]);
+      noteRealm(state, 'march', 'The army returned to the map.', army.faction, [army.faction]);
     }
     const region = army.cityId ?? (state.provinceEffects?.length ? provinceAt(army.position)?.id : undefined);
     const localReadiness = region ? realmProvinceEffectValue(state, faction.id, region, 'army-movement') : 0;
@@ -483,22 +483,27 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
     const blockaded = state.blockades.some(({ portId, fleetId }) => portId === city.id
       && state.fleets.some((fleet) => !fleet.held && fleet.id === fleetId && fleet.faction === faction.id));
     const resistance = cityFortification(city).siegeResistance + factionTraditionBonus(city.owner, 'siege-resistance');
-    const damage = Math.max(10, (blockaded ? 35 : 25) - resistance);
+    // Only the strongest bombardment contributes, so stacking batteries cannot replace a sustained siege.
+    const bombardment = army.units.reduce((strongest, { kind, strength }) => {
+      const pressure = kind === 'TREB' ? 14 : kind === 'CAT' ? 8 : 0;
+      return Math.max(strongest, Math.round(pressure * strength / 100));
+    }, 0);
+    const damage = Math.max(10, (blockaded ? 35 : 25) - resistance) + bombardment;
     const capacity = cityGateCapacity(city);
     // Once the outer gate is half ruined, siege crews can reach the inner gate.
     const innerDamage = Math.max(0, damage - Math.max(0, city.gate - capacity / 2));
     const inner = !state.tutorial && innerDamage > 0 ? innerGateOf(city) : undefined;
     const exhaustedGates = city.gate === 0 && (!inner || (city.flankGateDamage?.[inner.id] ?? 0) >= inner.capacity);
     city.gate = Math.max(0, city.gate - damage);
-    let status = `${province(city.id).name} · ворота ${city.gate} / ${capacity}`;
+    let status = `${province(city.id).name} · Gates ${city.gate} / ${capacity}`;
     if (inner) {
       const losses = city.flankGateDamage ??= {};
       losses[inner.id] = Math.min(inner.capacity, (losses[inner.id] ?? 0) + innerDamage);
-      status += ` · ворота цитадели ${inner.capacity - losses[inner.id]} / ${inner.capacity}`;
+      status += ` · Citadel gates ${inner.capacity - losses[inner.id]} / ${inner.capacity}`;
     }
     if (!state.tutorial && exhaustedGates && !realmCityCanEnterWithoutBattle(state, city)) {
       exhaustCityDefenders(state, city, blockaded);
-      status += realmCityCanEnterWithoutBattle(state, city) ? ' · защитники сдались.' : ' · силы защитников истощаются.';
+      status += realmCityCanEnterWithoutBattle(state, city) ? ' · the defenders surrendered.' : ' · the defenders are growing weaker.';
     }
     noteRealm(state, 'siege', status, faction.id,
       realmEventWitnesses(state, province(city.id).gate, faction.id, city.owner), undefined, { provinceId: city.id });
@@ -532,12 +537,12 @@ export function finishRealmPreparation(state: RealmState, ledger: RealmLedger): 
   refreshRealmSight(state);
   for (const { contract, gold } of advanceRealmTradeContracts(state, faction.id)) {
     ledger.net += gold;
-    const status = contract.status === 'paused' ? 'Поставка приостановлена'
-      : contract.status === 'terminated' ? 'Контракт прекращён'
-        : contract.status === 'completed' ? 'Контракт выполнен' : 'Поставка завершена';
+    const status = contract.status === 'paused' ? 'Delivery paused'
+      : contract.status === 'terminated' ? 'Contract ended'
+        : contract.status === 'completed' ? 'Contract fulfilled' : 'Delivery complete';
     noteRealm(state, 'naval', `${status} · ${realmTradeContractText(contract)}`, contract.faction, [contract.faction, contract.partnerId]);
   }
-  noteRealm(state, 'income', `Казна ${ledger.net >= 0 ? '+' : ''}${ledger.net}, резервы +${ledger.reserves + (ledger.supportReserves ?? 0)}.`, faction.id, [faction.id]);
+  noteRealm(state, 'income', `Treasury ${ledger.net >= 0 ? '+' : ''}${ledger.net}, reserves +${ledger.reserves + (ledger.supportReserves ?? 0)}.`, faction.id, [faction.id]);
 }
 
 function beginRealmTurn(state: RealmState) {
@@ -565,21 +570,25 @@ function beginRealmTurn(state: RealmState) {
   collectRealmTradeRoutes(state, faction.id, ledger);
   const tributes = payRealmTributes(state, faction.id);
   if (tributes.length) {
-    ledger.tributePaid = tributes.reduce((sum, payment) => sum + (payment.paid && payment.resource !== 'food' ? payment.gold : 0), 0);
+    ledger.tributePaid = tributes.reduce((sum, payment) => sum + (payment.paid && !payment.resource ? payment.gold : 0), 0);
     ledger.foodTributePaid = tributes.reduce((sum, payment) => sum + (payment.paid && payment.resource === 'food' ? payment.gold : 0), 0);
     ledger.net -= ledger.tributePaid;
     for (const { from, to, gold, resource, paid } of tributes) {
       const fromName = realmFactionIdentity(from)?.name ?? '';
       const toName = realmFactionIdentity(to)?.name ?? '';
-      const amount = resource === 'food' ? `${gold} ед. продовольствия` : `${gold} золота`;
-      noteRealm(state, 'diplomacy', paid ? `${fromName} → ${toName} · выплата ${amount}.`
-        : `${fromName} пропускает выплату ${amount}. Договор расторгнут.`, from, [from, to]);
+      if (paid && resource && resource !== 'food') {
+        const deliveries = ledger.materialTributePaid ??= {};
+        deliveries[resource] = (deliveries[resource] ?? 0) + gold;
+      }
+      const amount = tributeAmount(gold, resource);
+      noteRealm(state, 'diplomacy', paid ? `${fromName} → ${toName} · Payment of ${amount}.`
+        : `${fromName} misses a payment of ${amount}. The agreement has ended.`, from, [from, to]);
     }
     if (tributes.some(({ paid }) => !paid)) evictRealmGuests(state);
   }
   for (const event of applyRealmFoodAndGrowth(state, faction.id)) noteRealmProvinceEvent(state, event, faction.id);
   advanceRealmUprisings(state, faction.id);
-  noteRealm(state, 'turn', `Начался ход · ${realmFactionIdentity(faction.id)?.name}.`);
+  noteRealm(state, 'turn', `Turn started · ${realmFactionIdentity(faction.id)?.name}.`);
   if (faction.gold < ledger.landUpkeep + ledger.fleetUpkeep) {
     state.phase = 'deficit';
     return;
@@ -602,14 +611,14 @@ function finishRealmRound(state: RealmState): boolean {
     }
     faction.streakSince ??= state.log.length + 1;
     faction.streak++;
-    noteRealm(state, 'streak', `Столица и провинции под контролем ${faction.streak} из ${realmVictoryRounds} раундов.`, faction.id);
+    noteRealm(state, 'streak', `Capital and provinces held for ${faction.streak} of ${realmVictoryRounds} rounds.`, faction.id);
   }
   const victors = state.factions.filter(({ streak }) => streak >= realmVictoryRounds).sort((a, b) => cityCount(state, b.id) - cityCount(state, a.id)
     || (a.streakSince ?? Infinity) - (b.streakSince ?? Infinity) || a.id - b.id);
   if (!victors.length) return false;
   state.winner = victors[0].id;
   state.phase = 'finished';
-  noteRealm(state, 'victory', 'Имперская столица удержана. Кампания выиграна.', state.winner);
+  noteRealm(state, 'victory', 'The imperial capital has been held. Campaign won.', state.winner);
   return true;
 }
 

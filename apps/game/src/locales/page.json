@@ -1,0 +1,21 @@
+{
+  "languages": {
+    "ru": "Русский",
+    "en": "English",
+    "uk": "Українська"
+  },
+  "pageCopy": {
+    "ru": [
+      "Коронный плёс",
+      "Коронный плёс — одиночная стратегия с пошаговой кампанией и тактическими боями."
+    ],
+    "en": [
+      "Crownmere",
+      "Crownmere is a single-player strategy game with a turn-based campaign and tactical battles."
+    ],
+    "uk": [
+      "Коронний плес",
+      "Коронний плес — одиночна стратегія з покроковою кампанією і тактичними битвами."
+    ]
+  }
+}

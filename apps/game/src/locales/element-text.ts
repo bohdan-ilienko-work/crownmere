@@ -1,5 +1,4 @@
 import { Fragment } from "react";
-import { currentLanguage } from "./language";
 import { translate } from "./messages";
 
 const textAttributes = ["aria-label", "aria-description", "aria-valuetext", "alt", "title", "placeholder", "label"];
@@ -13,7 +12,7 @@ function localizeChildren(value: unknown): unknown {
 
 /** Localize rendered text and accessible names without changing game data, values or callbacks. */
 export function localizeElement(type: unknown, raw: unknown) {
-  if (!raw || typeof raw !== "object" || currentLanguage() === "ru" || (type !== Fragment && typeof type !== "string")) return raw;
+  if (!raw || typeof raw !== "object" || (type !== Fragment && typeof type !== "string")) return raw;
   const props = raw as Record<string, unknown>;
   if (props.translate === "no") return props;
   const children = localizeChildren(props.children);

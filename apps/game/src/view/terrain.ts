@@ -1,9 +1,9 @@
-import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import type { Material } from '@babylonjs/core/Materials/material';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import {
   atlas, cityCourtyard, crossingOutline, crossings, imperialCapitalId, lakeShoalWidth, landCost, landscape, tributaryWidth,
-  tacticalCampContains,
+  portLandingPoint, tacticalCampContains,
   riverMouths, settlementElevation, settlementElevationBounds, settlementHasInnerWall, settlementLaneAt, settlementObstructs, settlementWallHeight,
   settlementWallMaterial, waterCost,
   willowThickets, worldCoastlines, worldContinentAt, worldLandmasses,
@@ -11,15 +11,21 @@ import {
   type TacticalCampPlan,
 } from '@crownmere/simulation';
 import { Surface, color, distance, isWithin, joinRing, offset, rng, tint, type BoardBounds } from './geometry';
-import { drawDirtRoad } from './roads';
+import { drawDirtRoad, nearCampaignRoad } from './roads';
 import { drawTacticalGroundDetails, drawTacticalStreamDetails } from './tactical-ground-detail';
 import { drawTacticalLand, type tacticalRelief } from './tactical-relief';
 import { drawHarbor } from './harbor';
 import { drawSettlement } from './settlements';
 import { settlementPaving, type PavementCut } from './settlement-paving';
+import { drawCampaignFarms } from './campaign-farms';
+import { drawCampaignRidge } from './campaign-ridges';
+import { drawCampaignWater } from './campaign-water';
+import { drawCampaignShrub, drawCampaignTree } from './campaign-forest';
 import { drawTacticalForest } from './tactical-forest';
 import { tacticalVegetation } from './tactical-vegetation';
 import { drawTacticalCamp } from './tactical-camp';
+import { drawTacticalCourtyard } from './courtyard-details';
+import { drawCourtyardFortifications } from './courtyard-fortifications';
 import { drawDistrictDamage, type CityDamageVisual, type DistrictDamageSite } from './district-damage';
 import { isTrainingWard, trainingWardColors } from './settlement-wards';
 import { drawTowerDamage, drawTowerRubble, drawWallDamage, drawWallRubble } from './wall-damage';
@@ -30,10 +36,8 @@ const palette = {
   clay: '#C5A677',
   shoal: '#60958C',
   water: '#204B61',
-  thicket: '#455F45',
   rail: '#564936',
   gravel: '#C9B384',
-  leaf: ['#547049', '#75864B', '#45634E', '#81955C', '#607552'],
 };
 
 const continentalGround = {
@@ -44,12 +48,7 @@ const continentalGround = {
   crags: { base: '#857E68', moist: '#8E9180' },
 };
 
-const biomeColors = {
-  pine: { ground: '#506650', canopy: ['#3E574A', '#4E6850', '#657855', '#76845C'] },
-  mixed: { ground: '#64754F', canopy: ['#4C694B', '#789356', '#5E774D', '#92955C'] },
-  wetland: { ground: '#637E5D', canopy: ['#516D4D', '#71814B', '#607B4D', '#8A9B67'] },
-};
-const forestGroundHeight = { pine: 0.035, mixed: 0.044, wetland: 0.052 };
+const woodlandGround = { pine: '#506650', mixed: '#64754F', wetland: '#637E5D' };
 
 function contains(point: Point, ring: readonly Point[]) {
   let inside = false;
@@ -90,6 +89,7 @@ export interface GateVisual {
 
 interface FortificationVisual {
   id: string;
+  intactMesh: Mesh;
   setStrength: (strength: number | undefined) => void;
 }
 
@@ -197,7 +197,7 @@ function provinceBorders(surface: Surface, bounds: BoardBounds) {
   }
 }
 
-export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: BoardBounds, ownership: readonly ProvinceColor[]) {
+export function drawOwnership(scene: Scene, material: Material, bounds: BoardBounds, ownership: readonly ProvinceColor[]) {
   const surface = new Surface(bounds);
   const colors = new Map(ownership.map(({ provinceId, color }) => [provinceId, color]));
   for (const province of atlas.provinces) {
@@ -218,20 +218,24 @@ export function drawOwnership(scene: Scene, material: StandardMaterial, bounds: 
 function oceanTiles(surface: Surface, bounds: BoardBounds) {
   const { minX, minY, maxX, maxY } = bounds;
   const swell = 65;
+  // At atlas zoom one depth-buffer step can exceed the old 0.012
+  // clearance below the land. Lower only the continuous sea bed.
+  const seaLevel = -0.084;
   const anchor = (x: number, y: number) => {
     const random = rng(x * 887 + y * 179 + 43);
-    return [x + swell * (random() - 0.5) * 0.48, y + swell * (random() - 0.5) * 0.48, 0] as const;
+    return [x + swell * (random() - 0.5) * 0.48, y + swell * (random() - 0.5) * 0.48, seaLevel] as const;
   };
   for (let x = Math.floor(minX / swell) * swell - swell; x <= maxX + swell; x += swell) {
     for (let y = Math.floor(minY / swell) * swell - swell; y <= maxY + swell; y += swell) {
       const random = rng(x * 731 + y * 1531 + 41);
-      const light = 0.975 + 0.038 * Math.sin(x * 0.004 + y * 0.012) + random() * 0.05;
+      const light = 0.942 + 0.056 * Math.sin(x * 0.007 + y * 0.012)
+        + 0.038 * Math.cos(x * 0.018 - y * 0.015) + random() * 0.078;
       const a = anchor(x, y);
       const b = anchor(x + swell, y);
       const c = anchor(x + swell, y + swell);
       const d = anchor(x, y + swell);
       surface.triangle(a, b, d, tint(palette.water, light));
-      surface.triangle(b, c, d, tint(palette.water, light + random() * 0.018));
+      surface.triangle(b, c, d, tint(palette.water, light + random() * 0.055));
     }
   }
 }
@@ -266,14 +270,16 @@ function drawGroundBands(surface: Surface, source: readonly Point[], offsets: re
   }
 }
 
-function groundTiles(surface: Surface, bounds: BoardBounds) {
+function groundTiles(surface: Surface, bounds: BoardBounds, campaign: boolean) {
   const { minX, minY, maxX, maxY } = bounds;
   for (const { id, ring, bounds: area } of landAreas) {
     if (!intersects({ minX: minX - 18, minY: minY - 18, maxX: maxX + 18, maxY: maxY + 18 }, area)) continue;
     const outside = -Math.sign(areaOf(ring));
     drawGroundBands(surface, ring, [0, 1.2, lakeShoalWidth, lakeShoalWidth * 2.05].map((width) => width * outside),
       ['#B1A276', tint(palette.shoal, 0.91), '#2D6271'], 0.009, true);
-    surface.polygon(ring, 0.012, continentalGround[id].base);
+    surface.polygon(ring, 0.012, campaign
+      ? tint(continentalGround[id].base, 0.75).add(tint(continentalGround[id].moist, 0.25))
+      : continentalGround[id].base);
   }
   const step = 12;
   const lattice = (x: number, y: number) => {
@@ -291,13 +297,28 @@ function groundTiles(surface: Surface, bounds: BoardBounds) {
       const land = landAreas.find(({ ring, bounds: area }) => isWithin(sample, area) && contains(sample, ring));
       if (!land) continue;
       const { base, moist } = continentalGround[land.id];
-      const terrainColor = color(base).scale(1 - humidity * 0.39).add(color(moist).scale(humidity * 0.39));
+      const earth = color(base).scale(1 - humidity * 0.39).add(color(moist).scale(humidity * 0.39));
+      const biome = campaign && (forestAt(sample, forestAreas)?.palette
+        ?? (willowThickets.some(ring => contains(sample, ring)) ? 'wetland' : undefined));
+      const terrainColor = biome ? earth.scale(0.39).add(tint(woodlandGround[biome], 0.61)) : earth;
       const corners = [lattice(x, y), lattice(x + step, y), lattice(x + step, y + step), lattice(x, y + step)];
+      const inside = corners.map(([u, v]) => contains([u, v], land.ring));
       for (let index = 0; index < corners.length; index += 1) {
         const a = corners[index];
         const b = corners[(index + 1) % corners.length];
-        if (contains([a[0], a[1]], land.ring) && contains([b[0], b[1]], land.ring)) {
+        if (inside[index] && inside[(index + 1) % corners.length]) {
           surface.triangle(a, b, tiling, tint(terrainColor, shade + random() * 0.04));
+        } else if (campaign) {
+          // Follow the coastline instead of ending in a stepped band of
+          // dark triangles where a lattice vertex falls over the sea.
+          const cell: Point[] = [[a[0], a[1]], [b[0], b[1]], sample];
+          const bounds = extents(cell);
+          const paint = tint(terrainColor, shade + random() * 0.04);
+          for (const piece of landPieces) {
+            if (piece.id !== land.id || !intersects(piece.bounds, bounds)) continue;
+            const face = limitPolygon(cell, piece.triangle);
+            if (face.length >= 3) surface.polygon(face, tiling[2], paint);
+          }
         }
       }
     }
@@ -305,15 +326,15 @@ function groundTiles(surface: Surface, bounds: BoardBounds) {
 }
 
 function waterAndRoads(surface: Surface, bounds: BoardBounds, campaign: boolean, roads = surface,
-  curtain?: readonly Point[], cut?: PavementCut) {
+  curtain?: readonly Point[], cut?: PavementCut, inCourtyard?: (point: Point) => boolean) {
   if (campaign) {
     provinceBorders(surface, bounds);
-    for (const forest of forestAreas) surface.polygon(forest.ring, forestGroundHeight[forest.palette], biomeColors[forest.palette].ground);
-    for (const patch of willowThickets) surface.polygon(patch, 0.058, palette.thicket);
+    drawCampaignWater(surface, bounds);
   }
   const visibleForests = forestAreas.filter((forest) => intersects(forest.bounds, bounds));
   const curtainBounds = curtain && extents(curtain);
-  const crossesWard = curtain && curtainBounds ? (point: Point) => isWithin(point, curtainBounds) && contains(point, curtain) : undefined;
+  const crossesWard = curtainBounds || inCourtyard ? (point: Point) =>
+    Boolean(curtain && curtainBounds && isWithin(point, curtainBounds) && contains(point, curtain)) || !!inCourtyard?.(point) : undefined;
   for (const road of atlas.roads) if (intersects(extents(road.centerline), bounds)) {
     drawDirtRoad(roads, road, (point) => Boolean(forestAt(point, visibleForests)), campaign ? undefined : bounds, crossesWard, cut);
   }
@@ -459,46 +480,82 @@ const rockSkirts = [
   ['#9C9C8E', '#B5AE9E', '#989A8A'],
 ] as const;
 
-function drawCrag(surface: Surface, crag: Crag, tactical = false) {
-  const perimeter = tactical ? crag.ring.flatMap((from, index) => {
+function drawTacticalCrag(surface: Surface, crag: Crag) {
+  const perimeter = crag.ring.flatMap((from, index) => {
     const to = crag.ring[(index + 1) % crag.ring.length];
     const count = Math.max(1, Math.ceil(distance(from, to) / 4.1));
     return Array.from({ length: count }, (_, station): Point => [
       from[0] + (to[0] - from[0]) * station / count,
       from[1] + (to[1] - from[1]) * station / count,
     ]);
-  }) : crag.ring;
+  });
   const contours = perimeter.map((foot, index) => {
     const ridge = ridgePoint(crag, foot);
     const random = rng(Math.floor(foot[0] * 1723 + foot[1] * 379 + index));
     const stoneAt = (t: number, height: number): Elevation => [foot[0] + (ridge.point[0] - foot[0]) * t,
-      foot[1] + (ridge.point[1] - foot[1]) * t, ridge.height * (tactical ? 0.89 : 1) * height + 0.035];
-    if (tactical) {
-      const strata = Math.sin(foot[0] * 0.31 + foot[1] * 0.22) * 0.045;
-      const breaks = (random() - 0.5) * 0.08;
-      return [stoneAt(0, 0), stoneAt(0.13 + breaks, 0.07), stoneAt(0.28 + strata, 0.20 + breaks),
-        stoneAt(0.46 + strata, 0.44 + breaks), stoneAt(0.68 + breaks, 0.66 + strata),
-        stoneAt(0.82 + strata, 0.86 + breaks), stoneAt(1, 1)];
-    }
-    return [stoneAt(0, 0), stoneAt(0.27 + random() * 0.12, 0.24 + random() * 0.12),
-      stoneAt(0.62 + random() * 0.12, 0.64 + random() * 0.14), stoneAt(1, 1)] as const;
+      foot[1] + (ridge.point[1] - foot[1]) * t, ridge.height * 0.89 * height + 0.035];
+    const strata = Math.sin(foot[0] * 0.31 + foot[1] * 0.22) * 0.045;
+    const breaks = (random() - 0.5) * 0.08;
+    return [stoneAt(0, 0), stoneAt(0.13 + breaks, 0.07), stoneAt(0.28 + strata, 0.20 + breaks),
+      stoneAt(0.46 + strata, 0.44 + breaks), stoneAt(0.68 + breaks, 0.66 + strata),
+      stoneAt(0.82 + strata, 0.86 + breaks), stoneAt(1, 1)];
   });
   for (let index = 0; index < contours.length; index += 1) {
     const left = contours[index];
     const right = contours[(index + 1) % contours.length];
     const random = rng(Math.floor(crag.center[0] * 29 + crag.center[1] * 91 + index * 7109));
     for (let level = 0; level < left.length - 1; level += 1) {
-      const shades = tactical ? rockSkirts[level] : level === 0 ? ['#6F7A5D', '#758166', '#89896C'] : level === 1 ?
-        ['#888A79', '#9C9785', '#787E70'] : ['#AAA798', '#B4B1A2', '#8F9386'];
+      const shades = rockSkirts[level];
       const shade = shades[Math.floor(random() * shades.length)];
-      const grain = tactical && level % 2 !== 0 ? 0.045 : 0;
+      const grain = level % 2 !== 0 ? 0.045 : 0;
       rockFace(surface, left[level], right[level], left[level + 1], shade, random() * 0.10 + grain);
       rockFace(surface, left[level + 1], right[level], right[level + 1], shade, random() * 0.08 + grain);
     }
   }
 }
 
-function drawCrossings(surface: Surface, bounds: BoardBounds) {
+function bridgeJoinery(surface: Surface, center: Point, length: number, width: number, angle: number, boards: number) {
+  const local = (x: number, y: number) => offset(center, x, y, angle);
+  const wood = rng(Math.round(center[0] * 17249 + center[1] * 59387));
+  const half = width / 2;
+  for (let i = 0; i < boards; ++i) {
+    const x = length * ((i + .5) / boards - .5);
+    for (const sign of [-1, 1]) {
+      surface.disc(local(x, sign * (half - .25)), .05, bridgeDeckHeight + .012, '#695138', 6);
+      if (wood() < .72) {
+        const shift = (wood() - .5) * .27;
+        const to = local(x + shift, sign * (half * .92 - .32));
+        const from = local(x + shift * .86, sign * half * wood() * .54);
+        surface.ribbon([from, to], .026 + wood() * .022, bridgeDeckHeight + .007, wood() < .5 ? '#9F7049' : '#DCB279');
+      }
+    }
+  }
+  for (const sign of [-1, 1]) {
+    const y = sign * (half + .11);
+    surface.box(local(0, y), length, .22, .90, 1.02, '#AA7848', angle);
+    for (const x of [-length * .26, 0, length * .26]) {
+      const post = local(x, y);
+      surface.tower(post, .07, 1.23, .169, .139, '#765336', 7);
+      surface.tower(post, .99, 1.08, .177, .177, '#473B31', 7);
+      surface.tower(post, 1.23, 1.26, .136, .09, '#D7AE76', 7);
+      // Small arcs of foam form only around the supports in the channel.
+      if (x === 0) {
+        surface.ribbon([local(-.48, y + sign * .14), local(-.22, y + sign * .25),
+          local(.12, y + sign * .33), local(.46, y + sign * .18)], .064, .135, '#93C6B9');
+      }
+    }
+    for (const end of [-1, 1]) {
+      const anchor = local(end * (length / 2 - .12), sign * (half + .13));
+      surface.tower(anchor, 1.65, 1.72, .161, .11, '#C49762', 5);
+      for (const bottom of [.32, .76]) surface.tower(anchor, bottom, bottom + .12, .212, .212, '#4D453B', 6);
+      const toe = local(end * (length / 2 + .05), sign * (half + .35));
+      surface.box(toe, .82, .58, .08, .32, '#766959', angle);
+      surface.box(toe, .73, .52, .32, .47, '#B3A58A', angle);
+    }
+  }
+}
+
+function drawCrossings(surface: Surface, bounds: BoardBounds, tactical: boolean) {
   for (const crossing of crossings) {
     if (!isWithin(crossing.center, bounds, 10)) continue;
     const outline = crossingOutline(crossing);
@@ -526,6 +583,7 @@ function drawCrossings(surface: Surface, bounds: BoardBounds) {
     }
     surface.prism(outline, 0.14, 0.30, '#AD7947');
     const boards = Math.ceil(length / 0.5);
+    if (tactical) bridgeJoinery(surface, crossing.center, length, crossing.width, angle, boards);
     const shades = ['#BE8E58', '#CB9B63', '#B28552', '#CEA16A'];
     for (let index = 0; index < boards; index += 1) {
       const point = offset(crossing.center, length * ((index + 0.5) / boards - 0.5), 0, angle);
@@ -556,6 +614,15 @@ function farmhouse(surface: Surface, center: Point, width: number, depth: number
   surface.quad([d[0], d[1], height], [c[0], c[1], height], [tipB[0], tipB[1], tip], [tipA[0], tipA[1], tip], roof);
   surface.triangle([b[0], b[1], height], [c[0], c[1], height], [tipB[0], tipB[1], tip], tint(roof, 0.76));
   surface.triangle([a[0], a[1], height], [d[0], d[1], height], [tipA[0], tipA[1], tip], tint(roof, 0.88));
+  if (width > 1.8) {
+    const flue = offset(center, width * 0.3, depth * 0.19, angle);
+    surface.box(flue, 0.32, 0.32, height, tip + 0.26, '#9E7C64', angle);
+    surface.box(flue, 0.4, 0.4, tip + 0.26, tip + 0.39, '#745748', angle);
+    for (const sign of [-1, 1]) {
+      const window = offset(center, width * 0.27, sign * depth * 0.504, angle);
+      surface.box(window, width * 0.14, 0.06, height * 0.41, height * 0.72, '#50412F', angle);
+    }
+  }
   surface.box(offset(center, -width * 0.16, depth * 0.501, angle), width * 0.26, 0.13, bottom, height * 0.71, '#64523E', angle);
 }
 
@@ -683,7 +750,7 @@ function wallSteps(surface: Surface, foot: Point, crest: Point, height: number, 
   }
 }
 
-function drawGate(foundations: Surface, scene: Scene, material: StandardMaterial, bounds: BoardBounds, cityId: string,
+function drawGate(foundations: Surface, scene: Scene, material: Material, bounds: BoardBounds, cityId: string,
   gate: GateSite, angle: number, inside: number, scale: number, finish: WallFinish, wallMaterial: SettlementWallMaterial, plan?: SettlementPlan,
   elevation?: (point: Point) => number): GateVisual {
   const { position, openingWidth } = gate;
@@ -768,7 +835,7 @@ function settlementScene(surface: Surface, kind: (typeof atlas.provinces)[number
     farmhouse(surface, at(3.35, 6.8), 2.35, 2.65, 1.85, angle, '#6F6860');
     surface.box(at(0, 3.95), 3.8, 1.4, 0.075, 0.12, '#AF8A5E', angle);
   } else if (kind === 'marketTown') {
-    surface.disc(at(0, 4.85), 2.66, 0.069, '#D7C197', 12);
+    surface.disc(at(0, 4.85), 2.66, 0.091, '#D7C197', 12);
     stripedTent(surface, at(-2.95, 6.35), 3.7, 3.3, angle, '#9E503D', '#F3D9AB');
     stripedTent(surface, at(2.85, 6.65), 2.8, 2.65, angle, '#4D7976', '#EBD19D');
     for (const x of [3.65, 4.24]) surface.box(at(x, 4.7), 0.43, 0.45, 0.08, 0.52, '#946D45', angle);
@@ -785,19 +852,32 @@ function settlementScene(surface: Surface, kind: (typeof atlas.provinces)[number
   }
 }
 
-function dockScene(surface: Surface, gate: Point, dock: Point, detailed = false, level = 1) {
+function dockScene(surface: Surface, gate: Point, dock: Point, detailed = false, level = 1, landing?: Point) {
   const angle = Math.atan2(dock[1] - gate[1], dock[0] - gate[0]);
   const length = distance(gate, dock);
-  const approach = offset(dock, -length * 0.27, 0, angle);
+  // Follow the same beachhead as disembarking armies, even on a shallow coastline.
+  const deck = landing ? distance(landing, dock) + 0.48 : length * 0.63;
+  const approach = offset(dock, landing ? 0.48 - deck / 2 : -length * 0.27, 0, angle);
   const berth = offset(dock, -0.5, 1.5, angle);
-  surface.box(approach, length * 0.63, 1.9, 0.11, 0.21, '#9B6F48', angle);
+  if (landing && distance(gate, landing) > 0.01) {
+    surface.ribbon([gate, landing], 1.82, 0.060, '#A78A60');
+    surface.ribbon([gate, landing], 1.38, 0.064, '#B89D70');
+    for (let run = 3.2; run < deck - 0.65; run += 3.6) {
+      for (const side of [-0.88, 0.88]) {
+        surface.tower(offset(dock, -run, side, angle), 0.02, 0.58, 0.17, 0.14, '#73543A', 5);
+      }
+    }
+  }
+  surface.box(approach, deck, 1.9, 0.11, 0.21, '#9B6F48', angle);
   if (detailed) {
-    const boards = Math.ceil(length * 0.63 / 0.64);
+    const boards = Math.ceil(deck / 0.64);
     for (let index = 0; index < boards; index += 1) {
-      const step = length * 0.63 * ((index + 0.5) / boards - 0.5);
-      surface.box(offset(approach, step, 0, angle), length * 0.63 / boards - 0.023, 1.78, 0.208, 0.225,
+      const step = deck * ((index + 0.5) / boards - 0.5);
+      surface.box(offset(approach, step, 0, angle), deck / boards - 0.023, 1.78, 0.208, 0.225,
         index % 3 ? '#B08758' : '#BB9061', angle);
     }
+    surface.box(offset(berth, 0.38, 1.64, angle), 0.74, 0.72, 0.28, 1.02, '#96603C', angle);
+    surface.tower(offset(berth, 0.47, 0.83, angle), 0.28, 0.84, 0.31, 0.29, '#775335', 7);
   }
   surface.box(berth, 2.3, 5.2, 0.13, 0.28, '#BE9260', angle);
   for (const step of [-2, -1, 0, 1, 2]) {
@@ -922,7 +1002,7 @@ function palaceScene(surface: Surface, gate: Point, angle: number, inside: numbe
   surface.tower(at(0, 24.5), 18.61, 20.38, 0.32, 0, gilding, 6);
 }
 
-function damageableFortification(scene: Scene, material: StandardMaterial, bounds: BoardBounds, elevation: ((point: Point) => number) | undefined,
+function damageableFortification(scene: Scene, material: Material, bounds: BoardBounds, elevation: ((point: Point) => number) | undefined,
   { id, name, strength }: { id: string; name: string; strength: number }, intact: Surface,
   drawCracks: (surface: Surface) => void, drawDebris: (surface: Surface) => void): FortificationVisual {
   const intactMesh = intact.mesh(name, scene, material);
@@ -938,7 +1018,7 @@ function damageableFortification(scene: Scene, material: StandardMaterial, bound
   let cracks: Mesh | undefined;
   let rubble: Mesh | undefined;
   let visible = 'intact';
-  return { id, setStrength(remaining = strength) {
+  return { id, intactMesh, setStrength(remaining = strength) {
     const next = remaining <= 0 ? 'breached' : remaining <= strength * 0.65 ? 'damaged' : 'intact';
     if (next === visible) return;
     visible = next;
@@ -950,7 +1030,7 @@ function damageableFortification(scene: Scene, material: StandardMaterial, bound
   } };
 }
 
-function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,
+function cityModels(surface: Surface, scene: Scene, material: Material, bounds: BoardBounds, campaign: boolean,
   settlement?: SettlementPlan, raised?: Surface, elevation?: (point: Point) => number, camp?: TacticalCampPlan) {
   const gates: GateVisual[] = [];
   const wallSections: FortificationVisual[] = [];
@@ -960,7 +1040,7 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
     if (!plan && camp?.cityId === city.id) continue;
     if (!plan && !isWithin(city.gate, bounds, 32)) continue;
     const imperial = city.id === imperialCapitalId;
-    const foundations = plan && raised ? raised : surface;
+    const foundations = raised ?? surface;
     const fortifications = plan?.fortifications;
     const rank = fortifications?.rank ?? 0;
     const level = plan?.level ?? 1;
@@ -983,7 +1063,7 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
       const from = perimeter[index];
       return { from, to: perimeter[(index + 1) % perimeter.length], side, inward: [center[0] - from[0], center[1] - from[1]] };
     });
-    if (!plan) surface.polygon(courtyard, 0.065, palette.gravel);
+    if (!plan) foundations.polygon(courtyard, 0.065, palette.gravel);
     for (const { id, from: start, to: end, height, layer, side, inward } of wallSegments) {
       const length = distance(start, end);
       if (!length) continue;
@@ -1069,9 +1149,12 @@ function cityModels(surface: Surface, scene: Scene, material: StandardMaterial, 
 
     if (plan && elevation) {
       drawSettlement(surface, foundations, plan, (point) => boardSurfaceHeight(point) + elevation(point));
-    } else if (imperial) {
-      if (campaign) palaceScene(surface, city.gate, angle, Math.sign(clearY));
-    } else settlementScene(surface, city.type, city.gate, angle, Math.sign(clearY));
+    } else if (!campaign) {
+      const court = { id: city.id, kind: city.type, gate, angle, inward: Math.sign(clearY), imperial };
+      drawTacticalCourtyard(foundations, court, farmhouse);
+      drawCourtyardFortifications(foundations, { ...court, material: materialOf('outer'), openingWidth: gateSites[0].openingWidth });
+    } else if (imperial) palaceScene(surface, city.gate, angle, Math.sign(clearY));
+    else settlementScene(surface, city.type, city.gate, angle, Math.sign(clearY));
     if (plan?.port) drawHarbor(foundations, surface, plan.port);
     else if (city.dock) dockScene(surface, city.gate, city.dock);
   }
@@ -1161,7 +1244,7 @@ function campaignDistrict(surface: Surface, center: Point, angle: number, distri
   }
 }
 
-export function drawCampaignCities(scene: Scene, material: StandardMaterial, bounds: BoardBounds,
+export function drawCampaignCities(scene: Scene, material: Material, bounds: BoardBounds,
   profiles: readonly CampaignCityProfile[] = [], damageSites: DistrictDamageSite[] = []): Mesh {
   const surface = new Surface(bounds);
   const known = new Map(profiles.map((profile) => [profile.id, profile]));
@@ -1186,7 +1269,18 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
       damageSites.push(site);
       drawDistrictDamage(surface, site);
     };
-    surface.polygon(court, 0.065, palette.gravel);
+    surface.polygon(court, 0.085, palette.gravel);
+    if (!imperial) {
+      // The unscouted settlement gets inhabited streets without leaking
+      // information about its owner, district upgrades or military strength.
+      surface.ribbon([at(0, 0), at(0, 3.9)], 1.42, 0.088, '#D7BF91');
+      if (!profile || level < 4) {
+        farmhouse(surface, at(-3.52, 2.13), 2.1, 1.8, 1.26, angle, '#66736B', 0.1, false);
+        const well = at(3.54, 2.19);
+        surface.tower(well, 0.09, 0.55, 0.74, 0.65, '#928262', 7);
+        surface.disc(well, 0.561, 0.56, '#486762', 7);
+      }
+    }
     const walls: readonly (readonly [Point, Point])[] = [[left, at(-0.95, 0)], [at(0.95, 0), right],
       [right, backRight], [backRight, backLeft], [backLeft, left]];
     for (const [start, end] of walls) {
@@ -1220,7 +1314,7 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
     }
     gateLeaf(surface, at(-0.95, 0), angle, 1.9, 1, finish, outer, outerHeight / 2.12);
     if (outer === 'timber') timberRoof(surface, city.gate, 2.76, 0.99, outerHeight - 0.12, outerHeight + 0.37, '#684B43', angle);
-    if (city.dock) dockScene(surface, city.gate, city.dock, !!profile, profile?.portLevel);
+    if (city.dock) dockScene(surface, city.gate, city.dock, !!profile, profile?.portLevel, portLandingPoint(city));
     if (imperial) palaceScene(surface, city.gate, angle, inside);
     else if (!profile) settlementScene(surface, city.type, city.gate, angle, inside);
     else campaignKeep(surface, at(0, 5.79), angle, profile.level);
@@ -1276,21 +1370,6 @@ export function drawCampaignCities(scene: Scene, material: StandardMaterial, bou
   return mesh;
 }
 
-function tree(surface: Surface, point: Point, type: 'pine' | 'mixed' | 'wetland', canopy: number, height: number, shade: string) {
-  surface.disc(offset(point, canopy * 0.42, canopy * 0.38), canopy * 1.06, 0.064, '#526448', 6, 0.76);
-  surface.tower(point, 0.036, height * 0.75, canopy * 0.12, canopy * 0.064, '#6F5C47', 4);
-  if (type === 'pine') {
-    surface.tower(point, height * 0.25, height * 0.79, canopy, canopy * 0.04, tint(shade, 0.88), 6);
-    surface.tower(offset(point, canopy * 0.12, 0), height * 0.52, height, canopy * 0.76, 0, shade, 6);
-  } else {
-    surface.tower(point, height * 0.37, height * 0.61, canopy * 0.44, canopy, tint(shade, 0.87), 6);
-    surface.tower(offset(point, canopy * 0.14, 0), height * 0.61, height, canopy, canopy * 0.30, shade, 6);
-    if (type === 'wetland') {
-      surface.tower(offset(point, canopy * 0.60, canopy * 0.20), height * 0.38, height * 0.77, canopy * 0.38, canopy * 0.61, tint(shade, 0.92), 5);
-    }
-  }
-}
-
 function reeds(surface: Surface, point: Point, random: () => number) {
   const shades = ['#65784A', '#8F9562', '#A2A365', '#4E6945'];
   for (let index = 0; index < 5; index += 1) {
@@ -1324,12 +1403,21 @@ function bankDetails(surface: Surface, bounds: BoardBounds, line: readonly Point
   }
 }
 
-function foliageAndRipples(surface: Surface, bounds: BoardBounds, excluded?: (point: Point) => boolean, campaignTrees = true) {
+function foliageAndRipples(surface: Surface, bounds: BoardBounds, excluded?: (point: Point) => boolean, shadows?: Surface) {
+  const campaignTrees = !!shadows;
   const step = 3.8;
+  const towns = campaignTrees ? atlas.provinces.filter(city => isWithin(city.gate, bounds, 20)).map(city => {
+    const court = cityCourtyard(city);
+    return [(court[0][0] + court[2][0]) / 2, (court[0][1] + court[2][1]) / 2] as Point;
+  }) : [];
   const visibleForests = campaignTrees ? forestAreas.filter(({ bounds: forestBounds }) => intersects(bounds, forestBounds)) : [];
   for (let x = Math.floor(bounds.minX / step) * step; x < bounds.maxX; x += step) {
     for (let y = Math.floor(bounds.minY / step) * step; y < bounds.maxY; y += step) {
-      const random = rng(Math.round(x * 161291 + y * 23447 + 1921));
+      // Avalanche the cell coordinates before the first random draw. A
+      // linear seed and a linear generator align whole diagonals of trees.
+      const cell = Math.imul(Math.round(x / step), 0x9e3779b1) ^ Math.imul(Math.round(y / step), 0x85ebca77);
+      const mixed = Math.imul(cell ^ (cell >>> 16), 0x7feb352d);
+      const random = rng(campaignTrees ? mixed ^ (mixed >>> 15) : Math.round(x * 161291 + y * 23447 + 1921));
       const point: Point = [x + random() * step, y + random() * step];
       if (point[0] < bounds.minX || point[0] >= bounds.maxX || point[1] < bounds.minY || point[1] >= bounds.maxY) continue;
       if (excluded?.(point)) continue;
@@ -1346,18 +1434,20 @@ function foliageAndRipples(surface: Surface, bounds: BoardBounds, excluded?: (po
         }
         continue;
       }
+      if (!campaignTrees) continue;
       const cost = landCost(point, { window: decorWindow });
-      if (!(cost === 1 || (campaignTrees && cost === 1.5))) continue;
+      if (cost !== 1 && cost !== 1.5) continue;
       const forest = forestAt(point, visibleForests);
       const biome = forest?.palette ?? (cost === 1.5 ? 'wetland' : 'mixed');
       const grove = 0.4 + Math.sin(x * 0.093 + y * 0.117) * Math.cos(y * 0.072 - x * 0.043) * 0.6;
       const density = forest ? forest.density * (0.82 + Math.max(0, grove) * 0.24) : cost === 1.5 ? 0.88 : 0.10 * Math.max(0, grove);
-      if (campaignTrees && chance < density) {
-        const canopy = (forest ? 0.96 : 0.56) + random() * (forest ? 1.6 : 1.45);
-        const height = canopy * (biome === 'pine' ? 2.45 + random() * 1.50 : 1.50 + random() * 1.03);
-        const shades = forest || cost === 1.5 ? biomeColors[biome].canopy : palette.leaf;
-        const shade = shades[Math.floor(random() * shades.length)];
-        tree(surface, point, biome, canopy, height, shade);
+      if (towns.some(center => distance(point, center) < 11.6)) continue;
+      if (shadows && chance < density) {
+        const canopy = forest ? 1.21 + random() * 1.35 + grove * 0.29 : 0.58 + random() * 1.24;
+        const verge = nearCampaignRoad(point, canopy + 0.85);
+        drawCampaignTree(surface, shadows, point, biome, verge ? canopy * 0.58 : canopy, grove, random);
+      } else if ((forest || grove > 0.58) && random() < (forest ? 0.74 : 0.095)) {
+        drawCampaignShrub(surface, point, random);
       } else if (chance < 0.13) {
         const width = 0.20 + random() * 0.36;
         surface.tower(point, 0.034, width * 0.43, width, width * 0.54, '#A8A17B', 5);
@@ -1371,26 +1461,28 @@ function foliageAndRipples(surface: Surface, bounds: BoardBounds, excluded?: (po
   }
 }
 
-function foliageMeshes(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,
+function foliageMeshes(scene: Scene, material: Material, bounds: BoardBounds, campaign: boolean,
   excluded?: (point: Point) => boolean, elevation?: (point: Point) => number) {
   if (!campaign) {
     const surface = new Surface(bounds, elevation);
     drawTacticalForest(surface, bounds, excluded);
-    foliageAndRipples(surface, bounds, excluded, false);
+    foliageAndRipples(surface, bounds, excluded);
     surface.mesh('Tactical woodland and ground details', scene, material).freezeWorldMatrix();
     return;
   }
   // Keep the campaign scenery static, while allowing Babylon to skip foliage beyond the camera.
+  const shadows = new Surface(bounds);
   const width = 136.8;
   const height = 114;
   for (let x = bounds.minX; x < bounds.maxX; x += width) {
     for (let y = bounds.minY; y < bounds.maxY; y += height) {
       const tile = { minX: x, minY: y, maxX: Math.min(x + width, bounds.maxX), maxY: Math.min(y + height, bounds.maxY) };
       const surface = new Surface(bounds);
-      foliageAndRipples(surface, tile);
+      foliageAndRipples(surface, tile, excluded, shadows);
       surface.mesh('Campaign vegetation and ripples', scene, material).freezeWorldMatrix();
     }
   }
+  shadows.mesh('Woodland shade', scene, material).freezeWorldMatrix();
 }
 
 export function battleBackdrop(bounds: BoardBounds, aspect: number, verticalProjection: number): BoardBounds {
@@ -1444,7 +1536,7 @@ function cityGround(surface: Surface, bounds: BoardBounds, plan: SettlementPlan,
       const humidity = 0.5 + 0.21 * Math.sin(x * 0.018 + y * 0.011) + 0.18 * Math.cos(y * 0.019 - x * 0.009);
       const broad = 0.06 * (Math.cos(x * 0.037 + y * 0.029) + Math.sin(y * 0.043 - x * 0.012));
       const natural = color(base).scale(1 - humidity * 0.39).add(color(moist).scale(humidity * 0.39));
-      const pigment = forest ? biomeColors[forest.palette].ground : natural;
+      const pigment = forest ? woodlandGround[forest.palette] : natural;
       const [northwest, northeast, southeast, southwest] = points;
       const eastward = (northeast.height + southeast.height - northwest.height - southwest.height) / (step * 2);
       const southward = (southeast.height + southwest.height - northeast.height - northwest.height) / (step * 2);
@@ -1486,17 +1578,28 @@ function builtArea(plan: SettlementPlan) {
     }) === true;
 }
 
-export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: BoardBounds, campaign: boolean,
+function backdropCourtyards(bounds: BoardBounds, settlement?: SettlementPlan, camp?: TacticalCampPlan) {
+  const yards = atlas.provinces.filter(({ id, gate }) => id !== settlement?.cityId && id !== camp?.cityId && isWithin(gate, bounds, 32))
+    .map((city) => {
+      const ring = cityCourtyard(city);
+      return { ring, bounds: extents(ring) };
+    });
+  if (yards.length) return (point: Point) =>
+    yards.some(({ bounds: outline, ring }) => isWithin(point, outline) && contains(point, ring));
+}
+
+export function drawTerrain(scene: Scene, material: Material, bounds: BoardBounds, campaign: boolean,
   arena?: BoardBounds, settlement?: SettlementPlan, dynamicCampaignCities = false, relief?: ReturnType<typeof tacticalRelief>,
   camp?: TacticalCampPlan) {
   const surface = new Surface(bounds);
   const elevation = settlement || relief ? (point: Point) => (relief?.height(point) ?? 0)
     + (settlement ? settlementElevation(settlement, point) : 0) : undefined;
   const raised = elevation ? new Surface(bounds, elevation) : surface;
+  const inCourtyard = campaign ? undefined : backdropCourtyards(bounds, settlement, camp);
   const settlementArea = settlement ? builtArea(settlement) : undefined;
-  const developed = camp
-    ? (point: Point) => tacticalCampContains(camp, point) || Boolean(settlementArea?.(point))
-    : settlementArea;
+  const developed = camp || settlementArea || inCourtyard
+    ? (point: Point) => Boolean((camp && tacticalCampContains(camp, point)) || settlementArea?.(point) || inCourtyard?.(point))
+    : undefined;
   let vegetation: ReturnType<typeof tacticalVegetation>;
   if (campaign) {
     // The camera can pan past the shoreline even with the whole atlas in view.
@@ -1509,7 +1612,8 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   } else {
     oceanTiles(surface, bounds);
   }
-  groundTiles(surface, bounds);
+  groundTiles(surface, bounds, campaign);
+  const farmland = campaign ? drawCampaignFarms(surface, bounds) : undefined;
   if (relief && settlement) {
     // The finer city mesh supplies the mound. Coarse natural-relief triangles stay below it.
     const naturalLand = new Surface(bounds, relief.height);
@@ -1525,13 +1629,18 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
   }
   // The siege plan supplies its own streets and gate approaches inside the curtain.
   waterAndRoads(surface, bounds, campaign, raised, settlement?.musterGrounds && settlement.fortifications?.perimeter,
-    settlement ? settlementPaving(settlement).cut : undefined);
+    settlement ? settlementPaving(settlement).cut : undefined, inCourtyard);
   if (camp) drawTacticalCamp(raised, camp);
-  for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) drawCrag(raised, crag, !campaign);
-  for (const ring of worldCoastlines) bankDetails(surface, bounds, joinRing(ring), 0.2, Math.sign(areaOf(ring)));
-  for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline.slice(0, -1), tributaryWidth / 2);
-  for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
-  drawCrossings(surface, bounds);
+  for (const crag of landscape.crags) if (intersects(extents(crag.ring), bounds)) {
+    if (campaign) drawCampaignRidge(surface, crag);
+    else drawTacticalCrag(raised, crag);
+  }
+  if (campaign) {
+    for (const ring of worldCoastlines) bankDetails(surface, bounds, joinRing(ring), 0.2, Math.sign(areaOf(ring)));
+    for (const river of atlas.water.tributaries) bankDetails(surface, bounds, river.centerline.slice(0, -1), tributaryWidth / 2);
+    for (const river of landscape.streams) bankDetails(surface, bounds, river.centerline, river.width / 2);
+  }
+  drawCrossings(surface, bounds, !campaign);
   const models = campaign && dynamicCampaignCities ? { gates: [], wallSections: [], towers: [] }
     : cityModels(surface, scene, material, bounds, campaign, settlement, raised, elevation, camp);
   if (arena) tacticalPerimeter(raised, arena);
@@ -1547,6 +1656,6 @@ export function drawTerrain(scene: Scene, material: StandardMaterial, bounds: Bo
     minX: Math.max(bounds.minX, arena.minX - 40), minY: Math.max(bounds.minY, arena.minY - 38),
     maxX: Math.min(bounds.maxX, arena.maxX + 40), maxY: Math.min(bounds.maxY, arena.maxY + 38),
   } : bounds;
-  foliageMeshes(scene, material, decor, campaign, developed, elevation);
+  foliageMeshes(scene, material, decor, campaign, farmland ?? developed, elevation);
   return { ...models, vegetation };
 }

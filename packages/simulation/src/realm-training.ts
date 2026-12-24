@@ -24,7 +24,7 @@ export const realmShipyardRules = {
 } as const satisfies Record<ShipKind, { level: number; turns: number }>;
 
 export const trainingTurns: Record<LandUnitKind, number> = {
-  M: 1, L: 1, P: 1, B: 2, H: 2, R: 2, RS: 2, RW: 2, RB: 2, ENG: 2, S: 2, RAM: 2, BAL: 3,
+  M: 1, L: 1, P: 1, B: 2, H: 2, R: 2, RS: 2, RW: 2, RB: 2, ENG: 2, S: 2, RAM: 2, BAL: 3, CAT: 2, TREB: 3,
 };
 
 export type CityTrainingSlotKind = 'general' | 'shipyard' | DistrictType;
@@ -73,9 +73,9 @@ function trainingRequirement(city: RealmCity, request: CityTrainingRequest, tuto
 }
 
 function requirementText(requirement: CityTrainingRequirement): string {
-  const name = requirement.kind === 'port' ? 'Порт' : districtNames[requirement.district];
+  const name = requirement.kind === 'port' ? 'Port' : districtNames[requirement.district];
   const rank = ['0', 'I', 'II', 'III'];
-  return `Требуется «${name}» ${rank[requirement.level]}. Сейчас ${rank[requirement.current]}.`;
+  return `Requires “${name}” ${rank[requirement.level]}. Current level ${rank[requirement.current]}.`;
 }
 
 function armyInCity(state: RealmState, city: RealmCity) {
@@ -132,18 +132,18 @@ function allocateSlots(city: RealmCity, tutorial: boolean): CityTrainingSlot[] {
 }
 
 function unstaffedReason(request: CityTrainingRequest): string {
-  if (request.type === 'ship') return 'Все места верфи заняты.';
+  if (request.type === 'ship') return 'All shipyard slots are in use.';
   const kind = cityRecruitmentDistrict(request.kind);
-  return kind ? `${districtNames[kind]} и общие места заняты.` : 'Общие места крепости заняты.';
+  return kind ? `${districtNames[kind]} and general slots are full.` : 'All general fortress slots are in use.';
 }
 
 function serviceProblem(state: RealmState, city: RealmCity, request: CityTrainingRequest): string | undefined {
-  if (city.siegeArmyId) return 'Приостановлено сухопутной осадой.';
+  if (city.siegeArmyId) return 'Paused by a land siege.';
   if (request.type === 'ship') {
-    if (state.blockades.some(({ portId }) => portId === city.id)) return 'Приостановлено морской блокадой.';
-    if (!cityPortCapacity(city)) return 'Причал закрыт до ремонта.';
+    if (state.blockades.some(({ portId }) => portId === city.id)) return 'Paused by a naval blockade.';
+    if (!cityPortCapacity(city)) return 'Dock closed until repaired.';
   }
-  if (city.owner === state.turn && (city.servicesBlocked || city.servicesTurn !== state.turnSerial)) return 'Городские услуги возобновятся на следующем ходу.';
+  if (city.owner === state.turn && (city.servicesBlocked || city.servicesTurn !== state.turnSerial)) return 'City services resume next turn.';
 }
 
 function priceOf(city: RealmCity | undefined, request: CityTrainingRequest, tutorial: boolean): RealmTrainingPayment & { upkeep: number; turns: number } {
@@ -183,20 +183,20 @@ export function realmTrainingQuote(state: RealmState, cityId: string, request: C
   const faction = realmFaction(state, state.turn);
   const price = priceOf(city, request, state.tutorial);
   if (!city || !faction || state.phase !== 'orders' || state.pending || state.report) {
-    return { ...price, status: 'unavailable', reason: 'Подготовка сейчас недоступна.' };
+    return { ...price, status: 'unavailable', reason: 'Training is currently unavailable.' };
   }
   if (request.type !== 'ship' && !realmRecruitKinds(state.tutorial).includes(request.kind)) {
-    return { ...price, status: 'unavailable', reason: 'Этот отряд недоступен для подготовки.' };
+    return { ...price, status: 'unavailable', reason: 'This unit is unavailable for training.' };
   }
   const source = request.type === 'retrain' ? trainingSource(state, city, request.unitId) : undefined;
   if (request.type === 'retrain' && (!price.turns || source?.kind !== 'M' || realmUnitTraining(state, request.unitId))) {
-    return { ...price, source, status: 'unavailable', reason: 'Выберите свободный отряд ополчения в своём городе.' };
+    return { ...price, source, status: 'unavailable', reason: 'Select an available militia unit in a city you control.' };
   }
   const requirement = trainingRequirement(city, request, state.tutorial);
   if (requirement) return { ...price, source, status: 'unavailable', requirement, reason: requirementText(requirement) };
   const slot = suitableSlot(allocateSlots(city, state.tutorial), request);
   const reason = serviceProblem(state, city, request) ?? (!slot ? unstaffedReason(request)
-    : !canPayTraining(faction, price) ? 'Недостаточно золота, резервов или материалов.' : undefined);
+    : !canPayTraining(faction, price) ? 'Insufficient gold, reserves, or materials.' : undefined);
   if (reason) return { ...price, source, status: 'waiting', reason };
   return { ...price, source, slot, status: 'start', startTurn: faction.turns, readyTurn: faction.turns + price.turns };
 }
@@ -205,16 +205,16 @@ function issueProblem(state: RealmState, city: RealmCity, request: CityTrainingR
   if (request.type === 'retrain') return undefined;
   if (request.type === 'ship') {
     const dock = province(city.id).dock;
-    if (!dock) return 'У города нет морского порта.';
+    if (!dock) return 'The city has no seaport.';
     const own = fleetAtPort(state, city.id, city.owner!);
-    if (own) return own.ships.length >= 4 ? 'Готово, нет места во флоте.' : undefined;
-    if (state.fleets.some((fleet) => !fleet.held && fleetDockedAt(fleet, dock))) return 'Готово, причал занят другим флотом.';
+    if (own) return own.ships.length >= 4 ? 'Ready. The fleet is full.' : undefined;
+    if (state.fleets.some((fleet) => !fleet.held && fleetDockedAt(fleet, dock))) return 'Ready. Another fleet occupies the dock.';
     return undefined;
   }
   const army = armyInCity(state, city);
-  if (!cityFieldCapacity(city) || army && army.units.length >= cityFieldCapacity(city)) return 'Готово, нет места в армии.';
+  if (!cityFieldCapacity(city) || army && army.units.length >= cityFieldCapacity(city)) return 'Ready. The army is full.';
   const gate = province(city.id).gate;
-  if (!army && state.armies.some((group) => realmArmyOnLand(group) && distance(group.position, gate) < 0.1)) return 'Готово, место у ворот занято.';
+  if (!army && state.armies.some((group) => realmArmyOnLand(group) && distance(group.position, gate) < 0.1)) return 'Ready. The space by the gates is occupied.';
 }
 
 function deliverOrder(state: RealmState, city: RealmCity, order: RealmTrainingOrder): boolean {
@@ -240,7 +240,7 @@ function deliverOrder(state: RealmState, city: RealmCity, order: RealmTrainingOr
     if (!own) army.movement = realmArmyMarchBudget(order.faction);
   }
   const name = request.type === 'ship' ? NAVAL_SHIPS[request.kind].name : LAND_UNITS[request.kind].name;
-  noteRealm(state, request.type === 'ship' ? 'naval' : 'recruit', `${province(city.id).name} · ${name} · подготовка завершена.`, order.faction, [order.faction]);
+  noteRealm(state, request.type === 'ship' ? 'naval' : 'recruit', `${province(city.id).name} · ${name} · training complete.`, order.faction, [order.faction]);
   return true;
 }
 
@@ -316,7 +316,7 @@ export function cancelRealmTraining(state: RealmState, cityId: string, orderId: 
   const city = state.cities.find(({ id, owner }) => id === cityId && owner === state.turn);
   const order = city?.training?.find(({ id, faction }) => id === orderId && faction === state.turn);
   const faction = realmFaction(state, state.turn);
-  if (!city || !order || !faction) return 'Заявка на подготовку недоступна.';
+  if (!city || !order || !faction) return 'The training request is unavailable.';
   settlePayment(faction, trainingRefund(order), 1);
   city.training = city.training!.filter(({ id }) => id !== orderId);
   if (!city.training.length) delete city.training;
@@ -336,7 +336,7 @@ export function realmCityTraining(state: RealmState, cityId: string) {
       const available = suitableSlot(slots, order.request);
       const stock = faction && canPayTraining(faction, priceOf(city, order.request, state.tutorial));
       return { ...view, status: 'waiting', reason: problem ?? (!available ? unstaffedReason(order.request)
-        : !stock ? 'Недостаточно золота, резервов или материалов.' : 'Ожидает запуска.') };
+        : !stock ? 'Insufficient gold, reserves, or materials.' : 'Awaiting start.') };
     }
     if (problem || !slot) return { ...view, status: 'paused', reason: problem ?? unstaffedReason(order.request) };
     if (!order.remainingTurns) return { ...view, status: 'ready', reason: issueProblem(state, city!, order.request) };

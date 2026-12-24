@@ -15,7 +15,7 @@ it('uses only the current experience tier and gives new or legacy units no start
     { id: 'guard', side: 'attacker', kind: 'M', strength: 100, battles: 5, position: [20, 48] },
     { id: 'cap', side: 'attacker', kind: 'H', strength: 100, morale: 97, battles: 5, position: [20, 61] },
     { id: 'escort', side: 'defender', kind: 'R', strength: 100, morale: 50, battles: 5, position: [120, 61],
-      commander: { id: 'general', name: 'Командир' } },
+      commander: { id: 'general', name: 'Commander' } },
   ] });
   expect(battle.units.map(({ morale }) => morale)).toEqual([LAND_UNITS.M.morale, LAND_UNITS.M.morale + 8, 100, 50]);
 });

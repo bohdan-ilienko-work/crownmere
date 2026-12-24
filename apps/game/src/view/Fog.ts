@@ -69,7 +69,7 @@ const fragmentSource = `
   }
 `;
 
-function cloudTexture(scene: Scene) {
+export function cloudTexture(scene: Scene) {
   let seed = 193723;
   const layers = [[4, 6, 0.52], [9, 14, 0.27], [19, 27, 0.14], [39, 53, 0.07]].map(([columns, rows, weight]) => ({
     columns, rows, weight,

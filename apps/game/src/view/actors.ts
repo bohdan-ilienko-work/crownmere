@@ -1,23 +1,37 @@
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
-import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import type { Material } from '@babylonjs/core/Materials/material';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import { BATTLE_COMMANDER_GUARD, LAND_UNITS, battleUnitCombatKind, crossings, settlementElevation, tacticalCampContains, tacticalCampObstructs,
+import { atlas, BATTLE_COMMANDER_GUARD, BATTLE_TRAFFIC_PASS_DISTANCE, LAND_UNITS, battleUnitCombatKind, crossings,
+  landCost, landUnitIsHeavyEngine, settlementElevation, tacticalCampContains, tacticalCampObstructs,
   type LandUnitKind, type Point, type SettlementPlan, type TacticalCampPlan } from '@crownmere/simulation';
 import { Surface, distance, joinRing, offset, tint } from './geometry';
+import { drawBattleMonument } from './battle-monuments';
+import { bankFit } from './riverside-formation';
+import { tacticalShip } from './tactical-ships';
+import { drawLobArtillery } from './siege-artillery';
+import { contactShadows } from './tactical-contact';
 import { boardSurfaceHeight } from './terrain';
 import { drawMountedTrooper, drawTrooper, type TrooperStyle } from './figurines';
-import { climbFooting, unitInterval, wallFootings, type ClimbPath, type WallFooting } from './wall-troops';
+import { FormationMotion, soldierPose, turnBetween } from './formation-motion';
+import { FormationSlots } from './formation-slots';
+import { infantryGaitAttribute, infantryLegAttribute } from './infantry-gait';
+import { GroundWallCollision } from './wall-collision';
+import { LooseMounts } from './loose-mounts';
+import { climbFooting, ladderFooting, unitInterval, wallFootings, type ClimbPath, type WallFooting } from './wall-troops';
 
 export interface BoardMarker {
   id: string;
   point: Point;
   label?: string;
+  tooltip?: string;
   /** A displaced tactical label could point to a different side of a wall. */
   labelAnchor?: 'above' | 'center';
   color: string;
-  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'agent' | 'structure';
+  kind: 'city' | 'army' | 'unit' | 'gate' | 'fleet' | 'landmark' | 'agent' | 'structure' | 'battle-monument' | 'mount';
+  monumentAtSea?: boolean;
+  parentUnitId?: string;
   faction?: number | null;
   imperial?: boolean;
   intel?: 'unknown' | 'remembered';
@@ -34,21 +48,27 @@ export interface BoardMarker {
   movementPath?: readonly Point[];
   observedMarchMs?: number;
   unitType?: string;
-  formation?: 'line' | 'column';
+  formation?: 'line' | 'column' | 'wedge';
   spacing?: 'close' | 'loose';
   pace?: 'walk' | 'run';
   dismounted?: boolean;
   closeCombat?: boolean;
   meleeTargetId?: string;
   figures?: number;
+  groupFigures?: number;
+  fallenMounts?: number;
   commander?: boolean;
   routed?: boolean;
   heading?: number;
   moving?: boolean;
+  battleTick?: number;
+  snapMotion?: boolean;
+  yieldingTo?: string;
   gateId?: string;
   elevation?: number;
   wallHeading?: number;
   wallStationId?: string;
+  wallWalk?: { wallId: string; joiningWallId?: string };
   climbing?: boolean;
   climbingProgress?: number;
   climbingDirection?: 'up' | 'down' | 'assault';
@@ -57,7 +77,7 @@ export interface BoardMarker {
   climbingContestedBy?: string;
   climbingRepelled?: boolean;
   structure?: 'stakes' | 'earthwork' | 'ladder';
-  ladder?: { top: Point; height: number; progress: number };
+  ladder?: { top: Point; exit: Point; height: number; progress: number };
   structureWidth?: number;
   structureDepth?: number;
 }
@@ -65,6 +85,7 @@ export interface BoardMarker {
 const origin = [0, 0] as const;
 const ivory = '#F5DE9C';
 const dark = '#344236';
+const shipScale = .79;
 
 function ring(radius: number, sides: number, startAngle = 0): Point[] {
   return Array.from({ length: sides }, (_, index): Point => {
@@ -166,11 +187,13 @@ function fieldwork(surface: Surface, marker: BoardMarker) {
   surface.box([0, depth * 0.12], width * 0.74, depth * 0.10, 0.12, 0.27, '#5F4630');
 }
 
-function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
+function badge(marker: BoardMarker, scene: Scene, material: Material) {
   const surface = new Surface();
   const { kind, color, side, selected } = marker;
   if (kind === 'structure') {
     fieldwork(surface, marker);
+  } else if (kind === 'battle-monument') {
+    drawBattleMonument(surface, color, selected, marker.monumentAtSea);
   } else if (kind === 'city') {
     surface.disc(origin, 1.34, 0.26, '#5D6148', 8);
     surface.disc(origin, 1.09, 0.3, color, 8);
@@ -193,23 +216,17 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     const indicator = ring(1.7, 4);
     surface.ribbon(joinRing(indicator), 0.22, 3.3, selected ? ivory : color);
   } else if (kind === 'fleet' && marker.unitType) {
-    const isBarge = marker.unitType === 'barge';
-    const isSwift = marker.unitType === 'swift';
-    const width = isBarge ? 1.6 : 1.0;
-    const length = isSwift ? 2.45 : 1.85;
-    surface.ribbon(joinRing(ring(2.75, side === 'enemy' ? 4 : 16)), 0.22, 0.23, selected ? ivory : color);
-    surface.prism([[0, -length], [-width, -length * 0.48], [-width, length * 0.68],
-      [0, length], [width, length * 0.68], [width, -length * 0.48]], 0.18, 0.67, '#826147');
-    surface.box([0, -length * 0.68], 0.23, 0.26, 0.71, 0.83, ivory);
-    if (isBarge) {
-      surface.box([-0.64, 0.15], 0.96, 1.5, 0.65, 1.26, color);
-      surface.box([0.64, 0.15], 0.96, 1.5, 0.65, 1.26, color);
-    } else if (isSwift) {
-      surface.tower([0, 0.12], 0.55, 2.96, 0.1, 0.07, '#73543A', 5);
-      surface.triangle([0, 0.12, 2.88], [-0.95, 0.12, 1.03], [0.48, 0.10, 1.03], color);
+    // At deployment ships are close enough for full rings to overlap.
+    // Keep a small heading mark on the bow, and outline only the selection.
+    if (selected) {
+      surface.ribbon(joinRing(ring(2.75, 24)), .19, .23, ivory);
     } else {
-      surface.tower([0, 0.31], 0.62, 1.21, 0.63, 0.48, color, 8);
+      const bow = marker.unitType === 'swift' ? -2.91 : -2.48;
+      const tip: Point[] = side === 'enemy' ? [[-.64, bow+.53], [0, bow], [.64, bow+.53]]
+        : [[-.64, bow+.29], [-.31, bow+.08], [0, bow], [.31, bow+.08], [.64, bow+.29]];
+      surface.ribbon(tip, .22, .23, tint(color, 1.3));
     }
+    tacticalShip(surface, marker.unitType, color);
   } else if (kind === 'army' || kind === 'fleet') {
     const solo = kind === 'army' && marker.count === 1;
     const radius = solo ? 1.7 : 2.06;
@@ -245,7 +262,9 @@ function badge(marker: BoardMarker, scene: Scene, material: StandardMaterial) {
     }
     if (marker.commander && !marker.routed) standard(surface, ivory, 0.37, marker.faction);
   }
-  return surface.mesh(`${kind} ${marker.id}`, scene, material);
+  const mesh = surface.mesh(`${kind} ${marker.id}`, scene, material);
+  if (kind === 'fleet' && marker.unitType) mesh.scaling.setAll(shipScale);
+  return mesh;
 }
 
 function mounted(kind: string | undefined): kind is 'R' | 'RS' | 'RB' | 'RW' {
@@ -309,15 +328,20 @@ function siegeEngine(surface: Surface, kind: 'RAM' | 'BAL', cloak: string, detai
   }
 }
 
-function model(marker: BoardMarker, scene: Scene, material: StandardMaterial, detailed: boolean) {
+function model(marker: BoardMarker, scene: Scene, material: Material, detailed: boolean, shooting = false, climbing = false) {
   const surface = new Surface();
   const kind = figureKind(marker);
   const style: TrooperStyle = {
     faction: marker.faction === undefined ? marker.side === 'friendly' ? 1 : 0 : marker.faction ?? 0,
-    kind, detailed, commander: marker.commander, climbing: climbsLadder(marker), closeCombat: hasDagger(marker),
+    kind, detailed, commander: marker.commander, climbing, closeCombat: hasDagger(marker), shooting,
   };
   const crew = { ...style, kind: 'ENG', commander: false };
-  if (marker.unitType === 'RAM' || marker.unitType === 'BAL') {
+  if (marker.unitType === 'CAT' || marker.unitType === 'TREB') {
+    const trebuchet = marker.unitType === 'TREB';
+    drawLobArtillery(surface, marker.unitType, marker.color, detailed);
+    drawTrooper(surface, crew, [trebuchet ? 1.78 : 1.40, .46], .78);
+    if (detailed) drawTrooper(surface, crew, [trebuchet ? -1.84 : -1.43, .83], .72);
+  } else if (marker.unitType === 'RAM' || marker.unitType === 'BAL') {
     siegeEngine(surface, marker.unitType, marker.color, detailed);
     if (marker.unitType === 'RAM') drawTrooper(surface, crew, [0.69, 0.21], 0.70);
     else drawTrooper(surface, crew, [0.46, 0.63], 0.72, 0.12);
@@ -348,9 +372,24 @@ interface Actor {
   model?: Mesh;
   distantModel?: Mesh;
   nearModel?: Mesh;
+  shootingModel?: Mesh;
+  ladderBatch?: { mesh: Mesh; groundMesh?: Mesh; climbers: Float32Array; ground: Float32Array;
+    approach?: Float32Array; joining: number };
+  rejoinAfterLadder?: boolean;
+  visibleCount?: number;
+  shot?: { target: Point; age: number };
+  yieldLane?: { point: Point; across: Point; strength: number };
   wake?: Mesh;
   wakeStrength?: number;
   matrices?: Float32Array;
+  gait?: Float32Array;
+  motion?: FormationMotion;
+  slots?: Uint16Array;
+  assignedRanks?: FormationRanks;
+  wasInPassage?: boolean;
+  rankHeading?: number;
+  reformNearWall?: boolean;
+  wallShift?: Point;
   lastPose?: readonly (number | boolean)[];
   travel?: { points: readonly Point[]; offset: readonly number[]; total: number; elapsed: number; duration: number; startedAt?: number };
   capacity: number;
@@ -361,6 +400,7 @@ interface Actor {
   passageRanks?: Map<number, FormationRanks>;
   passageId?: string;
   wallRanks?: FormationRanks;
+  deckRanks?: FormationRanks;
   post?: WallFooting;
   climb?: ClimbPath;
   visualClimb?: number;
@@ -431,6 +471,38 @@ const bridgePassages = crossings.flatMap(({ kind, center, centerline: [from, to]
   return [{ id: `bridge/${index}`, center, normal, tangent: [-normal[1], normal[0]], halfWidth: width / 2,
     halfRun: length / 2, strength: 0 }];
 });
+const yieldRadius = BATTLE_TRAFFIC_PASS_DISTANCE / atlas.coordinates.tacticalUnitsPerStep;
+
+function updateYieldLane(actor: Actor, passer: Actor | undefined, delta: number, paused: boolean) {
+  const previous = actor.yieldLane;
+  const step = paused || !delta ? 1 : Math.min(1, delta * 6);
+  if (passer) {
+    actor.yieldLane = {
+      point: passer.point,
+      across: [Math.cos(passer.heading), Math.sin(passer.heading)],
+      strength: (previous?.strength ?? 0) + (1 - (previous?.strength ?? 0)) * step,
+    };
+  } else if (previous) {
+    previous.strength *= 1 - step;
+    if (previous.strength < .02) actor.yieldLane = undefined;
+  }
+  return actor.yieldLane;
+}
+
+function yieldFigure(figure: Point, formationOrigin: Point, lane: NonNullable<Actor['yieldLane']>, inPassage: boolean): Point {
+  const [nx, ny] = lane.across;
+  const x = figure[0] - lane.point[0], y = figure[1] - lane.point[1];
+  const side = x * nx + y * ny;
+  const along = -x * ny + y * nx;
+  const opening = inPassage ? .56 : .84;
+  const taper = Math.max(0, 1 - Math.abs(along) / (yieldRadius * 1.65));
+  const strength = Math.max(0, opening - Math.abs(side)) * taper * lane.strength;
+  if (strength < .025) return figure;
+  const preferred = (formationOrigin[0] - lane.point[0]) * nx + (formationOrigin[1] - lane.point[1]) * ny;
+  const shift = (Math.abs(side) > .12 ? Math.sign(side) : Math.sign(preferred) || 1) * strength;
+  const moved: Point = [figure[0] + nx * shift, figure[1] + ny * shift];
+  return Number.isFinite(landCost(moved)) ? moved : figure;
+}
 
 function figureCapacity(marker: BoardMarker) {
   if (marker.kind !== 'unit') return 0;
@@ -460,31 +532,50 @@ function soldierVariations(id: string, count: number): SoldierVariation[] {
     phase: next() * Math.PI * 2, cadence: 0.88 + next() * 0.25 }));
 }
 
+function mountedWedge(marker: BoardMarker) {
+  return marker.formation === 'wedge' && mounted(figureKind(marker));
+}
+
+function mountedWedgeCount(marker: BoardMarker, capacity: number) {
+  return Math.min(capacity, marker.groupFigures ?? Math.ceil((marker.strength ?? 100) * capacity / 100));
+}
+
 function formationRanks(marker: BoardMarker, capacity: number, soldiers: readonly SoldierVariation[], maxFiles = Infinity): FormationRanks {
   const { files: preferredFiles, gap, rankGap, scale } = rankSpacing(marker, capacity);
   const constrained = Number.isFinite(maxFiles);
+  const cavalryWedge = mountedWedge(marker);
+  const wedge = cavalryWedge && !constrained;
   const files = Math.min(preferredFiles, marker.formation === 'column' ? Math.min(4, Math.ceil(preferredFiles / 2)) : Infinity, maxFiles);
   const loose = !constrained && marker.spacing === 'loose';
-  const equipment = marker.unitType === 'RAM' || marker.unitType === 'BAL' || marker.unitType === 'S';
+  const equipment = landUnitIsHeavyEngine(marker.unitType);
   const openGround = !constrained && !equipment;
-  const lateralGap = gap * (openGround ? 1.68 : 1) * (loose ? 1.32 : 1);
+  const normalGap = gap * (openGround ? 1.68 : 1) * (loose ? 1.32 : 1);
   const depthGap = rankGap * (openGround ? 1.65 : 1) * (loose ? 1.34 : 1);
-  const rows = Math.max(1, Math.ceil(capacity / files));
-  const width = Math.floor(capacity / rows);
-  const remainder = capacity % rows;
+  const total = cavalryWedge ? mountedWedgeCount(marker, capacity) : Math.min(capacity, marker.groupFigures ?? capacity);
+  const lineRows = Math.max(1, Math.ceil(total / files));
+  const rows = wedge ? Math.max(1, Math.ceil(Math.sqrt(total))) : lineRows;
+  const width = Math.floor(total / rows);
+  const remainder = total % rows;
+  const rearFiles = total - Math.round(total * ((rows - 1) / rows) ** 2);
+  const lineSpan = normalGap * (Math.ceil(total / lineRows) - 1);
+  // Match the ordinary line's frontage while leaving room for each mount.
+  const lateralGap = wedge ? Math.min(normalGap * .83, Math.max(1.48 * scale, lineSpan / Math.max(1, rearFiles - 1))) : normalGap;
   const offsets: Point[] = [];
   for (let row = 0; row < rows; row += 1) {
-    const count = width + (row < remainder ? 1 : 0);
+    // Cumulative square numbers form 1, 3, 5… ranks. Scale them to the
+    // surviving riders so a short last rank still forms a broad rear.
+    const count = wedge ? Math.round(total * ((row + 1) / rows) ** 2) - offsets.length
+      : width + (row < remainder ? 1 : 0);
     const positionInRow = Array.from({ length: count }, (_, index) => (index - (count - 1) / 2) * lateralGap);
     // Survivors in an incomplete rank remain centered as strength falls.
     positionInRow.sort((a, b) => Math.abs(a) - Math.abs(b));
     const depth = (row - (rows - 1) / 2) * depthGap;
-    const drift = loose ? Math.sin(row * 1.71 + (soldiers[0]?.phase ?? 0)) * lateralGap * 0.27 : 0;
+    const drift = loose && !wedge ? Math.sin(row * 1.71 + (soldiers[0]?.phase ?? 0)) * lateralGap * 0.27 : 0;
     for (const column of positionInRow) {
       const { lateral, inward } = soldiers[offsets.length];
-      const stagger = constrained ? 0 : loose ? 0.54 : 0.15;
+      const stagger = constrained || wedge ? 0 : loose ? 0.54 : 0.15;
       // Spread ranks follow a shallow, uneven arc instead of a scaled rectangle.
-      const bow = loose ? (column / Math.max(lateralGap, count * lateralGap * 0.5)) ** 2 * depthGap * 0.32 : 0;
+      const bow = loose && !wedge ? (column / Math.max(lateralGap, count * lateralGap * 0.5)) ** 2 * depthGap * 0.32 : 0;
       offsets.push([column + drift + lateral * lateralGap * stagger, depth + bow + inward * depthGap * stagger]);
     }
   }
@@ -499,6 +590,28 @@ function rankExtents(offsets: readonly Point[]): Point[] {
     depth = Math.max(depth, Math.abs(y));
     return [across, depth];
   });
+}
+
+function rankPoint(x: number, y: number, column: number, row: number, cos: number, sin: number): Point {
+  return [x + column * cos - row * sin, y + column * sin + row * cos];
+}
+
+function wallReformShift(clamp: (point: Point, radius: number) => Point, slotAt: (slot: number) => Point,
+  count: number, radius: number): Point {
+  let dx = 0;
+  let dy = 0;
+  for (let slot = 0; slot < count; slot += 1) {
+    const [x, y] = slotAt(slot);
+    const target = clamp([x + dx, y + dy], radius);
+    dx = target[0] - x;
+    dy = target[1] - y;
+  }
+  const limit = Math.min(1, 4.8 / Math.max(0.001, Math.hypot(dx, dy)));
+  return [dx * limit, dy * limit];
+}
+
+function headingStep(turn: number, delta: number) {
+  return Math.abs(turn) < 0.004 ? turn : Math.max(-3.75 * delta, Math.min(3.75 * delta, turn * (1 - Math.exp(-delta * 10))));
 }
 
 function wallRanks(marker: BoardMarker, capacity: number, post?: WallFooting): FormationRanks {
@@ -516,7 +629,31 @@ function wallRanks(marker: BoardMarker, capacity: number, post?: WallFooting): F
   return { offsets, extents: rankExtents(offsets), scale };
 }
 
+function deckRanks(marker: BoardMarker, capacity: number): FormationRanks {
+  const { scale } = rankSpacing(marker, capacity);
+  const count = Math.min(capacity, 10);
+  const offsets = Array.from({ length: count }, (_, index): Point =>
+    [index % 2 ? 0.21 : -0.21, (Math.floor(index / 2) - Math.floor((count - 1) / 2) / 2) * 0.49]);
+  return { offsets, extents: rankExtents(offsets), scale };
+}
+
+type WalkableWall = NonNullable<NonNullable<SettlementPlan['siege']>['walls']>[number];
+
+function wallDeckPoint(point: Point, wall: WalkableWall): Point {
+  const [x, y] = wall.from;
+  const length = distance(wall.from, wall.to);
+  if (!length) return point;
+  const dx = (wall.to[0] - x) / length;
+  const dy = (wall.to[1] - y) / length;
+  const [nx, ny] = wall.inward;
+  const along = Math.max(0, Math.min(length, (point[0] - x) * dx + (point[1] - y) * dy));
+  const depth = Math.max(0.74, Math.min(1.02, (point[0] - x) * nx + (point[1] - y) * ny));
+  return [x + dx * along + nx * depth, y + dy * along + ny * depth];
+}
+
 function modelsExtent(kind?: string): Point {
+  if (kind === 'TREB') return [2.28, 2.58];
+  if (kind === 'CAT') return [1.84, 1.68];
   if (kind === 'RAM' || kind === 'BAL') return [1.50, kind === 'RAM' ? 1.94 : 1.80];
   if (kind === 'S') return [0.83, 1.28];
   if (kind === 'RS') return [0.86, 1.53];
@@ -579,15 +716,20 @@ function formationPassage(actor: Actor, passages: readonly FormationPassage[], r
 function formationFor(actor: Actor, elevation: number, passages: readonly FormationPassage[]): VisibleFormation | undefined {
   const { marker, point, heading, capacity } = actor;
   const wall = atWall(marker);
-  const ranks = wall ? actor.wallRanks : actor.groundRanks;
+  const ranks = marker.wallWalk ? actor.deckRanks : wall ? actor.wallRanks : actor.groundRanks;
   if (!ranks || !(capacity && (marker.strength ?? 100) > 0)) return undefined;
-  const shown = marker.climbing ? 4 : ranks.offsets.length;
-  const count = Math.max(1, Math.ceil((marker.strength ?? 100) * Math.min(shown, capacity) / 100));
+  const shown = actor.climb?.ladder ? capacity : marker.climbing ? 4 : ranks.offsets.length;
+  const available = Math.min(shown, capacity);
+  const count = mountedWedge(marker) ? Math.min(available, mountedWedgeCount(marker, capacity))
+    : marker.groupFigures === undefined ? Math.max(1, Math.ceil((marker.strength ?? 100) * available / 100))
+      : Math.min(available, marker.groupFigures);
+  if (count < 1) return undefined;
   const [figureAcross, figureInward] = modelsExtent(figureKind(marker));
   const figureWidth = figureAcross * ranks.scale;
   const figureDepth = figureInward * ranks.scale;
   const passage = !wall && passages.length ? formationPassage(actor, passages, ranks, count, figureAcross, figureInward) : undefined;
-  const axis = wall ? actor.climb?.heading ?? actor.post?.heading ?? marker.wallHeading ?? heading : passage?.heading ?? heading;
+  const axis = wall ? actor.climb?.heading ?? actor.post?.heading ?? marker.wallHeading ?? heading
+    : passage?.heading ?? actor.rankHeading ?? heading;
   let [across, inward] = marker.climbing ? [0, (count - 1) * 0.115] : ranks.extents[count - 1];
   if (passage) {
     const [width, depth] = passage.ranks.extents[count - 1];
@@ -619,6 +761,25 @@ function compressionAt(left: VisibleFormation, right: VisibleFormation) {
   const room = separation - 0.08 - a.figure - b.figure;
   const span = a.full + b.full - a.figure - b.figure;
   return Math.max(minimum, Math.min(1, room / Math.max(0.01, span)));
+}
+
+// Immediately after a partial remount, both centres can occupy the same point.
+// Only offset the rendered ranks, leaving the two simulated positions unchanged.
+function trailingFootPoint(point: Point, foot: VisibleFormation, leader: Actor, riders: VisibleFormation, walls: GroundWallCollision): Point {
+  if (riders.passage || foot.passage) return point;
+  const dx = point[0] - leader.marker.point[0];
+  const dy = point[1] - leader.marker.point[1];
+  const { cos, sin } = riders;
+  if (Math.abs(dx * cos + dy * sin) >= riders.width + foot.width) return point;
+  const behind = dy * cos - dx * sin;
+  const depth = riders.depth + foot.depth * Math.abs(foot.cos * cos + foot.sin * sin)
+    + foot.width * Math.abs(foot.sin * cos - foot.cos * sin);
+  const shift = depth - Math.max(0, behind);
+  if (shift <= 0) return point;
+  const clamp = walls.nearby(point, shift + foot.figureDepth);
+  const target = offset(point, -sin * shift, cos * shift);
+  const clear = clamp?.(target, foot.figureDepth) ?? target;
+  return Number.isFinite(landCost(clear)) ? clear : point;
 }
 
 function updateGroundContact(actor: Actor, target: Actor | undefined, delta: number, paused: boolean): GroundContact | undefined {
@@ -677,11 +838,12 @@ function campCompression(camp: TacticalCampPlan, { point, width, depth, cos, sin
 
 function glyphKey(marker: BoardMarker) {
   if (marker.kind === 'structure') return `${marker.kind}/${marker.structure}/${marker.structureWidth}/${marker.structureDepth}`;
+  if (marker.kind === 'battle-monument') return `${marker.kind}/${marker.color}/${marker.selected}/${marker.monumentAtSea}`;
   return `${marker.kind}/${marker.color}/${marker.side}/${marker.selected}/${marker.count === 1}/${marker.commander}/${marker.routed}/${atWall(marker)}/${!!marker.climbing}`;
 }
 
 function atWall(marker: BoardMarker) {
-  return marker.kind === 'unit' && (!!marker.climbing || !!marker.wallStationId || (marker.elevation ?? 0) > 0.05);
+  return marker.kind === 'unit' && (!!marker.climbing || !!marker.wallWalk || !!marker.wallStationId || (marker.elevation ?? 0) > 0.05);
 }
 
 function climbsLadder(marker: BoardMarker) {
@@ -698,18 +860,28 @@ export function markerPoint(marker: BoardMarker): Point {
   return marker.point;
 }
 
-function makeActor(marker: BoardMarker, scene: Scene, material: StandardMaterial): Actor {
+function bindFigureInstances(actor: Actor, mesh: Mesh, matrices = actor.matrices) {
+  if (!matrices) return;
+  mesh.thinInstanceSetBuffer('matrix', matrices, 16, false);
+  if (mesh.isVerticesDataPresent(infantryLegAttribute)) {
+    actor.gait ??= new Float32Array(actor.capacity * 2);
+    mesh.thinInstanceSetBuffer(infantryGaitAttribute, actor.gait, 2, false);
+  }
+}
+
+function makeActor(marker: BoardMarker, scene: Scene, material: Material, models: Material): Actor {
   const actor: Actor = {
-    marker, point: markerPoint(marker), badge: badge(marker, scene, material),
+    marker, point: markerPoint(marker), badge: badge(marker, scene, marker.kind === 'fleet' && marker.unitType ? models : material),
     heading: marker.heading ?? 0, phase: 0, spacing: 1, rankBlend: 1, capacity: 0, visualKey: glyphKey(marker),
   };
   if (marker.kind === 'unit') {
     actor.capacity = figureCapacity(marker);
     actor.soldiers = soldierVariations(marker.id, actor.capacity);
     actor.groundRanks = formationRanks(marker, actor.capacity, actor.soldiers);
-    actor.model = actor.distantModel = model(marker, scene, material, false);
+    actor.model = actor.distantModel = model(marker, scene, models, false);
     actor.matrices = new Float32Array(actor.capacity * 16);
-    actor.model.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);
+    bindFigureInstances(actor, actor.model);
+    if (!landUnitIsHeavyEngine(marker.unitType)) actor.motion = new FormationMotion(actor.capacity);
   } else if (marker.kind === 'fleet' && marker.unitType) {
     const surface = new Surface();
     for (const sign of [-1, 1]) {
@@ -717,6 +889,7 @@ function makeActor(marker: BoardMarker, scene: Scene, material: StandardMaterial
       surface.ribbon([[sign * 0.28, 2.10], [sign * 0.47, 2.76]], 0.11, 0.23, '#C1D0B8');
     }
     actor.wake = surface.mesh(`wake ${marker.id}`, scene, material);
+    actor.wake.scaling.setAll(shipScale);
     actor.wake.setEnabled(false);
   }
   return actor;
@@ -777,6 +950,10 @@ export class Actors {
   private readonly posts: ReadonlyMap<string, WallFooting>;
   private readonly standingGround: (point: Point) => number;
   private readonly wallPassages: readonly FormationPassage[];
+  private readonly groundWalls: GroundWallCollision;
+  private readonly looseMounts: LooseMounts;
+  private formationSlots = new FormationSlots(Math.max(...Object.values(LAND_UNITS).map(({ figures }) => figures)));
+  private readonly wallDecks: ReadonlyMap<string, WalkableWall>;
   private readonly gatePassages: readonly FormationPassage[];
   private openWalls: readonly FormationPassage[] = [];
   private openGates: readonly FormationPassage[] = [];
@@ -784,15 +961,20 @@ export class Actors {
   private route?: Mesh;
   private routeKey?: string;
   private deploymentGhost?: { preview: Mesh; blocked: Mesh };
+  private readonly contacts?: ReturnType<typeof contactShadows>;
   private readonly matrix = new Matrix();
   private readonly rotation = new Quaternion();
   private readonly position = new Vector3();
   private readonly scale = new Vector3(1, 1, 1);
 
-  constructor(private readonly scene: Scene, private readonly material: StandardMaterial,
+  constructor(private readonly scene: Scene, private readonly material: Material,
     private readonly heightAt: (point: Point) => number = boardSurfaceHeight, private readonly settlement?: SettlementPlan,
-    private readonly camp?: TacticalCampPlan) {
+    private readonly camp?: TacticalCampPlan, private readonly models: Material = material) {
+    if (models !== material) this.contacts = contactShadows(scene);
     this.posts = wallFootings(settlement);
+    this.groundWalls = new GroundWallCollision(settlement);
+    this.looseMounts = new LooseMounts(scene, models, heightAt, this.groundWalls);
+    this.wallDecks = new Map((settlement?.siege?.walls ?? []).map((wall) => [wall.id, wall]));
     this.standingGround = settlement ? (point) => settlementElevation(settlement, point) : heightAt;
     this.wallPassages = settlement?.siege?.sections?.flatMap(({ id, from, to, strength }): FormationPassage[] => {
       const dx = to[0] - from[0];
@@ -812,6 +994,7 @@ export class Actors {
   }
 
   setWallSectionStrengths(strengths?: Readonly<Record<string, number>>) {
+    this.groundWalls.setSections(strengths);
     if (this.wallPassages.length) this.openWalls = this.wallPassages.filter(({ id, strength }) => (strengths?.[id] ?? strength) <= 0);
   }
 
@@ -821,16 +1004,18 @@ export class Actors {
   }
 
   elevationOf(marker: BoardMarker) {
-    return this.items.get(marker.id)?.displayElevation ?? (marker.kind === 'fleet' ? 0
+    return this.items.get(marker.id)?.displayElevation ?? (marker.kind === 'fleet' || marker.monumentAtSea ? 0
       : this.heightAt(this.positionOf(marker)) + (marker.elevation ?? 0));
   }
 
   visibleFigureAnchors(id: string): Vertex[] {
+    const mounts = this.looseMounts.anchors(id);
+    if (mounts) return mounts;
     const actor = this.items.get(id);
-    if (!actor?.matrices || !actor.lastPose || !actor.model?.isEnabled()) return [];
-    const { matrices, model } = actor;
+    if (!actor?.matrices || !actor.lastPose || !actor.visibleCount) return [];
+    const { matrices, visibleCount } = actor;
     const lift = (actor.groundRanks?.scale ?? 1) * 0.75;
-    return Array.from({ length: model.thinInstanceCount }, (_, figure) => {
+    return Array.from({ length: visibleCount }, (_, figure) => {
       const position = figure * 16 + 12;
       return [matrices[position], -matrices[position + 2], matrices[position + 1] + lift];
     });
@@ -838,7 +1023,7 @@ export class Actors {
 
   figureCasualtyPose(id: string, index: number): { point: Point; height: number; yaw: number; scale: number } | undefined {
     const actor = this.items.get(id);
-    if (!actor?.matrices || !actor.lastPose || !actor.model?.isEnabled() || index < 0 || index >= actor.model.thinInstanceCount) return;
+    if (!actor?.matrices || !actor.lastPose || index < 0 || index >= (actor.visibleCount ?? 0)) return;
     const matrix = actor.matrices;
     const start = index * 16;
     return { point: [matrix[start + 12], -matrix[start + 14]], height: matrix[start + 13],
@@ -847,9 +1032,11 @@ export class Actors {
 
   setMarkers(markers: readonly BoardMarker[]) {
     if (this.gatePassages.length) {
-      const opened = new Set(markers.filter(({ gateId, strength }) => gateId && strength === 0).map(({ gateId }) => gateId));
+      const opened = new Set(markers.flatMap(({ gateId, strength }) => gateId && strength === 0 ? [gateId] : []));
+      this.groundWalls.setGates(opened);
       this.openGates = this.gatePassages.filter(({ id }) => opened.has(id));
     }
+    this.looseMounts.set(markers.filter(({ kind }) => kind === 'mount'));
     const liveIds = new Set(markers.map(({ id }) => id));
     const ladders = new Map(markers.flatMap((marker) => marker.ladder ? [[marker.id, marker] as const] : []));
     this.inFight = new Map(markers.flatMap(({ id, climbingContestedBy }) =>
@@ -859,10 +1046,13 @@ export class Actors {
       actor.badge.dispose();
       actor.distantModel?.dispose();
       actor.nearModel?.dispose();
+      actor.shootingModel?.dispose();
+      actor.ladderBatch?.mesh.dispose();
       actor.wake?.dispose();
       this.items.delete(id);
     }
     for (const marker of markers) {
+      if (marker.kind === 'mount') continue;
       const actor = this.items.get(marker.id);
       if (!actor || actor.marker.unitType !== marker.unitType || actor.marker.kind !== marker.kind ||
           actor.capacity !== figureCapacity(marker) || !!actor.marker.commander !== !!marker.commander ||
@@ -870,9 +1060,11 @@ export class Actors {
         actor?.badge.dispose();
         actor?.distantModel?.dispose();
         actor?.nearModel?.dispose();
+        actor?.shootingModel?.dispose();
+        actor?.ladderBatch?.mesh.dispose();
         actor?.wake?.dispose();
         const opening = marker.observedMarchMs && marker.previousPoint ? { ...marker, point: marker.previousPoint } : marker;
-        const next = makeActor(opening, this.scene, this.material);
+        const next = makeActor(opening, this.scene, this.material, this.models);
         if (opening !== marker) beginTravel(next, marker);
         next.marker = marker;
         this.setWallPose(next, marker, ladders);
@@ -881,27 +1073,51 @@ export class Actors {
       }
       if (glyphKey(marker) !== actor.visualKey) {
         actor.badge.dispose();
-        actor.badge = badge(marker, this.scene, this.material);
+        actor.badge = badge(marker, this.scene, marker.kind === 'fleet' && marker.unitType ? this.models : this.material);
         actor.visualKey = glyphKey(marker);
       }
       const mountChanged = !!actor.marker.dismounted !== !!marker.dismounted;
-      if (actor.model && actor.matrices && (mountChanged || climbsLadder(actor.marker) !== climbsLadder(marker)
-        || hasDagger(actor.marker) !== hasDagger(marker))) {
+      if (actor.model && actor.matrices && (mountChanged || hasDagger(actor.marker) !== hasDagger(marker))) {
         actor.distantModel?.dispose();
         actor.nearModel?.dispose();
         actor.nearModel = undefined;
-        actor.model = actor.distantModel = model(marker, this.scene, this.material, false);
-        actor.model.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);
+        actor.shootingModel?.dispose();
+        actor.shootingModel = undefined;
+        actor.shot = undefined;
+        if (actor.ladderBatch) actor.ladderBatch.groundMesh = undefined;
+        actor.model = actor.distantModel = model(marker, this.scene, this.models, false);
+        bindFigureInstances(actor, actor.model);
         actor.lastPose = undefined;
       }
-      if (actor.soldiers && (mountChanged || actor.marker.formation !== marker.formation || actor.marker.spacing !== marker.spacing)) {
-        actor.previousRanks = mountChanged ? undefined : actor.groundRanks;
+      const wedgeChanged = (mountedWedge(marker) || mountedWedge(actor.marker))
+        && mountedWedgeCount(marker, actor.capacity) !== mountedWedgeCount(actor.marker, actor.capacity);
+      const groupChanged = actor.marker.groupFigures !== marker.groupFigures || wedgeChanged;
+      if (actor.soldiers && (mountChanged || groupChanged || actor.marker.formation !== marker.formation || actor.marker.spacing !== marker.spacing)) {
+        actor.previousRanks = mountChanged || groupChanged ? undefined : actor.groundRanks;
         actor.rankBlend = actor.previousRanks ? 0 : 1;
         actor.groundRanks = formationRanks(marker, actor.capacity, actor.soldiers);
         actor.passageRanks = undefined;
         actor.lastPose = undefined;
       }
-      if (mountChanged) actor.wallRanks = undefined;
+      if (mountChanged) {
+        actor.wallRanks = undefined;
+        actor.deckRanks = undefined;
+      }
+      if (marker.battleTick !== undefined && actor.marker.battleTick !== undefined && marker.battleTick < actor.marker.battleTick) {
+        actor.point = markerPoint(marker);
+        actor.heading = marker.heading ?? actor.heading;
+        actor.motion?.reset();
+        actor.slots = undefined;
+        actor.assignedRanks = undefined;
+        actor.rankHeading = undefined;
+        actor.reformNearWall = undefined;
+        actor.wallShift = undefined;
+        actor.rejoinAfterLadder = undefined;
+        actor.visibleCount = 0;
+        actor.lastPose = undefined;
+      } else if (atWall(actor.marker) !== atWall(marker) || !!actor.marker.wallWalk !== !!marker.wallWalk) {
+        actor.motion?.reset();
+      }
       beginTravel(actor, marker);
       this.setWallPose(actor, marker, ladders);
       actor.marker = marker;
@@ -912,12 +1128,14 @@ export class Actors {
     if (!actor.model) return;
     const entryId = marker.climbingEntryId;
     const stationId = marker.wallStationId ?? (marker.climbingDirection !== 'assault' ? entryId : undefined);
-    const post = stationId ? this.posts.get(stationId) : atWall(marker) && !marker.climbing
+    const post = stationId ? this.posts.get(stationId) : atWall(marker) && !marker.climbing && !marker.wallWalk
       ? [...this.posts.values()].find(({ station }) => distance(station.position, marker.point) < 0.13) : undefined;
+    if (marker.wallWalk) actor.deckRanks ??= deckRanks(marker, actor.capacity);
     if (actor.post !== post || !actor.wallRanks) actor.wallRanks = wallRanks(marker, actor.capacity, post);
     actor.post = post;
     if (!marker.climbing || entryId !== actor.marker.climbingEntryId) actor.visualClimb = undefined;
     if (!marker.climbing) {
+      if (actor.climb?.ladder && actor.visibleCount && !atWall(marker)) actor.rejoinAfterLadder = true;
       actor.climb = undefined;
       return;
     }
@@ -935,8 +1153,8 @@ export class Actors {
       return;
     }
     const heading = Math.atan2(crest[0] - foot[0], foot[1] - crest[1]);
-    const exit: Point = known?.inside ?? [crest[0] + Math.sin(heading) * 1.7, crest[1] - Math.cos(heading) * 1.7];
-    actor.climb = { foot, crest, exit, height: live?.ladder ? live.ladder.height - 0.22 : known?.elevation ?? 2.4, heading, ladder: true };
+    const exit: Point = live?.ladder?.exit ?? known?.inside ?? [crest[0] + Math.sin(heading) * 1.7, crest[1] - Math.cos(heading) * 1.7];
+    actor.climb = { foot, crest, exit, height: live?.ladder ? live.ladder.height - 0.42 : known?.elevation ?? 2.4, heading, ladder: true };
   }
 
   setDeploymentGhost(point?: Point, allowed = true) {
@@ -992,19 +1210,48 @@ export class Actors {
     this.route = surface.mesh('planned path', this.scene, this.material);
   }
 
-  private updateDetail(actor: Actor, pixels: number) {
+  fire(id: string, target: Point) {
+    const actor = this.items.get(id);
+    if (actor?.model) actor.shot = { target, age: 0 };
+  }
+
+  private updateDetail(actor: Actor, pixels: number, drawBow: boolean) {
     if (!actor.model || !actor.matrices) return;
     const isNear = actor.model === actor.nearModel;
     const dense = actor.capacity >= 40;
     const near = isNear ? pixels >= (dense ? 25 : 21) : pixels > (dense ? 33 : 27);
-    if (isNear === near) return;
-    if (near && !actor.nearModel) {
-      actor.nearModel = model(actor.marker, this.scene, this.material, true);
-      actor.nearModel.thinInstanceSetBuffer('matrix', actor.matrices, 16, false);
+    const slot = drawBow ? 'shootingModel' : near ? 'nearModel' : 'distantModel';
+    if (!actor[slot]) {
+      actor[slot] = model(actor.marker, this.scene, this.models, near, drawBow);
+      bindFigureInstances(actor, actor[slot]);
     }
+    if (actor.model === actor[slot]) return;
     actor.model.setEnabled(false);
-    actor.model = near ? actor.nearModel : actor.distantModel;
+    actor.model = actor[slot];
     actor.lastPose = undefined;
+  }
+
+  private updateLadderBatch(actor: Actor, mesh: Mesh, onLadder: boolean) {
+    if (actor.ladderBatch?.groundMesh && (actor.ladderBatch.groundMesh !== mesh || !onLadder)) {
+      bindFigureInstances(actor, actor.ladderBatch.groundMesh);
+      actor.ladderBatch.groundMesh = undefined;
+    }
+    if (!onLadder) {
+      actor.ladderBatch?.mesh.setEnabled(false);
+      if (actor.ladderBatch) actor.ladderBatch.approach = undefined;
+      return;
+    }
+    if (!actor.ladderBatch) {
+      const climbers = new Float32Array(actor.capacity * 16);
+      const ladder = model(actor.marker, this.scene, this.models, true, false, true);
+      bindFigureInstances(actor, ladder, climbers);
+      actor.ladderBatch = { mesh: ladder, climbers, ground: new Float32Array(climbers.length), joining: 1 };
+    }
+    if (!actor.ladderBatch.groundMesh) {
+      bindFigureInstances(actor, mesh, actor.ladderBatch.ground);
+      actor.ladderBatch.groundMesh = mesh;
+    }
+    return actor.ladderBatch;
   }
 
   frame(delta: number, paused: boolean, inView: (point: Point) => boolean, pixels: number) {
@@ -1032,43 +1279,72 @@ export class Actors {
       }
     }
     for (const actor of this.items.values()) {
-      const { marker, badge, matrices, wake } = actor;
+      const { marker, badge, matrices, wake, motion } = actor;
       const layout = formations.get(actor);
       const passage = layout?.passage;
-      const heavyEngine = marker.unitType === 'RAM' || marker.unitType === 'BAL' || marker.unitType === 'S';
-      const point = markerPoint(marker);
+      const equipment = landUnitIsHeavyEngine(marker.unitType);
+      let point = markerPoint(marker);
+      if (layout && marker.parentUnitId && !marker.meleeTargetId) {
+        const leader = this.items.get(marker.parentUnitId);
+        const riders = leader && formations.get(leader);
+        if (leader && riders) point = trailingFootPoint(point, layout, leader, riders, this.groundWalls);
+      }
       const opponent = this.inFight.get(marker.id);
       const opponentCrest = opponent ? this.items.get(opponent)?.climb?.crest : undefined;
       const engaged = !!opponent || !!marker.climbingContested || !!marker.climbingContestedBy;
-      const moving = !!((actor.model || wake) && (marker.moving || marker.climbing || engaged) && !paused);
+      const moving = !!((actor.model || wake) && (marker.moving || marker.climbing || marker.yieldingTo || engaged) && !paused);
       const dagger = hasDagger(marker);
+      if (actor.shot && !paused) {
+        actor.shot.age += delta;
+        if (actor.shot.age >= .48) actor.shot = undefined;
+      }
+      const shot = actor.shot;
+      const archer = figureKind(marker);
+      const drawBow = !!shot && !dagger && (archer === 'B' || archer === 'RB');
       const fighting = dagger && !paused;
-      const blend = moving ? Math.min(1, delta * 28) : 1;
+      const elevated = atWall(marker);
+      const groundUnit = !!actor.model && (!elevated || !!marker.wallWalk) && !marker.snapMotion;
+      const previousPoint = actor.point;
+      const toDestination = distance(previousPoint, point);
+      const blend = groundUnit ? paused ? 0 : toDestination < 0.003 ? 1 : 1 - Math.exp(-delta * 23)
+        : moving ? Math.min(1, delta * 28) : 1;
       actor.point = travelPoint(actor, delta, paused, point) ??
         [actor.point[0] + (point[0] - actor.point[0]) * blend, actor.point[1] + (point[1] - actor.point[1]) * blend];
       const heading = marker.heading ?? actor.heading;
-      const turn = Math.atan2(Math.sin(heading - actor.heading), Math.cos(heading - actor.heading));
-      actor.heading += turn * blend;
-      const elevated = atWall(marker);
+      const turn = turnBetween(actor.heading, heading);
+      const step = groundUnit && !paused ? headingStep(turn, delta) : turn * blend;
+      const canReorientRanks = !!motion && groundUnit && !elevated && !passage;
+      const axis = actor.rankHeading ?? actor.heading;
+      const rankTurn = turnBetween(axis, heading);
+      const sharpTurn = canReorientRanks && !paused && Math.abs(rankTurn) >= Math.PI / 3;
+      if (!canReorientRanks) actor.rankHeading = undefined;
+      else if (!paused) actor.rankHeading = sharpTurn ? heading : axis + headingStep(rankTurn, delta);
+      actor.heading += step;
+      const centerMoving = groundUnit && !paused && distance(previousPoint, actor.point) > 0.002;
+      const centerSettling = groundUnit && !paused && (toDestination > 0.003 || Math.abs(turn - step) > 0.004
+        || Math.abs(turnBetween(actor.rankHeading ?? heading, heading)) > 0.004);
+      const lane = updateYieldLane(actor, !elevated && !equipment && marker.yieldingTo ? this.items.get(marker.yieldingTo) : undefined, delta, paused);
       const target = marker.meleeTargetId ? this.items.get(marker.meleeTargetId) : undefined;
-      const contact = layout && !elevated && !passage && !heavyEngine && !marker.routed
+      const contact = layout && !elevated && !passage && !equipment && !marker.routed
         ? updateGroundContact(actor, target && !atWall(target.marker) && (target.marker.strength ?? 100) > 0 ? target : undefined, delta, paused)
         : (actor.contact = undefined);
       const supportingHeight = elevated && !marker.climbing ? this.standingGround : this.heightAt;
+      const deck = marker.wallWalk && this.wallDecks.get(marker.wallWalk.wallId);
+      const nextDeck = marker.wallWalk?.joiningWallId ? this.wallDecks.get(marker.wallWalk.joiningWallId) : undefined;
       const crest = marker.elevation ?? actor.post?.station.elevation ?? 0;
-      const elevation = marker.kind === 'fleet' ? 0 : supportingHeight(actor.point) + crest;
+      const elevation = marker.kind === 'fleet' || marker.monumentAtSea ? 0 : supportingHeight(actor.point) + crest;
       let settling = false;
       let spacing = 1;
       let front: ContactFront | undefined;
       const formationHeading = elevated ? actor.climb?.heading ?? actor.post?.heading ?? marker.wallHeading ?? actor.heading
-        : passage?.heading ?? actor.heading;
+        : passage?.heading ?? actor.rankHeading ?? actor.heading;
       const cos = Math.cos(formationHeading);
       const sin = Math.sin(formationHeading);
       const path = actor.climb;
       if (path) {
         const progress = unitInterval(marker.climbingProgress ?? (path.height ? crest / path.height : 0));
         const inward = (point[0] - path.crest[0]) * Math.sin(path.heading) - (point[1] - path.crest[1]) * Math.cos(path.heading);
-        const target = path.ladder && inward > 0.035 && !marker.climbingRepelled ? 2 - progress : progress;
+        const target = path.ladder && inward > 0.0001 && !marker.climbingRepelled ? 2 - progress : progress;
         const previous = actor.visualClimb ?? target;
         actor.visualClimb = previous + (target - previous) * blend;
         const lead = climbFooting(path, actor.visualClimb, 0, this.heightAt);
@@ -1117,7 +1393,9 @@ export class Actors {
       const alive = (marker.strength ?? 100) > 0 || (!actor.model && !wake);
       const visible = alive && ((!actor.model && !wake) || inView(actor.displayPoint ?? actor.point));
       badge.setEnabled(visible);
-      needsAnimation ||= ((moving || fighting || settling || !paused && (!!contact || !!actor.previousRanks)) && visible) || !!actor.travel;
+      const specialMarch = elevated && !marker.wallWalk || !actor.model ? moving : equipment && centerMoving;
+      needsAnimation ||= ((specialMarch || centerSettling || fighting || settling || !paused &&
+        (!!contact || !!actor.previousRanks || !!shot || !!lane || !!motion?.active)) && visible) || !!actor.travel;
       if (wake) {
         const strength = actor.wakeStrength ?? 0;
         actor.wakeStrength = paused ? strength : moving ? Math.min(0.82, strength + delta * 5) : Math.max(0, strength - delta * 2.9);
@@ -1129,77 +1407,201 @@ export class Actors {
           needsAnimation ||= !paused;
         }
       }
-      if (visible) this.updateDetail(actor, pixels);
+      if (visible) this.updateDetail(actor, pixels, drawBow);
       const model = actor.model;
       if (!model || !matrices) continue;
       const walking = marker.pace === 'walk';
-      if (moving || fighting || contact && !paused) actor.phase += delta * (walking && !engaged && !contact ? 8 : 12);
-      model.setEnabled(visible);
-      if (!visible || !layout) continue;
+      if (specialMarch || fighting || contact && !paused) actor.phase += delta * (walking && !engaged && !contact ? 8 : 12);
+      model.setEnabled(visible && (actor.ladderBatch?.groundMesh !== model || model.thinInstanceCount > 0));
+      if (!visible || !layout) {
+        if (motion) motion.reset();
+        actor.ladderBatch?.mesh.setEnabled(false);
+        if (actor.ladderBatch) actor.ladderBatch.approach = undefined;
+        actor.visibleCount = 0;
+        actor.rejoinAfterLadder = undefined;
+        actor.slots = undefined;
+        actor.assignedRanks = undefined;
+        actor.wasInPassage = undefined;
+        actor.rankHeading = undefined;
+        actor.reformNearWall = undefined;
+        actor.wallShift = undefined;
+        actor.lastPose = undefined;
+        continue;
+      }
+      const ladderBatch = this.updateLadderBatch(actor, model, !!path?.ladder);
+      if (ladderBatch && !ladderBatch.approach && actor.visibleCount && actor.lastPose && actor.visualClimb !== undefined && actor.visualClimb < 0.3) {
+        ladderBatch.approach = matrices.slice();
+        ladderBatch.joining = 0;
+      }
+      if (ladderBatch && !paused) ladderBatch.joining = unitInterval(ladderBatch.joining + delta * 2.8);
+      let onLadder = 0;
+      let onGround = 0;
+      const footsteps = groundUnit ? motion : undefined;
+      if (motion && !footsteps) {
+        motion.reset();
+        actor.slots = undefined;
+        actor.assignedRanks = undefined;
+        actor.wasInPassage = undefined;
+        actor.wallShift = undefined;
+      }
       const { ranks, count } = layout;
-      const pose = [actor.point[0], actor.point[1], actor.heading, actor.phase, count, moving, elevation, formationHeading, elevated,
+      const previousCount = actor.visibleCount ?? 0;
+      const rejoining = !!actor.rejoinAfterLadder;
+      const leavingPassage = !!actor.wasInPassage && !passage;
+      const reassign = !!footsteps && previousCount > 0 && (sharpTurn || rejoining || leavingPassage
+        || actor.assignedRanks !== ranks || previousCount !== count);
+      actor.assignedRanks = footsteps ? ranks : undefined;
+      actor.wasInPassage = !!footsteps && !!passage;
+      const limbMotion = model.isVerticesDataPresent(infantryLegAttribute) ? actor.gait : undefined;
+      const pose = [actor.point[0], actor.point[1], actor.heading, actor.phase, count, specialMarch, elevation, formationHeading, elevated,
         !!marker.climbing, actor.visualClimb ?? -1, engaged, !!marker.climbingRepelled, spacing, !!opponent, dagger, walking,
         passage?.amount ?? 0, passage?.shift[0] ?? 0, passage?.shift[1] ?? 0, layout.width, layout.depth, actor.rankBlend,
-        front?.x ?? 0, front?.y ?? 0, front?.shift ?? 0, front?.blend ?? 0];
-      if (actor.lastPose?.every((value, index) => value === pose[index])) continue;
+        front?.x ?? 0, front?.y ?? 0, front?.shift ?? 0, front?.blend ?? 0, shot?.age ?? -1,
+        lane?.strength ?? 0, lane?.point[0] ?? 0, lane?.point[1] ?? 0, lane?.across[0] ?? 0, lane?.across[1] ?? 0];
+      if (!reassign && (!footsteps?.active || paused) && actor.lastPose?.every((value, index) => value === pose[index])) {
+        if (actor.wallShift) this.displayWallShift(actor, actor.wallShift);
+        continue;
+      }
       actor.lastPose = pose;
-      const marching = moving && !front;
+      const marching = specialMarch && !front;
+      const strideDelta = paused ? 0 : delta;
+      if (sharpTurn) footsteps?.clearTrail();
+      footsteps?.advance(actor.point, formationHeading, strideDelta);
+      if (rejoining && footsteps) {
+        for (let index = 0; index < Math.min(count, previousCount); index += 1) {
+          const start = index * 16;
+          footsteps.seed(index, matrices[start + 12], -matrices[start + 14], Math.atan2(matrices[start + 8], matrices[start + 10]));
+        }
+      }
+      actor.rejoinAfterLadder = undefined;
       const loose = marker.spacing === 'loose';
       // The formation footprint can change without altering the figures' size.
       const modelScale = ranks.scale;
       this.scale.setAll(modelScale);
       const [originX, originY] = front ? actor.displayPoint ?? actor.point : actor.point;
-      const x = originX + (passage?.shift[0] ?? 0);
-      const y = originY + (passage?.shift[1] ?? 0);
+      let x = originX + (passage?.shift[0] ?? 0);
+      let y = originY + (passage?.shift[1] ?? 0);
+      const bank = !passage && !elevated && !equipment && bankFit(x, y, layout.width, layout.depth, cos, sin);
       const fightColumn = opponentCrest ? (opponentCrest[0] - x) * cos + (opponentCrest[1] - y) * sin : 0;
+      const riding = mounted(figureKind(marker));
+      const clearance = (riding ? 0.39 : equipment ? 0.66 : 0.27) * Math.max(0.65, modelScale);
+      const groundReach = layout.width + layout.depth + 2.8 + clearance;
+      const groundClamp = elevated ? undefined : this.groundWalls.nearby(actor.point, groundReach, previousPoint);
+      const ladderApproach = ladderBatch && path ? this.groundWalls.nearby(path.foot, 9) : undefined;
+      const ladderLanding = ladderBatch && path ? this.groundWalls.nearby(path.exit, 9) : undefined;
+      const slotOffset = (slot: number): Point => {
+        const offset = ranks.offsets[slot];
+        if (!passage) return offset;
+        const [column, row] = offset;
+        const [nextColumn, nextRow] = passage.ranks.offsets[slot];
+        return [column + (nextColumn - column) * passage.amount, row + (nextRow - row) * passage.amount];
+      };
+      const targetAt = (slot: number) => {
+        const [column, row] = slotOffset(slot);
+        return rankPoint(x, y, column * spacing, row * spacing, cos, sin);
+      };
+      actor.reformNearWall = !!(footsteps && groundClamp && !passage && !front && (rejoining || sharpTurn || actor.reformNearWall));
+      actor.wallShift = undefined;
+      if (actor.reformNearWall && groundClamp && !bank) {
+        const [dx, dy] = wallReformShift(groundClamp, targetAt, count, clearance);
+        if (Math.hypot(dx, dy) > 0.01) {
+          x += dx;
+          y += dy;
+          actor.wallShift = [dx, dy];
+          this.displayWallShift(actor, actor.wallShift);
+        }
+      }
+      if (reassign) {
+        actor.slots ??= new Uint16Array(actor.capacity);
+        if (count > this.formationSlots.capacity) this.formationSlots = new FormationSlots(count);
+        this.formationSlots.match(matrices, previousCount, actor.slots, count, (slot) => {
+          const point = targetAt(slot);
+          return groundClamp?.(point, clearance) ?? point;
+        });
+      }
       for (let index = 0; index < count; index += 1) {
         const soldier = actor.soldiers?.[index];
-        const rhythm = actor.phase * (soldier?.cadence ?? 1) + (soldier?.phase ?? index * 2.39);
-        let [column, row] = marker.climbing ? [0, (index - (count - 1) / 2) * 0.23] : ranks.offsets[index];
-        if (passage) {
-          const [nextColumn, nextRow] = passage.ranks.offsets[index];
-          column += (nextColumn - column) * passage.amount;
-          row += (nextRow - row) * passage.amount;
-        } else if (!elevated && actor.previousRanks) {
-          const [oldColumn, oldRow] = actor.previousRanks.offsets[index];
-          column = oldColumn + (column - oldColumn) * actor.rankBlend;
-          row = oldRow + (row - oldRow) * actor.rankBlend;
-        }
+        const individualPhase = soldier?.phase ?? index * 2.39;
+        const rhythm = actor.phase * (soldier?.cadence ?? 1) + individualPhase;
+        const [column, row] = marker.climbing ? [0, (index - (count - 1) / 2) * 0.23]
+          : slotOffset(actor.slots?.[index] ?? index);
         const wave = Math.sin(rhythm);
         const softStep = Math.sin(rhythm * 0.48 + index * 0.11);
-        if (marching && !elevated && !passage && !heavyEngine) {
-          column += softStep * (loose ? 0.14 : 0.048);
-          row += wave * (loose ? 0.15 : 0.067);
+        let figure = rankPoint(x, y, column * spacing, row * spacing, cos, sin);
+        if (groundClamp) figure = groundClamp(figure, clearance);
+        let yaw = formationHeading;
+        let gait = individualPhase;
+        let effort = 0;
+        let isClimbing = false;
+        if (footsteps) {
+          const slot = footsteps.place(index, figure[0], figure[1], yaw, column * spacing, row * spacing, strideDelta,
+            riding, walking, modelScale, soldier?.cadence ?? 1, passage?.amount ?? 0, !passage && !front && !bank && !actor.wallShift);
+          const poses = footsteps.poses;
+          figure = [poses[slot + soldierPose.x], poses[slot + soldierPose.y]];
+          yaw = poses[slot + soldierPose.heading];
+          gait += poses[slot + soldierPose.phase];
+          effort = poses[slot + soldierPose.effort];
         }
-        let figure: Point = [x + (column * cos - row * sin) * spacing, y + (column * sin + row * cos) * spacing];
-        let yaw = elevated || passage ? formationHeading : actor.heading;
-        let pitch = marching ? wave * (heavyEngine ? 0.035 : 0.09) : 0.02;
+        let pitch = marching && equipment ? wave * 0.022 : 0.02 + effort * (walking ? 0.014 : 0.033);
         let roll = 0;
+        if (shot && !dagger) {
+          const direction = Math.atan2(shot.target[0] - x, y - shot.target[1]);
+          const fade = 1 - unitInterval(shot.age / .48);
+          if (drawBow && !passage) yaw += Math.atan2(Math.sin(direction - yaw), Math.cos(direction - yaw)) * (elevated ? .40 : .92);
+          pitch -= fade * fade * (equipment ? .085 : .19);
+        }
         let base = this.heightAt === boardSurfaceHeight && !passage && !front ? elevation : this.heightAt(figure);
-        let lift = 0.18 + (marching ? Math.abs(wave) * (heavyEngine ? 0.035 : walking ? 0.08 : 0.14) : 0);
-        if (!elevated && !passage && !heavyEngine && soldier) {
-          yaw += soldier.lateral * (loose ? 0.24 : 0.095) + (marching ? softStep * (loose ? 0.11 : 0.045) : 0);
-          if (marching) roll = softStep * (loose ? 0.065 : 0.035);
+        let lift = equipment ? 0.18 + (marching ? Math.abs(wave) * 0.03 : 0)
+          : 0.075 + effort * Math.abs(Math.sin(gait)) * (riding ? 0.045 : 0.018);
+        if (!elevated && !passage && !equipment && soldier) {
+          yaw += soldier.lateral * (loose ? 0.24 : 0.095);
+          roll = Math.cos(gait) * effort * (riding ? 0.036 : 0.019);
         }
         if (elevated) {
           // The figure origin is just below its boots. The boots rest on the real deck.
           lift = 0.01 - 0.055 * modelScale;
           base = supportingHeight(figure) + crest;
           pitch = 0;
-          if (path && actor.visualClimb !== undefined) {
+          if (deck) {
+            const first = wallDeckPoint(figure, deck);
+            const second = nextDeck && wallDeckPoint(figure, nextDeck);
+            const onNext = second && distance(figure, second) < distance(figure, first);
+            figure = onNext ? second : first;
+            base = supportingHeight(figure) + (onNext ? nextDeck.height : deck.height);
+            roll = Math.cos(gait) * effort * 0.019;
+          } else if (path?.ladder && actor.visualClimb !== undefined) {
+            const step = ladderFooting(path, actor.visualClimb, index, count, this.heightAt, {
+              groundOffsets: actor.groundRanks?.offsets,
+              contested: engaged,
+              repelled: marker.climbingRepelled,
+              tangentLimit: actor.post?.tangentLimit,
+            });
+            isClimbing = step.phase === 'climbing' || step.phase === 'descending';
+            const clamp = step.phase === 'waiting' ? ladderApproach : step.phase === 'landed' ? ladderLanding : undefined;
+            const approach = ladderBatch?.approach;
+            const joining = ladderBatch?.joining ?? 1;
+            const start = index * 16;
+            const spot: Point = step.phase === 'waiting' && approach && joining < 1
+              ? [approach[start + 12] + (step.point[0] - approach[start + 12]) * joining,
+                -approach[start + 14] + (step.point[1] + approach[start + 14]) * joining]
+              : step.point;
+            figure = clamp?.(spot, clearance) ?? spot;
+            base = this.heightAt(figure) + step.height;
+            yaw = step.yaw;
+            if (!isClimbing && strideDelta && index < (actor.visibleCount ?? 0)) {
+              effort = unitInterval(Math.hypot(figure[0] - matrices[start + 12], figure[1] + matrices[start + 14]) / (strideDelta * 2.5));
+              gait += actor.phase;
+            }
+            if (isClimbing) {
+              pitch = marker.climbingRepelled ? -0.08 : (engaged ? 0.30 : 0.20) + (moving ? wave * 0.037 : 0);
+              roll = moving ? wave * (engaged ? 0.14 : 0.060) : 0;
+              lift += 0.022;
+            }
+          } else if (path && actor.visualClimb !== undefined) {
             const step = climbFooting(path, actor.visualClimb, index, this.heightAt);
             figure = step.point;
             base = this.heightAt(figure) + step.height;
-            if (path.ladder) {
-              const afoot = step.height < 0.12;
-              if (!afoot) {
-                const sway = moving ? wave * 0.041 : 0;
-                yaw += engaged ? Math.sin(actor.phase * 0.73) * 0.11 : 0;
-                pitch = marker.climbingRepelled ? -0.08 : (engaged ? 0.32 : 0.20) + sway;
-                roll = moving ? wave * (engaged ? 0.17 : 0.067) : 0;
-                lift += 0.03;
-              }
-            } else if (marker.climbingDirection === 'down') yaw += Math.PI;
+            if (marker.climbingDirection === 'down') yaw += Math.PI;
           } else if (marker.climbing) {
             pitch = climbsLadder(marker) ? 0.15 : 0;
           } else if (opponent && Math.abs(column - fightColumn) < 0.72) {
@@ -1238,14 +1640,66 @@ export class Actors {
           pitch += 0.09 + (fighting ? wave * 0.065 : 0);
           roll = fighting ? wave * 0.07 : 0;
         }
+        if (lane && !elevated && !front) {
+          figure = yieldFigure(figure, actor.point, lane, !!passage);
+          base = this.heightAt(figure);
+        }
+        if (bank) {
+          const { nx, ny, extent, fraction } = bank;
+          const along = (figure[0] - x) * nx + (figure[1] - y) * ny;
+          const shift = Math.max(0, fraction * (extent - along));
+          figure = [figure[0] + nx * shift, figure[1] + ny * shift];
+          base = this.heightAt(figure);
+        }
+        if (groundClamp) {
+          figure = groundClamp(figure, clearance);
+          base = this.heightAt(figure);
+        }
+        if (limbMotion && !isClimbing) {
+          const amplitude = front ? effort * 0.34 : effort * (walking ? 0.78 : 1);
+          const gaitIndex = (ladderBatch ? onGround : index) * 2;
+          limbMotion[gaitIndex] = Math.sin(gait) * amplitude;
+          limbMotion[gaitIndex + 1] = Math.cos(gait) * amplitude;
+        }
         this.position.set(figure[0], lift + base, -figure[1]);
         Quaternion.RotationYawPitchRollToRef(yaw, pitch, roll, this.rotation);
         Matrix.ComposeToRef(this.scale, this.rotation, this.position, this.matrix);
         this.matrix.copyToArray(matrices, index * 16);
+        if (ladderBatch) {
+          if (isClimbing) this.matrix.copyToArray(ladderBatch.climbers, onLadder++ * 16);
+          else this.matrix.copyToArray(ladderBatch.ground, onGround++ * 16);
+        }
       }
-      model.thinInstanceCount = count;
+      actor.visibleCount = count;
+      if (ladderBatch) {
+        model.setEnabled(onGround > 0);
+        ladderBatch.mesh.setEnabled(onLadder > 0);
+        ladderBatch.mesh.thinInstanceCount = onLadder;
+        ladderBatch.mesh.thinInstanceBufferUpdated('matrix');
+      }
+      model.thinInstanceCount = ladderBatch ? onGround : count;
       model.thinInstanceBufferUpdated('matrix');
+      if (limbMotion) model.thinInstanceBufferUpdated(infantryGaitAttribute);
+      needsAnimation ||= !paused && !!footsteps?.active;
+    }
+    if (this.contacts) {
+      for (const [actor, { ranks, count }] of formations) {
+        if (actor.matrices && actor.model?.isEnabled() && !actor.marker.climbing) {
+          const kind = figureKind(actor.marker);
+          const base = mounted(kind) ? .65 : landUnitIsHeavyEngine(kind) ? .92 : .41;
+          this.contacts.add(actor.matrices, count, ranks.scale * base);
+        }
+      }
+      this.looseMounts.addContactShadows(this.contacts.add);
+      this.contacts.finish();
     }
     return needsAnimation;
+  }
+
+  private displayWallShift(actor: Actor, shift: Point) {
+    const point = offset(actor.point, shift[0], shift[1]);
+    actor.displayPoint = point;
+    actor.displayElevation = this.heightAt(point);
+    actor.badge.position.set(point[0], actor.displayElevation, -point[1]);
   }
 }

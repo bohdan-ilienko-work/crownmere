@@ -1,4 +1,5 @@
 import { factionSign } from "../faction-visuals";
+import { translate } from "../locales/messages";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { Camera } from '@babylonjs/core/Cameras/camera';
@@ -12,15 +13,21 @@ import { atlas, clipLineToWindow, deploymentZoneFits, districtTypes, LAND_UNITS,
   settlementObstructs, waterCost, whiteBraidCampCity,
   type BattleSpec, type LandUnitKind, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Actors, type BoardMarker } from './actors';
+import { battleMonumentHeight } from './battle-monuments';
+import { BattleProjectiles, type ProjectileLog } from './battle-projectiles';
 import { drawDeploymentZones, type BoardDeploymentZone } from './deployment-zones';
 import { drawDistrictDamage, drawDistrictSmoke, tacticalDamageSites, type CityDamageVisual, type DistrictDamageSite } from './district-damage';
 import { RENDER_PROFILES, RenderMeter, type RenderMetrics, type RenderProfile } from './diagnostics';
 import { FallenFigures, type BoardFallenFigures } from './fallen-figures';
 import { boardMaterial, distance, isWithin, Surface, type BoardBounds } from './geometry';
 import { CampaignRoutes, type BoardMarchLeg, type BoardTradeRoute } from './map-routes';
+import { ShootingRanges, type BoardShootingRanges } from './shooting-ranges';
 import { battleBackdrop, boardSurfaceHeight, drawCampaignCities, drawOwnership, drawTerrain, WORLD_BOUNDS,
   type CampaignCityProfile, type ProvinceColor } from './terrain';
 import { WorldFog, type FogArea } from './Fog';
+import { bakeShadows } from './tactical-shadows';
+import { tacticalParticles } from './tactical-particles';
+import { tacticalLight } from './tactical-light';
 import { tacticalRelief } from './tactical-relief';
 
 export type { BoardBounds, BoardDeploymentZone, BoardMarker, BoardMarchLeg, BoardTradeRoute, CampaignCityProfile, CityDamageVisual };
@@ -51,6 +58,9 @@ export interface BoardProps {
   wallSectionStrengths?: Readonly<Record<string, number>>;
   towerStrengths?: Readonly<Record<string, number>>;
   fallen?: BoardFallenFigures;
+  projectiles?: ProjectileLog;
+  weather?: BattleSpec['weather'];
+  shootingRanges?: BoardShootingRanges;
   naturalRelief?: boolean;
   fieldCamp?: BattleSpec['fieldCamp'];
   deploymentZones?: readonly BoardDeploymentZone[];
@@ -124,7 +134,7 @@ interface PointerDrag {
 }
 
 function labelPriority(marker: BoardMarker) {
-  const priority = { city: 50, gate: 45, army: 40, fleet: 30, agent: 29, landmark: 20, unit: 0, structure: 0 }[marker.kind];
+  const priority = { city: 50, gate: 45, army: 40, fleet: 30, agent: 29, 'battle-monument': 24, landmark: 20, unit: 0, mount: 0, structure: 0 }[marker.kind];
   // The main crossing should stay legible if two landmarks share a row.
   return priority + (marker.selected ? 100 : 0) + (marker.imperial ? 14 : marker.prominent ? 9 : 0)
     + (marker.observedMarchMs ? 35 : 0) + (marker.id.startsWith('siege/') ? 25 : marker.id === 'bridge' ? 2 : 0);
@@ -132,6 +142,10 @@ function labelPriority(marker: BoardMarker) {
 
 function overlap(a: LabelBox, b: LabelBox) {
   return a.x < b.x + b.width + 4 && b.x < a.x + a.width + 4 && a.y < b.y + b.height + 3 && b.y < a.y + a.height + 3;
+}
+
+function selectionId(marker: BoardMarker) {
+  return marker.parentUnitId ?? marker.id;
 }
 
 type SavedView = readonly [x: number, y: number, worldWidth: number];
@@ -196,6 +210,12 @@ export function clearBoardViews(prefix = '') {
 }
 
 class BoardView {
+  private readonly projectiles?: BattleProjectiles;
+  private shootingRanges?: ShootingRanges;
+  private readonly precipitation?: ReturnType<typeof tacticalParticles>;
+  private readonly light?: ReturnType<typeof tacticalLight>;
+  private readonly refreshShadows?: () => void;
+  private elapsed = 0;
   private readonly fallen?: FallenFigures;
   private engine: Engine;
   private scene: Scene;
@@ -252,6 +272,7 @@ class BoardView {
   private nextFrame = 0;
   private lastRendered: number | null = null;
   private warmUntil = Infinity;
+  private waitingForMaterials = true;
   private onMetrics?: BoardProps['onMetrics'];
   private sceneInstrumentation?: SceneInstrumentation;
   private gpuQuery: ReturnType<Engine['startTimeQuery']> = null;
@@ -260,7 +281,7 @@ class BoardView {
     private readonly canvas: HTMLCanvasElement,
     private readonly mode: BoardProps['mode'],
     private readonly bounds: BoardBounds,
-    private readonly labels: Map<string, HTMLSpanElement>,
+    private readonly labels: Map<string, HTMLElement>,
     private readonly select: (selection: BoardSelection) => void,
     private readonly deploy: (selection?: BoardSelection) => boolean,
     private readonly pickMode: () => BoardProps['pickMode'],
@@ -272,6 +293,7 @@ class BoardView {
     private readonly settlement?: SettlementPlan,
     naturalRelief?: boolean,
     fieldCamp?: BattleSpec['fieldCamp'],
+    weather: BattleSpec['weather'] = 'clear',
   ) {
     this.profile = profile;
     this.meter = new RenderMeter(profile, false, performance.now());
@@ -296,18 +318,28 @@ class BoardView {
     this.groundHeight = relief || settlement
       ? (point) => boardSurfaceHeight(point) + (relief?.height(point) ?? 0) + (settlement ? settlementElevation(settlement, point) : 0)
       : boardSurfaceHeight;
-    this.actors = new Actors(this.scene, material, this.groundHeight, settlement, camp);
+    if (tactical) this.light = tacticalLight(this.scene, weather, profile);
+    this.actors = new Actors(this.scene, material, this.groundHeight, settlement, camp, this.light);
     if (tactical) {
       const { minX, minY, maxX, maxY } = bounds;
       this.fallen = new FallenFigures(this.scene, material, { origin: [minX, minY], size: [maxX - minX, maxY - minY] }, this.groundHeight);
+      this.projectiles = new BattleProjectiles(this.scene, material, { origin: [minX, minY], size: [maxX - minX, maxY - minY] });
     } else this.campaignRoutes = new CampaignRoutes(this.scene, material, bounds, this.groundHeight);
     const aspect = canvas.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1;
     const background = tactical ? battleBackdrop(bounds, aspect, sin) : bounds;
-    const terrain = drawTerrain(this.scene, material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief, camp);
+    const terrain = drawTerrain(this.scene, this.light ?? material, background, !tactical, tactical ? bounds : undefined, settlement, !tactical, relief, camp);
     this.gates = terrain.gates;
     this.wallSections = terrain.wallSections;
     this.towers = terrain.towers;
     this.vegetation = terrain.vegetation;
+    if (this.light) {
+      this.precipitation = tacticalParticles(this.scene, weather);
+      this.refreshShadows = bakeShadows(this.scene, bounds, this.light, [
+        ...terrain.gates.flatMap(({ closed, opened }) => [closed, opened]),
+        ...terrain.wallSections.map(({ intactMesh }) => intactMesh),
+        ...terrain.towers.map(({ intactMesh }) => intactMesh),
+      ], profile);
+    }
 
     this.resize = new ResizeObserver(this.onResize);
     this.resize.observe(canvas);
@@ -318,10 +350,11 @@ class BoardView {
       this.gpuQuery = null;
       this.interruptGesture();
       this.park();
-      reportError('Графический контекст потерян. Ожидаем восстановления…');
+      reportError("Graphics context lost. Waiting for recovery…");
     });
     this.engine.onContextRestoredObservable.add(() => {
       reportError(null);
+      this.waitingForMaterials = true;
       this.resetFrameTiming();
       this.warmUntil = Infinity;
       this.invalidate();
@@ -364,7 +397,8 @@ class BoardView {
   }
 
   setData(markers: readonly BoardMarker[], route: readonly Point[] | undefined, paused: boolean,
-    wallSectionStrengths?: Readonly<Record<string, number>>, towerStrengths?: Readonly<Record<string, number>>, fallen?: BoardFallenFigures) {
+    wallSectionStrengths?: Readonly<Record<string, number>>, towerStrengths?: Readonly<Record<string, number>>,
+    fallen?: BoardFallenFigures, projectiles?: ProjectileLog) {
     if (paused && !this.paused) {
       this.clearGesture();
       this.takeTouchTap();
@@ -376,6 +410,10 @@ class BoardView {
     this.actors.setWallSectionStrengths(wallSectionStrengths);
     this.fallen?.set(fallen, (id, index) => this.actors.figureCasualtyPose(id, index));
     this.actors.setMarkers(markers.filter(({ annotation }) => !annotation));
+    this.projectiles?.set(projectiles, (id) => markers.some((marker) => marker.id === id), (id, aim) => {
+      this.actors.fire(id, aim);
+      return this.actors.visibleFigureAnchors(id);
+    });
     this.actors.setRoute(route, this.mode === 'campaign');
     const activeGates = markers.filter((marker) => marker.kind === 'gate' && marker.strength !== undefined);
     for (const gate of this.gates) {
@@ -397,6 +435,11 @@ class BoardView {
     this.campaignRoutes.movement(marchLegs);
     this.campaignRoutes.trade(routes, selected);
     this.invalidate();
+  }
+
+  setShootingRanges(ranges?: BoardShootingRanges) {
+    if (ranges?.units.length && !this.shootingRanges) this.shootingRanges = new ShootingRanges(this.scene, this.bounds, this.groundHeight);
+    if (this.shootingRanges?.set(ranges)) this.invalidate();
   }
 
   setOwnership(ownership?: readonly ProvinceColor[]) {
@@ -458,7 +501,7 @@ class BoardView {
     if (sites.length) {
       const surface = new Surface(this.bounds, this.groundHeight);
       for (const site of sites) drawDistrictDamage(surface, site, 1.3);
-      this.tacticalScars = surface.mesh('Damaged-quarter rubble and scorch', this.scene, this.terrainMaterial);
+      this.tacticalScars = surface.mesh('Damaged-quarter rubble and scorch', this.scene, this.light ?? this.terrainMaterial);
       this.tacticalScars.freezeWorldMatrix();
     }
     this.districtSmoke = drawDistrictSmoke(this.scene, sites, this.bounds, this.groundHeight, 1.27);
@@ -568,17 +611,24 @@ class BoardView {
       return x >= -margin && x <= this.width + margin && y >= -margin && y <= this.height + margin;
     }, 1.8 * cos * pixelsPerStep);
     this.animating = (this.fallen?.frame(frameDelta, this.paused) ?? false) || this.animating;
+    if (!this.paused && this.projectiles?.frame(frameDelta)) this.animating = true;
     const measureGpu = !!this.onMetrics && !!this.engine.getCaps().timerQuery;
     let gpuMs = this.pollGpu();
     const startQuery = measureGpu && !this.gpuQuery;
     if (startQuery) this.gpuQuery = this.engine.startTimeQuery();
     const beforeRender = performance.now();
+    this.refreshShadows?.();
+    if (!this.paused) this.elapsed += frameDelta;
+    this.light?.setFloat('seconds', this.elapsed);
+    this.precipitation?.(this.elapsed, this.center, this.worldWidth, this.worldWidth / this.aspect(), sin);
     this.scene.render();
     const afterRender = performance.now();
     if (startQuery) gpuMs = this.pollGpu() ?? gpuMs;
-    // Some WebGL drivers compile a newly introduced material asynchronously.
+    // Readiness can change after render skips a mesh, so draw once more when
+    // async compilation finishes even if the battlefield is paused.
     const ready = this.scene.isReady();
-    this.dirty ||= !ready;
+    this.dirty ||= !ready || this.waitingForMaterials;
+    this.waitingForMaterials = !ready;
     this.projectLabels();
     if (!ready || (!this.adaptive && !this.onMetrics)) return;
     this.meter.firstFrame(afterRender);
@@ -773,6 +823,10 @@ class BoardView {
   private labelPosition(marker: BoardMarker, labelHeight: number): Point {
     const position = this.actors.positionOf(marker);
     const level = this.actors.elevationOf(marker);
+    if (marker.kind === 'battle-monument') {
+      const top = this.pixelAt(position, level + battleMonumentHeight(marker.monumentAtSea));
+      return [top[0], top[1] - labelHeight - 4];
+    }
     if (marker.labelAnchor) {
       const [x, y] = this.pixelAt(position, level);
       return [x, marker.labelAnchor === 'above' ? y - labelHeight - 6 : y - labelHeight / 2];
@@ -793,8 +847,9 @@ class BoardView {
     for (const { marker, label, width, height } of labels) {
       const [x, y] = this.labelPosition(marker, height);
       const type = marker.kind === 'city' ? cityTypes.get(marker.id) : undefined;
-      const hasDetail = marker.annotation ? this.worldWidth < 158 || marker.prominent
-        : this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.prominent || marker.selected;
+      const hasDetail = marker.kind === 'battle-monument' ? this.worldWidth < 430 || marker.selected
+        : marker.annotation ? this.worldWidth < 158 || marker.prominent
+          : this.worldWidth < 430 || !type || type === 'capital' || marker.imperial || marker.prominent || marker.selected;
       const inFrame = x >= 0 && x <= this.width && y >= -6 && y < this.height;
       const box = inFrame && hasDetail ? this.placeLabel(x, y, width, height, marker) : undefined;
       label.style.visibility = box ? 'visible' : 'hidden';
@@ -822,13 +877,22 @@ class BoardView {
     const hits: MarkerHit[] = [];
     const scale = this.width / this.worldWidth;
     for (const marker of this.markers) {
-      if (marker.annotation || marker.observedMarchMs || marker.kind === 'structure' || (marker.kind === 'unit' && marker.strength === 0)) continue;
+      if (marker.annotation || marker.observedMarchMs || marker.kind === 'structure'
+        || (marker.kind === 'unit' && marker.strength === 0) || (marker.kind === 'mount' && (marker.count ?? marker.figures ?? 0) <= 0)) continue;
       const position = this.actors.positionOf(marker);
       const elevation = this.actors.elevationOf(marker);
       const base = this.pixelAt(position, elevation + (marker.kind === 'unit' ? 0.9 : 0.3));
       const box = this.placedLabels.get(marker.id);
       const clickedLabel = box && pixel[0] >= box.x && pixel[0] <= box.x + box.width && pixel[1] >= box.y && pixel[1] <= box.y + box.height;
-      if (marker.kind === 'unit' && this.mode === 'battle' && !clickedLabel) {
+      if (marker.kind === 'battle-monument') {
+        const top = this.pixelAt(position, elevation + battleMonumentHeight(marker.monumentAtSea));
+        const nearest: Point = [base[0], Math.max(top[1], Math.min(base[1], pixel[1]))];
+        const radius = Math.max(14, scale * 2.7 + 4);
+        const score = clickedLabel ? -1 : distance(nearest, pixel) / radius;
+        if (score <= 1) hits.push({ marker, point: nearest, score });
+        continue;
+      }
+      if ((marker.kind === 'unit' || marker.kind === 'mount') && this.mode === 'battle' && !clickedLabel) {
         const tolerance = Math.max(12, scale * 0.65 + 4);
         if (distance(base, pixel) > scale * 25 + tolerance) continue;
         const anchors = this.actors.visibleFigureAnchors(marker.id);
@@ -874,17 +938,17 @@ class BoardView {
     this.meter.markInput(performance.now());
     if (!moved) {
       const hit = this.markerHits(end).find(({ marker }) => eligible(marker));
-      pick(hit ? [hit.marker.id] : []);
+      pick(hit ? [selectionId(hit.marker)] : []);
       return;
     }
     const { x, y, width, height } = this.boxBounds(start, end);
     const contains = ([left, top]: Point) => left >= x && top >= y && left <= x + width && top <= y + height;
-    pick(this.markers.filter((marker) => {
+    pick([...new Set(this.markers.filter((marker) => {
       if (!eligible(marker)) return false;
       const anchors = this.actors.visibleFigureAnchors(marker.id);
       if (anchors.length) return anchors.some(([x, y, level]) => contains(this.pixelAt([x, y], level)));
       return marker.kind === 'fleet' && contains(this.pixelAt(this.actors.positionOf(marker), this.actors.elevationOf(marker) + 0.3));
-    }).map(({ id }) => id));
+    }).map(selectionId))]);
   }
 
   // A tap on the parapet projects to ground behind the wall. Intersect the screen
@@ -967,17 +1031,27 @@ class BoardView {
       }
     }
     const besideGate = hasSections && closest?.marker.kind === 'gate' && closest.score >= 0;
-    const unobstructed = !closest || besideGate || closest.score > 0.75 && closest.marker.kind === 'unit';
+    const unobstructed = !closest || besideGate || closest.score > 0.75
+      && (closest.marker.kind === 'unit' || closest.marker.kind === 'mount');
     const tower = mode === 'siege' && unobstructed ? this.towerAt(pixel) : undefined;
     if (tower) {
       this.confirmSelection({ point: tower.point, towerId: tower.id });
     } else if (wall && unobstructed) {
       this.confirmSelection({ point, wallPoint: wall.point, wallId: wall.id });
     } else if (closest) {
-      const overlap = direct || closest.score < 0 ? [] : remaining.filter((hit) => hit.score - closest.score <= 0.46 &&
-        distance(hit.point, closest.point) <= 23);
-      if (overlap.length) this.showChoices({ point: pixel, options: [closest.marker, ...overlap.map(({ marker }) => marker)] });
-      else this.confirmSelection({ markerId: closest.marker.id, point: closest.marker.point });
+      const options = [closest.marker];
+      if (!direct && closest.score >= 0) {
+        const shown = new Set([selectionId(closest.marker)]);
+        for (const hit of remaining) {
+          if (hit.score - closest.score > 0.46 || distance(hit.point, closest.point) > 23) continue;
+          const id = selectionId(hit.marker);
+          if (shown.has(id)) continue;
+          shown.add(id);
+          options.push(hit.marker);
+        }
+      }
+      if (options.length > 1) this.showChoices({ point: pixel, options });
+      else this.confirmSelection({ markerId: selectionId(closest.marker), point: closest.marker.point });
     } else if (isWithin(point, this.bounds)) {
       const trade = mode === 'markers' ? this.tradeRouteAt(pixel, point) : undefined;
       this.confirmSelection(trade ? { point: trade.point, tradeRouteId: trade.id } : { point });
@@ -1137,7 +1211,8 @@ class BoardView {
         else this.tap(point);
       } else if (this.drag.formation) {
         const world = this.worldAt(point, true);
-        if (isWithin(world, this.bounds)) this.deploy({ point: world, markerId: this.drag.formation });
+        const formation = this.markers.find(({ id }) => id === this.drag?.formation);
+        if (formation && isWithin(world, this.bounds)) this.deploy({ point: world, markerId: selectionId(formation) });
       }
     }
     this.pointers.set(event.pointerId, point);
@@ -1220,30 +1295,31 @@ function choiceName(marker: BoardMarker, options: readonly BoardMarker[]) {
   if (marker.label) return marker.label;
   const land = LAND_UNITS[marker.unitType as LandUnitKind];
   const fleet = NAVAL_SHIPS[marker.unitType as keyof typeof NAVAL_SHIPS];
-  const name = land?.name ?? fleet?.name ?? (marker.kind === 'fleet' ? 'Флот' : marker.kind === 'unit' ? 'Отряд' : 'Цель');
+  const name = land?.name ?? fleet?.name ?? (marker.kind === 'fleet' ? "Fleet" : marker.kind === 'unit' ? "Unit" : "Target");
   const similar = options.filter((other) => other.unitType === marker.unitType && other.side === marker.side);
   const number = similar.length > 1 ? ` ${similar.indexOf(marker) + 1}` : '';
-  const side = marker.side === 'friendly' ? ' · свои' : marker.side === 'enemy' ? ' · противник' : '';
-  return `${name}${number}${side}`;
+  const side = marker.side === 'friendly' ? " · friendly" : marker.side === 'enemy' ? " · enemy" : '';
+  return `${translate(name)}${number}${side}`;
 }
 
 function markerStyle(marker: BoardMarker): CSSProperties {
   const selected = marker.selected;
   const landmark = marker.kind === 'landmark';
   const agent = marker.kind === 'agent';
+  const monument = marker.kind === 'battle-monument';
   const accent = selected ? '#98672e' : marker.intel === 'unknown' ? '#9a8d75' : marker.color;
   return {
     position: 'absolute', whiteSpace: 'nowrap', fontSize: landmark ? 11 : 12, lineHeight: '16px',
     fontFamily: 'Manrope, sans-serif', fontWeight: 700, visibility: 'hidden', letterSpacing: '0.01em',
-    background: selected ? '#ead3a5' : agent ? '#382d40f5' : landmark ? '#453526f5' : '#26231df5',
-    color: selected ? '#322116' : landmark ? '#f4d7a3' : '#fff0d4', display: 'flex', alignItems: 'center',
+    background: selected ? '#ead3a5' : monument ? '#34372df5' : agent ? '#382d40f5' : landmark ? '#453526f5' : '#26231df5',
+    color: selected ? '#322116' : landmark || monument ? '#f4d7a3' : '#fff0d4', display: 'flex', alignItems: 'center',
     gap: 5, padding: '1px 6px', borderRadius: 2, textShadow: selected ? undefined : '0 1px 1px #15110c',
     boxShadow: '0 2px 3px #20160e75', border: `1px solid ${selected ? '#f2dbb0' : '#c9a6777a'}`,
     borderInlineStart: `2px solid ${accent}`,
   };
 }
 
-export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, settlementDamage, wallSectionStrengths, towerStrengths, fallen, naturalRelief, fieldCamp, deploymentZones, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
+export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement, settlementDamage, wallSectionStrengths, towerStrengths, fallen, projectiles, naturalRelief, fieldCamp, weather, shootingRanges, deploymentZones, cityProfiles, route, ownership, tradeRoutes, selectedTradeRoute, marchLegs,
   pickTradeRoutes = false, fog,
   paused = false, cameraKey, viewKey, renderProfile = 'basic', adaptiveQuality = false, continuousRender = false,
   overview = false, battleApproach, showZoomControls = false, zoomSide = mode === 'campaign' ? 'left' : 'right',
@@ -1252,7 +1328,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
   const approachOutline = useRef<HTMLDivElement>(null);
   const selectionFrame = useRef<HTMLDivElement>(null);
   const view = useRef<BoardView>(null);
-  const labelNodes = useRef(new Map<string, HTMLSpanElement>());
+  const labelNodes = useRef(new Map<string, HTMLElement>());
   const onSelectRef = useRef(onSelect);
   const onDeployRef = useRef(onDeploy);
   const dragDeploymentRef = useRef(dragDeployment);
@@ -1295,23 +1371,23 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
           if (!dragDeploymentRef.current) return false;
           if (selection) onDeployRef.current?.(selection);
           return Boolean(onDeployRef.current);
-        }, () => pickModeRef.current, selectionFrame.current, () => boxActionRef.current, setChoices, setMessage, 'basic',
-        settlement, naturalRelief, fieldCamp);
+        }, () => pickModeRef.current, selectionFrame.current, () => boxActionRef.current, setChoices, setMessage, renderProfile,
+        settlement, naturalRelief, fieldCamp, weather);
     } catch (error) {
       console.error('Crownmere board initialization failed', error);
-      setMessage('Для карты нужен WebGL 2. Проверьте аппаратное ускорение браузера.');
+      setMessage("The map requires WebGL 2. Check browser hardware acceleration.");
     }
     return () => {
       view.current?.dispose();
       view.current = null;
     };
-  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp]);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, weather]);
 
   useLayoutEffect(() => {
     if (!approachOutline.current) view.current?.setBattleApproach();
     view.current?.configureCamera(centerX === undefined || centerY === undefined ? undefined : [centerX, centerY], overview, viewKey);
     view.current?.resetMeasurements();
-  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement, naturalRelief, fieldCamp]);
+  }, [mode, minX, minY, maxX, maxY, centerX, centerY, cameraKey, viewKey, overview, settlement, naturalRelief, fieldCamp, weather]);
 
   useLayoutEffect(() => {
     if (!registerMarchViewport) return;
@@ -1321,15 +1397,19 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
 
   useLayoutEffect(() => {
     view.current?.setQuality(renderProfile, adaptiveQuality, continuousRender, onMetrics);
-  }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement, naturalRelief, fieldCamp]);
+  }, [mode, minX, minY, maxX, maxY, renderProfile, adaptiveQuality, continuousRender, onMetrics, settlement, naturalRelief, fieldCamp, weather]);
 
   useLayoutEffect(() => {
-    view.current?.setData(localMarkers, route, paused, wallSectionStrengths, towerStrengths, fallen);
-  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, wallSectionStrengths, towerStrengths, fallen, naturalRelief, fieldCamp]);
+    view.current?.setData(localMarkers, route, paused, wallSectionStrengths, towerStrengths, fallen, projectiles);
+  }, [mode, minX, minY, maxX, maxY, localMarkers, route, paused, settlement, wallSectionStrengths, towerStrengths, fallen, projectiles, naturalRelief, fieldCamp, weather]);
 
   useLayoutEffect(() => {
     view.current?.setDeploymentZones(deploymentZones);
-  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, deploymentZones]);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, weather, deploymentZones]);
+
+  useLayoutEffect(() => {
+    view.current?.setShootingRanges(shootingRanges);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, weather, shootingRanges]);
 
   useLayoutEffect(() => {
     view.current?.setCampaignRoutes(tradeRoutes, selectedTradeRoute, marchLegs, pickTradeRoutes);
@@ -1345,7 +1425,7 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
 
   useLayoutEffect(() => {
     view.current?.setSettlementDamage(settlementDamage);
-  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, settlementDamage]);
+  }, [mode, minX, minY, maxX, maxY, settlement, naturalRelief, fieldCamp, weather, settlementDamage]);
 
   useLayoutEffect(() => {
     view.current?.setFog(fog);
@@ -1357,18 +1437,32 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
 
   return (
     <div style={{ ...fill, overflow: 'hidden', background: '#1d332b' }}>
-      <canvas ref={canvas} tabIndex={0} style={{ ...fill, display: 'block', touchAction: 'none', cursor: 'crosshair' }}
-        aria-label={mode === 'campaign' ? 'Карта плёса. Стрелки перемещают камеру, плюс и минус меняют масштаб.' :
-          'Поле боя. Стрелки перемещают камеру, плюс и минус меняют масштаб.'} />
+      <canvas ref={canvas} tabIndex={0} onContextMenu={(event) => event.preventDefault()}
+        style={{ ...fill, display: 'block', touchAction: 'none', cursor: 'crosshair' }}
+        aria-label={mode === 'campaign' ? "Realm map. Arrow keys move the camera; plus and minus zoom." :
+          "Battlefield. Arrow keys move the camera; plus and minus zoom."} />
       {approaching && <div ref={approachOutline} aria-hidden="true" data-battle-approach-frame=""
         style={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, pointerEvents: 'none',
           border: '2px dashed #F0DBA8', boxShadow: '0 0 0 1px #423b2a7f, inset 0 0 52px #f0dbab29' }} />}
-      <div style={labelsStyle} aria-hidden="true">
-        {localMarkers.filter((marker) => (marker.label || marker.count !== undefined) && marker.kind !== 'unit').map((marker) => (
-          <span key={marker.id} data-marker-id={marker.id} style={markerStyle(marker)} ref={(element) => {
+      <div style={labelsStyle}>
+        {localMarkers.filter((marker) => marker.kind === 'mount' ? marker.selected && marker.label
+          : marker.kind !== 'unit' && (marker.label || marker.count !== undefined)).map((marker) => {
+          const labelRef = (element: HTMLElement | null) => {
             if (element) labelNodes.current.set(marker.id, element);
             else labelNodes.current.delete(marker.id);
-          }}>
+          };
+          if (marker.kind === 'battle-monument') {
+            const selectable = pickMode !== 'none' && pickMode !== 'point';
+            return <button key={marker.id} type="button" data-marker-id={marker.id} ref={labelRef} aria-haspopup="dialog"
+              style={{ ...markerStyle(marker), minHeight: 24, pointerEvents: selectable ? 'auto' : 'none' }}
+              aria-disabled={selectable ? undefined : true} tabIndex={selectable ? undefined : -1} title={marker.tooltip} onClick={() => {
+                if (selectable) view.current?.confirmSelection({ point: marker.point, markerId: marker.id });
+              }}>
+              <span aria-hidden="true" style={{ color: marker.selected ? '#503319' : '#D9B66D' }}>♜</span>
+              {marker.label}
+            </button>;
+          }
+          return <span key={marker.id} aria-hidden="true" data-marker-id={marker.id} style={markerStyle(marker)} ref={labelRef}>
             {marker.annotation ? null : marker.sign ? <span style={{ color: marker.selected ? '#334031' : marker.color }}>{marker.sign}</span>
               : marker.intel === 'unknown' ? <span style={{ color: marker.selected ? '#503319' : '#cfc0a4' }}>?</span>
               : marker.imperial ? <span style={{ color: marker.selected ? '#334031' : '#F3CC79' }}>♜</span>
@@ -1380,8 +1474,8 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
             {marker.count !== undefined && <span style={{ background: marker.selected ? '#503a23' : '#e5c688',
               color: marker.selected ? '#fff0d4' : '#302418', minWidth: 13, padding: '0 3px', borderRadius: 1,
               fontSize: 10, lineHeight: '13px', textAlign: 'center', textShadow: 'none' }}>{marker.count}</span>}
-          </span>
-        ))}
+          </span>;
+        })}
       </div>
       <div ref={selectionFrame} hidden aria-hidden="true" data-battle-selection-box=""
         style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', boxSizing: 'border-box',
@@ -1389,22 +1483,22 @@ export function Board({ mode, center, bounds = WORLD_BOUNDS, markers, settlement
       {showZoomControls && !message && <div style={{ position: 'absolute', top: '50%', [zoomSide]: `max(12px, env(safe-area-inset-${zoomSide}))`,
         transform: 'translateY(-50%)', display: 'grid', background: '#231e17f5', border: '1px solid #aa8c61',
         borderRadius: 2, boxShadow: '0 3px 8px #1a120b60' }}>
-        <div aria-label="Север сверху" style={{ position: 'absolute', bottom: 'calc(100% + 7px)', justifySelf: 'center',
+        <div aria-label={"North up"} style={{ position: 'absolute', bottom: 'calc(100% + 7px)', justifySelf: 'center',
           color: '#f2d6a5', fontSize: 10, lineHeight: '13px', display: 'grid', justifyItems: 'center',
           width: 28, height: 28, padding: '1px 0', border: '1px solid #aa8c61', borderRadius: '50%', background: '#231e17ee' }}>
-          С <span aria-hidden="true" style={{ fontSize: 8 }}>▲</span>
+          N <span aria-hidden="true" style={{ fontSize: 8 }}>▲</span>
         </div>
-        <button type="button" style={zoomButton} aria-label="Приблизить" disabled={approaching} onClick={() => view.current?.zoom(0.8)}>+</button>
-        <button type="button" style={{ ...zoomButton, borderTop: '1px solid #8a7352' }} aria-label="Отдалить" disabled={approaching} onClick={() => view.current?.zoom(1.25)}>−</button>
+        <button type="button" style={zoomButton} aria-label={"Zoom in"} disabled={approaching} onClick={() => view.current?.zoom(0.8)}>+</button>
+        <button type="button" style={{ ...zoomButton, borderTop: '1px solid #8a7352' }} aria-label={"Zoom out"} disabled={approaching} onClick={() => view.current?.zoom(1.25)}>−</button>
       </div>}
-      {choices && <div role="group" aria-label="Цели под касанием" onKeyDown={(event) => {
+      {choices && <div role="group" aria-label={"Targets under touch"} onKeyDown={(event) => {
         if (event.key === 'Escape') { setChoices(null); canvas.current?.focus(); }
       }} style={{ position: 'absolute', top: `clamp(8px, ${choices.point[1] + 8}px, calc(100% - ${Math.min(3, choices.options.length) * 44 + 12}px))`,
         left: `clamp(8px, ${choices.point[0] - 82}px, calc(100% - 216px))`, width: 'min(208px, calc(100% - 16px))',
         maxHeight: 'min(180px, calc(100% - 24px))', overflow: 'auto', border: '1px solid #a68b60',
         borderRadius: 2, background: '#282219', boxShadow: '0 4px 16px #1c130eaa', color: '#fff0d4' }}>
         {choices.options.map((marker) => <button key={marker.id} type="button" onClick={() =>
-          view.current?.confirmSelection({ point: marker.point, markerId: marker.id })} style={{ minHeight: 44, padding: '4px 9px',
+          view.current?.confirmSelection({ point: marker.point, markerId: selectionId(marker) })} style={{ minHeight: 44, padding: '4px 9px',
           width: '100%', display: 'flex', alignItems: 'center', gap: 7, textAlign: 'left', background: 'transparent', border: 0,
           color: 'inherit', font: '700 12px Manrope, sans-serif', cursor: 'pointer' }}>
           <span aria-hidden="true" style={{ color: marker.color }}>{marker.side === 'enemy' ? '◆' : '●'}</span>

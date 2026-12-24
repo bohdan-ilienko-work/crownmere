@@ -1,12 +1,12 @@
 import { atlas, battleWindow, tacticalToWorld, waterCost, worldToTactical } from './atlas';
 import type { Point } from './atlas';
-import { add, direction, distance, scale, tangent } from './battle-navigation';
+import { add, direction, distance, dot, scale, subtract, tangent } from './battle-navigation';
 import { findNavalBattlePath, navalTerrain } from './naval-battle';
 import type { NavalBattleResult, NavalBattleSpec, NavalShipSpec } from './naval-battle';
 import {
   canBlockade, clearInvalidBlockades, FLEET_CONTACT_COST, fleetRetreat, navalContact, waterLineCost,
 } from './naval-navigation';
-import type { Blockade, Fleet, NavalPort, NavalRelationship, Ship } from './naval-navigation';
+import type { Blockade, Fleet, NavalPort, NavalRelationship, Ship, ShipKind } from './naval-navigation';
 
 export * from './naval-navigation';
 export * from './naval-battle';
@@ -27,6 +27,9 @@ export interface NavalEncounterOptions {
   defenderShield?: number | ((ship: Ship) => number);
   broadFormation?: boolean;
 }
+
+// Tactical half extents of hulls when the fleets form up facing the circle.
+const hullClearance: Record<ShipKind, Point> = { boat: [3, 5.5], swift: [3, 7.5], barge: [5, 6.5] };
 
 function placeShips(spec: NavalBattleSpec, fleet: Fleet, opponentSide: boolean, getShield: number | ((ship: Ship) => number) = 0,
   broadFormation = false): boolean {
@@ -53,10 +56,17 @@ function placeShips(spec: NavalBattleSpec, fleet: Fleet, opponentSide: boolean, 
       }
     }
     const shoalSpeed = fleet.faction === 6 ? 0.6 : 0.5;
+    const [halfWidth, halfLength] = hullClearance[ship.kind];
     let position: Point | undefined;
     for (const candidate of candidates) {
       if (candidate[0] < 0 || candidate[1] < 0 || candidate[0] > spec.size[0] || candidate[1] > spec.size[1]) continue;
-      if (spec.ships.some((placed) => distance(placed.position, candidate) < 6.1)) continue;
+      if (spec.ships.some((placed) => {
+        if (!broadFormation) return distance(placed.position, candidate) < 6.1;
+        const [width, length] = hullClearance[placed.kind];
+        const gap = subtract(candidate, placed.position);
+        return Math.abs(dot(gap, across)) < halfWidth + width + 0.75
+          && Math.abs(dot(gap, axis)) < halfLength + length + 0.75;
+      })) continue;
       const world = tacticalToWorld(candidate, spec.field);
       if (!Number.isFinite(waterCost(world))) continue;
       if (Number.isFinite(waterLineCost(world, fieldAnchor)) || findNavalBattlePath(spec, candidate, spec.meeting, terrain, shoalSpeed)) {

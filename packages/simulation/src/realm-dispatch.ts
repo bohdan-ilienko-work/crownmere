@@ -65,10 +65,10 @@ export function realmRecruitSources(state: RealmState, armyId: string) {
 }
 
 function dispatchMovementProblem(state: RealmState, army: RealmArmy): string | undefined {
-  if (army.held || army.embarkedOn) return 'Армия вне сухопутной карты.';
-  if (realmPassageLocked(state, army.id)) return 'Армия выполняет приказ об отходе.';
-  if (army.siegeCityId || state.cities.some((c) => c.id === army.cityId && c.siegeArmyId)) return 'Армия занята осадой.';
-  if (realmArmyInContact(state, army, true)) return 'Армия в контакте с противником.';
+  if (army.held || army.embarkedOn) return 'The army is outside the land map.';
+  if (realmPassageLocked(state, army.id)) return 'The army is carrying out a withdrawal order.';
+  if (army.siegeCityId || state.cities.some((c) => c.id === army.cityId && c.siegeArmyId)) return 'The army is busy conducting a siege.';
+  if (realmArmyInContact(state, army, true)) return 'The army is in contact with the enemy.';
 }
 
 export function rememberRealmDispatchRoute(state: RealmState, column: RealmArmy, target: RealmArmy) {
@@ -78,7 +78,7 @@ export function rememberRealmDispatchRoute(state: RealmState, column: RealmArmy,
 }
 
 export function dispatchTargetBlocked(state: RealmState, army: RealmArmy): string | undefined {
-  return dispatchMovementProblem(state, army) ?? (!realmArmyRoom(state, army) ? 'Нет места в армии.' : undefined);
+  return dispatchMovementProblem(state, army) ?? (!realmArmyRoom(state, army) ? 'The army has no room.' : undefined);
 }
 
 export function incomingCount(state: RealmState, armyId: string) {
@@ -105,28 +105,28 @@ export function realmTransferQuote(state: RealmState, sourceArmyId: string, unit
   const incoming = target ? Math.max(0, incomingCount(state, target.id) - (source?.dispatch?.destinationArmyId === target.id ? selected.size : 0)) : 0;
   const quote = { room, incoming };
   if (!source || !target || source === target || !realmArmyOnLand(source) || source.movement <= 0) {
-    return { ...quote, error: 'Выберите две доступные сухопутные армии.' };
+    return { ...quote, error: 'Select two available armies on land.' };
   }
   if (!selected.size || source.units.filter(({ id }) => selected.has(id)).length !== selected.size) {
-    return { ...quote, error: 'Выберите целые отряды для передачи.' };
+    return { ...quote, error: 'Select whole units to transfer.' };
   }
   const blocked = dispatchMovementProblem(state, source) ?? dispatchMovementProblem(state, target);
   if (blocked) return { ...quote, error: blocked };
-  if (selected.size + incoming > room) return { ...quote, error: 'Нет свободных мест с учётом уже отправленных отрядов.' };
+  if (selected.size + incoming > room) return { ...quote, error: 'All remaining slots are reserved for units already on their way.' };
   const trip = dispatchTravel(state, source.position, target);
-  if (!trip) return { ...quote, error: 'Нет разрешённого сухопутного пути к этой армии.' };
+  if (!trip) return { ...quote, error: 'There is no permitted route over land to this army.' };
   const current = realmFaction(state, source.faction)?.turns ?? 0;
   return { ...quote, ...trip, immediate: trip.turns === 0, arrivalTurn: current + trip.turns };
 }
 
 export function dispatchOrderError(state: RealmState, armyId: string, cityId: string, kind: LandUnitKind) {
   const army = state.armies.find((group) => group.id === armyId && group.faction === state.turn);
-  if (!army || army.dispatch || state.tutorial) return 'Выберите свою полевую армию.';
+  if (!army || army.dispatch || state.tutorial) return 'Select a field army you control.';
   const blocked = dispatchTargetBlocked(state, army);
   if (blocked) return blocked;
-  if (incomingCount(state, armyId) >= realmArmyRoom(state, army)) return 'Все свободные места уже заняты заказами.';
+  if (incomingCount(state, armyId) >= realmArmyRoom(state, army)) return 'All available slots are filled by orders.';
   const origin = realmRecruitKinds().includes(kind) ? nearestRecruitSources(state, army, [kind])[0]?.source : undefined;
-  if (origin?.city.id !== cityId) return 'Проверьте ближайший город и путь до армии.';
+  if (origin?.city.id !== cityId) return 'Check the nearest city and the route to the army.';
 }
 
 // A dispatched formation is a normal field army. It can be seen, intercepted,
@@ -139,7 +139,7 @@ export function dispatchTrainedUnit(state: RealmState, city: RealmCity, kind: La
   if (realmArmyOnLand(target) && joinedAt(state, gate, target) && !dispatchTargetBlocked(state, target)
     && !realmArmyInContact(state, target)) {
     target.units.push({ id: nextRealmId(state, 'unit'), kind, strength: 100 });
-    noteRealm(state, 'march', LAND_UNITS[kind].name + ' присоединились к армии у ворот.', target.faction, [target.faction]);
+    noteRealm(state, 'march', LAND_UNITS[kind].name + ' joined the army at the gates.', target.faction, [target.faction]);
     return true;
   }
   const position = nearestWorldPosition(gate, (point) => distance(gate, point) >= 1
@@ -151,7 +151,7 @@ export function dispatchTrainedUnit(state: RealmState, city: RealmCity, kind: La
     [{ id: nextRealmId(state, 'unit'), kind, strength: 100 }], null);
   column.dispatch = { cityId: city.id, destinationArmyId, departureTurn: realmFaction(state, target.faction)!.turns };
   rememberRealmDispatchRoute(state, column, target);
-  noteRealm(state, 'march', province(city.id).name + ' · ' + LAND_UNITS[kind].name + ' выступили на соединение.', target.faction, [target.faction]);
+  noteRealm(state, 'march', province(city.id).name + ' · ' + LAND_UNITS[kind].name + ' set out to join the army.', target.faction, [target.faction]);
   return true;
 }
 
@@ -168,9 +168,9 @@ function joinDispatchedArmy(state: RealmState, column: RealmArmy, target: RealmA
   target.units.push(...column.units);
   regroupRealmAgents(state, column, target);
   if (column.agentSabotageTurn !== undefined) target.agentSabotageTurn = Math.max(target.agentSabotageTurn ?? 0, column.agentSabotageTurn);
-  const description = cityId ? `Подкрепление из города «${province(cityId).name}»` : 'Переданные отряды';
+  const description = cityId ? `Reinforcements from ${province(cityId).name}` : 'Transferred units';
   removeRealmArmy(state, column);
-  noteRealm(state, 'march', `${description} · в армию прибыло отрядов — ${column.units.length}.`, target.faction, [target.faction]);
+  noteRealm(state, 'march', `${description} · ${column.units.length} units joined the army.`, target.faction, [target.faction]);
 }
 
 export function advanceRealmDispatches(state: RealmState, faction: number) {
@@ -181,13 +181,13 @@ export function advanceRealmDispatches(state: RealmState, faction: number) {
     const disconnected = target && realmArmyOnLand(target) && worldContinentAt(column.position)?.id !== worldContinentAt(target.position)?.id;
     if (!target || !realmArmyOnLand(column) || realmPassageLocked(state, column.id) || column.siegeCityId || column.cityId || !column.units.length || disconnected) {
       delete column.dispatch;
-      noteRealm(state, 'march', 'Место встречи потеряно. Подкрепление ждёт приказа на карте.', faction, [faction]);
+      noteRealm(state, 'march', 'The rendezvous was lost. Reinforcements await orders on the map.', faction, [faction]);
       continue;
     }
     if (destination.departureTurn >= turn) { column.movement = 0; continue; }
     if (column.retreated || realmArmyInContact(state, column)) {
       delete column.dispatch;
-      noteRealm(state, 'march', 'Отряды прервали марш при встрече с противником.', faction, [faction]);
+      noteRealm(state, 'march', 'Units halted their march after encountering an enemy.', faction, [faction]);
       continue;
     }
     if (!realmArmyOnLand(target) || realmArmyInContact(state, target)) continue;
@@ -216,7 +216,7 @@ export function advanceRealmDispatches(state: RealmState, faction: number) {
         destination.route = remainingRealmRoute(journey.route, route);
         if (plan.contact && route.cost + 0.000001 >= plan.route.cost) {
           delete column.dispatch;
-          noteRealm(state, 'march', 'Отряды прервали марш при встрече с противником.', faction, [faction]);
+          noteRealm(state, 'march', 'Units halted their march after encountering an enemy.', faction, [faction]);
         }
         continue;
       }

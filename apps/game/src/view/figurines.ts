@@ -33,6 +33,7 @@ export interface TrooperStyle {
   commander?: boolean;
   climbing?: boolean;
   closeCombat?: boolean;
+  shooting?: boolean;
   fallen?: boolean;
 }
 
@@ -204,19 +205,23 @@ function headgear(figure: Figure, style: TrooperStyle, livery: Livery) {
   }
 }
 
-function bow(figure: Figure, mounted: boolean, detailed: boolean) {
+function bow(figure: Figure, mounted: boolean, detailed: boolean, shooting: boolean) {
   const x = mounted ? 0.46 : 0.36;
   const { strut, triangle } = figure;
-  const top: Vertex = [x - 0.05, -0.31, 1.64];
-  const upper: Vertex = [x + 0.22, -0.361, 1.44];
-  const grip: Vertex = [x + 0.28, -0.405, 1.13];
-  const lower: Vertex = [x + 0.19, -0.36, 0.84];
-  const low: Vertex = [x - 0.06, -0.30, 0.64];
+  const top: Vertex = shooting ? [.41, -.59, 1.90] : [x - 0.05, -0.31, 1.64];
+  const upper: Vertex = shooting ? [.43, -.79, 1.71] : [x + 0.22, -0.361, 1.44];
+  const grip: Vertex = shooting ? [.37, -.92, 1.41] : [x + 0.28, -0.405, 1.13];
+  const lower: Vertex = shooting ? [.32, -.78, 1.12] : [x + 0.19, -0.36, 0.84];
+  const low: Vertex = shooting ? [.28, -.58, .92] : [x - 0.06, -0.30, 0.64];
   strut(top, upper, 0.020, 0.038, brass);
   strut(upper, grip, 0.039, 0.055, '#AD7744');
   strut(grip, lower, 0.055, 0.036, '#AD7744');
   strut(lower, low, 0.036, 0.018, brass);
-  if (detailed) triangle(top, low, [x - 0.03, -0.31, 1.13], linen);
+  if (shooting) {
+    const string: Vertex = [.04, -.32, 1.44];
+    strut(top, string, .014, .014, linen);
+    strut(string, low, .014, .014, linen);
+  } else if (detailed) triangle(top, low, [x - 0.03, -0.31, 1.13], linen);
 }
 
 function slungBow({ strut, triangle }: Figure, detailed: boolean) {
@@ -271,14 +276,16 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
   const heavy = kind === 'H' || commander;
   const archer = kind === 'B' || kind === 'RB';
   const drawnBlade = archer && style.closeCombat;
+  const shooting = archer && !!style.shooting && !drawnBlade && !style.climbing;
   const spear = kind === 'P' || kind === 'RS';
   const militia = kind === 'M';
   const engineer = kind === 'ENG';
   const climbing = style.climbing && !mounted;
+  const groundGait = !climbing && !mounted && !style.fallen && size === 1 && base === 0 && center[0] === 0 && center[1] === 0;
   const shoulder = heavy ? 0.35 : archer ? 0.245 : 0.279;
   const facets = detailed ? 6 : 4;
   if (!mounted) {
-    const boots = detailed || climbing || style.fallen ? [-0.144, 0.144] : [0];
+    const boots = detailed || climbing || style.fallen || groundGait ? [-0.144, 0.144] : [0];
     for (const x of boots) {
       if (climbing) {
         const raised = x > 0;
@@ -288,9 +295,13 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
         strut(knee, foot, 0.078, 0.065, livery.dark);
         box([x, foot[1] - 0.08], 0.17, 0.28, foot[2] - 0.075, foot[2] + 0.09, hide);
       } else {
-        box([x, x * 0.42 - 0.035], detailed || style.fallen ? 0.17 : 0.36, 0.33, 0.055, 0.29, hide);
-        if (detailed || style.fallen) strut([x, -x * 0.32 - 0.045, 0.20], [x * 0.81, 0.04, 0.58], 0.082, 0.102, livery.dark);
-        if (detailed && heavy) box([x, -x * 0.32 - 0.124], 0.148, 0.055, 0.25, 0.48, '#9C8C70');
+        const drawBoot = () => {
+          box([x, x * 0.42 - 0.035], x ? 0.17 : 0.36, 0.33, 0.055, groundGait && !detailed ? 0.40 : 0.29, hide);
+          if (detailed || style.fallen) strut([x, -x * 0.32 - 0.045, 0.20], [x * 0.81, 0.04, 0.58], 0.082, 0.102, livery.dark);
+          if (detailed && heavy) box([x, -x * 0.32 - 0.124], 0.148, 0.055, 0.25, 0.48, '#9C8C70');
+        };
+        if (groundGait) surface.gaitLeg(Math.sign(x), detailed ? 0.58 : 0.40, 0.20, false, drawBoot);
+        else drawBoot();
       }
     }
   }
@@ -327,13 +338,18 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
     let hand: Vertex = climbing ? [side * 0.43, -0.53, side > 0 ? 1.34 : 1.65]
       : [side * (spear ? 0.354 : 0.4), -0.27, spear && side === 1 ? 0.82 : 0.80];
     if (drawnBlade && side === 1) hand = bladeHand;
+    if (shooting) hand = side > 0 ? [.37, -.90, 1.41] : [.04, -.32, 1.44];
     const arm: Vertex = [side * shoulder, 0.008, 1.034];
-    if (climbing) {
+    if (shooting) {
+      const elbow: Vertex = side > 0 ? [.34, -.42, 1.25] : [-.36, .04, 1.34];
+      strut(arm, elbow, .085, .071, livery.coat);
+      strut(elbow, hand, .071, .052, livery.coat);
+    } else if (climbing) {
       const elbow: Vertex = [side * 0.45, -0.27, (hand[2] + arm[2]) * 0.5 - 0.075];
       strut(arm, elbow, 0.092, 0.071, livery.coat);
       strut(elbow, hand, 0.071, 0.057, livery.coat);
     } else strut(arm, hand, heavy ? 0.102 : 0.078, 0.057, livery.coat);
-    if (detailed || heavy || climbing || drawnBlade) {
+    if (detailed || heavy || climbing || drawnBlade || shooting) {
       tower([side * (shoulder - 0.015), 0.03], 1.00, 1.123, heavy ? 0.167 : 0.097, heavy ? 0.093 : 0.071,
         heavy ? brass : livery.accent, 4);
       box([hand[0], hand[1] - 0.015], 0.115, 0.115, hand[2] - 0.025, hand[2] + 0.098, livery.skin);
@@ -362,7 +378,7 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
   } else if (archer) {
     strut([0.34, 0.28, 0.74], [0.226, 0.28, 1.45], 0.075, 0.094, hide);
     if (detailed) for (const x of [0.18, 0.26, 0.32]) strut([x, 0.285, 1.40], [x - 0.006, 0.261, 1.58], 0.019, 0.02, linen);
-    bow(figure, mounted, detailed);
+    bow(figure, mounted, detailed, shooting);
   } else if (engineer) {
     box([0, 0.285], 0.45, 0.21, 0.67, 1.09, '#866344');
     strut([0.366, -0.286, 0.55], [0.456, -0.296, 1.33], 0.045, 0.037, '#AA7C4C');
@@ -391,9 +407,9 @@ export function drawTrooper(surface: Surface, style: TrooperStyle, center: Point
   }
 }
 
-export function drawMountedTrooper(surface: Surface, style: TrooperStyle) {
+function drawCavalryAnimal(surface: Surface, style: Pick<TrooperStyle, 'faction' | 'detailed'>, loose: boolean) {
   const livery = factionLivery(style.faction);
-  const { triangle, quad, tower, strut } = atFigure(surface, [0, 0], 1, 0);
+  const { triangle, quad, box, tower, strut } = atFigure(surface, [0, 0], 1, 0);
   const high = '#817251';
   const shell = '#51513D';
   const mid = '#635A42';
@@ -403,21 +419,38 @@ export function drawMountedTrooper(surface: Surface, style: TrooperStyle) {
     quad(crest, [side * 0.50, 0.36, 0.52], [side * 0.32, 0.83, 0.46], [0, 0.82, 0.72], side > 0 ? mid : shell);
     quad([side * 0.22, -0.48, 0.64], [side * 0.465, -0.38, 0.51], [side * 0.50, 0.28, 0.54], [side * 0.24, 0.26, 0.755], livery.coat);
     if (style.detailed) strut([side * 0.42, -0.31, 0.58], [side * 0.465, 0.38, 0.55], 0.035, 0.043, brass);
-    for (const y of [-0.38, 0.075, 0.50]) {
+    for (const [rank, y] of [-0.38, 0.075, 0.50].entries()) {
       const knee: Vertex = [side * 0.65, y - 0.05, 0.35];
       const shoulder: Vertex = [side * 0.335, y, 0.53];
       const foot: Vertex = [side * 0.69, y + 0.10, 0.06];
-      if (style.detailed) {
-        strut(shoulder, knee, 0.064, 0.042, mid);
-        strut(knee, foot, 0.050, 0.038, shell);
-      } else {
-        quad(shoulder, [side * 0.43, y + 0.09, 0.51], [side * 0.65, y + 0.04, 0.33], knee, mid);
-        quad(knee, [side * 0.65, y + 0.04, 0.33], [side * 0.69, y + 0.15, 0.05], foot, shell);
-      }
+      const leg = () => {
+        if (style.detailed) {
+          strut(shoulder, knee, 0.064, 0.042, mid);
+          strut(knee, foot, 0.050, 0.038, shell);
+        } else {
+          quad(shoulder, [side * 0.43, y + 0.09, 0.51], [side * 0.65, y + 0.04, 0.33], knee, mid);
+          quad(knee, [side * 0.65, y + 0.04, 0.33], [side * 0.69, y + 0.15, 0.05], foot, shell);
+        }
+      };
+      if (loose) leg();
+      else surface.gaitLeg(rank % 2 ? -side : side, 0.51, 0.12, true, leg);
     }
     triangle([side * 0.09, -0.71, 0.5], [side * 0.24, -0.74, 0.5], [side * 0.16, -1.04, 0.72], brass);
   }
   tower([0, -0.52], 0.34, 0.69, 0.29, 0.239, shell, style.detailed ? 6 : 4);
   tower([0, -0.57], 0.661, 0.729, 0.238, 0.214, brass, 4);
+  if (loose) {
+    box([0, .13], .52, .48, .77, .87, hide);
+    box([0, -.10], .38, .11, .83, .91, '#77543A');
+    box([0, .35], .44, .12, .83, .94, '#77543A');
+  }
+}
+
+export function drawLooseMount(surface: Surface, faction: number) {
+  drawCavalryAnimal(surface, { faction, detailed: false }, true);
+}
+
+export function drawMountedTrooper(surface: Surface, style: TrooperStyle) {
+  drawCavalryAnimal(surface, style, false);
   drawTrooper(surface, style, [0, 0.086], 0.80, 0.49, true);
 }

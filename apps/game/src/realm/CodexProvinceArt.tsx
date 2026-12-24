@@ -211,7 +211,7 @@ function drawMap(ctx: CanvasRenderingContext2D, province: Province, width: numbe
   ctx.fillStyle = "#f3db9f";
   ctx.textAlign = "center";
   ctx.font = "700 9px Manrope, sans-serif";
-  ctx.fillText("С", northX, 20);
+  ctx.fillText("N", northX, 20);
   ctx.beginPath();
   ctx.moveTo(northX, 22);
   ctx.lineTo(northX + 3, 28);
@@ -242,5 +242,5 @@ export function CodexProvinceArt({ province }: { province: Province }) {
     return () => observer.disconnect();
   }, [province]);
   return <canvas ref={canvas} className="codex-province-map" width={480} height={210} role="img"
-    aria-label={`Карта провинции «${province.name}»`} />;
+    aria-label={`Map of ${province.name}`} />;
 }

@@ -237,7 +237,7 @@ export function observeRealmDiplomaticLeads(state: RealmState, previousSequence:
       if (observer.leads.some((lead) => lead.id === id)) continue;
       observer.leads = observer.leads.filter((lead) => lead.cityId !== meeting.cityId || !includesPair(lead.parties, ...meeting.parties));
       observer.leads.push({ id, cityId: meeting.cityId, parties: meeting.parties, observedRound: round, throughRound: meeting.throughRound, meeting });
-      noteRealm(state, 'event', `Слух о дипломатических переговорах · ${townNames.get(meeting.cityId) ?? meeting.cityId}.`,
+      noteRealm(state, 'event', `Rumor of diplomatic talks · ${townNames.get(meeting.cityId) ?? meeting.cityId}.`,
         network.faction, [network.faction], undefined, { provinceId: meeting.cityId });
     }
   }

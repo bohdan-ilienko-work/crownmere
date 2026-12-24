@@ -1,32 +1,33 @@
 import { atlas } from './atlas';
 import type { Point } from './atlas';
+import type { BattleWeather } from './battle-weather';
 import type { RealmCity, RealmState } from './realm-model';
 
 export type CityWeather = 'drought' | 'rain' | 'illness' | 'storm' | 'fog' | 'frost' | 'flood' | 'tailwind';
 
 export const cityWeatherNames: Record<CityWeather, string> = {
-  drought: 'Засуха', rain: 'Благодатные дожди', illness: 'Болезнь', storm: 'Шторм',
-  fog: 'Густой туман', frost: 'Заморозки', flood: 'Паводок', tailwind: 'Попутный ветер',
+  drought: 'Drought', rain: 'Bountiful Rains', illness: 'Illness', storm: 'Storm',
+  fog: 'Dense Fog', frost: 'Frosts', flood: 'Flood', tailwind: 'Tailwind',
 };
 
 export const cityWeatherDescriptions: Record<CityWeather, string> = {
-  drought: 'Снижает урожай. Орошение смягчает потери.',
-  rain: 'Поднимает урожай и ускоряет рост города.',
-  illness: 'Замедляет рост, ослабляет охрану и мешает её восстановлению.',
-  storm: 'Повреждает причал. Дождь приносит дополнительный урожай.',
-  fog: 'Города и отряды в зоне тумана видят примерно на треть меньше.',
-  frost: 'Город расходует на 2 еды больше за ход и получает на 4 пункта роста меньше.',
-  flood: 'Дороги через провинцию закрыты для обозов. Город получает на 8%, 14% или 22% меньше налогового дохода в зависимости от силы паводка.',
-  tailwind: 'Действующие морские рейсы дают на 20% больше золота.',
+  drought: 'Reduces harvests. Irrigation mitigates losses.',
+  rain: 'Increases harvests and speeds city growth.',
+  illness: 'Slows growth, weakens the guard and hinders its recovery.',
+  storm: 'Damages the pier. Rain brings an additional harvest.',
+  fog: 'Cities and units in fog have roughly one-third less visibility.',
+  frost: 'The city consumes 2 more food and gains 4 fewer growth points per turn.',
+  flood: 'Roads through the province are closed to caravans. Tax revenue falls by 8%, 14% or 22%, depending on flood severity.',
+  tailwind: 'Active sea voyages yield 20% more gold.',
 };
 
 export const provinceWeatherRules = { fogSightFactor: 0.67, fogHarborRadius: 38, frostFood: 2, frostGrowth: -4,
   tailwindTradeFactor: 1.2 } as const;
 
 export const provinceFloodSeverities = [
-  { title: 'Умеренный', percent: 8 },
-  { title: 'Сильный', percent: 14 },
-  { title: 'Тяжёлый', percent: 22 },
+  { title: 'Moderate', percent: 8 },
+  { title: 'Strong', percent: 14 },
+  { title: 'Severe', percent: 22 },
 ] as const;
 type FloodSeverity = typeof provinceFloodSeverities[number];
 
@@ -181,6 +182,45 @@ export function realmProvinceWeatherKind(state: RealmState, city: Pick<RealmCity
   return currentWeather(state, city)?.kind;
 }
 
+const battlefieldFront: Partial<Record<CityWeather, BattleWeather>> = {
+  drought: 'drought', rain: 'rain', storm: 'storm', fog: 'mist', frost: 'frost', flood: 'rain', tailwind: 'clear',
+};
+
+/** Freeze the local conditions at contact so changing sides, replaying or autoresolving cannot reroll them. */
+export function realmBattleWeather(state: RealmState, point: Point, provinceId?: string): BattleWeather {
+  if (state.tutorial) return 'clear';
+  // Outside a province, battles close to a harbour share the port's weather.
+  if (!provinceId) {
+    let nearest: number = provinceWeatherRules.fogHarborRadius;
+    for (const { id, dock } of atlas.provinces) {
+      if (!dock) continue;
+      const gap = Math.hypot(dock[0] - point[0], dock[1] - point[1]);
+      if (gap <= nearest) {
+        nearest = gap;
+        provinceId = id;
+      }
+    }
+  }
+  const city = state.cities.find(({ id }) => id === provinceId);
+  const event = city && realmProvinceWeatherKind(state, city);
+  const front = event && battlefieldFront[event];
+  if (front) return front;
+  if (state.round < climateBegins) return 'clear';
+
+  // A brief shower or snowfall need not cause a province-wide event. Use one draw per
+  // province (or patch of open sea) and round, independent of the order of encounters.
+  const region = provinceId ? provinceNumber(provinceId) : 1000 + Math.floor(point[0] / 64) + 32 * Math.floor(point[1] / 64);
+  const seed = state.eventSeed ?? state.campaignStart?.seed ?? 9031;
+  const sample = localRandom(seed ^ Math.imul(region, 691) ^ Math.imul(state.round, 0x846ca68b))();
+  const latitude = (places.get(provinceId ?? '')?.gate[1] ?? point[1]) / atlas.coordinates.dimensions[1];
+  if (sample < 0.6) return 'clear';
+  if (sample < 0.72) return 'rain';
+  if (sample < 0.81) return 'mist';
+  if (sample < 0.86) return 'storm';
+  if (latitude > 0.6) return provinceId ? 'drought' : 'clear';
+  return sample < 0.91 ? 'frost' : 'snow';
+}
+
 export function realmProvinceFloodTaxLoss(state: RealmState, city: Pick<RealmCity, 'id' | 'development'>, taxIncome: number): number {
   const flood = currentWeather(state, city)?.flood;
   return flood ? Math.round(taxIncome * flood.percent / 100) : 0;
@@ -191,7 +231,7 @@ export function realmProvinceWeatherStatus(state: RealmState, cityId: string): R
   const term = city && currentWeather(state, city);
   if (!term) return;
   const description = term.flood
-    ? `${term.flood.title} паводок. Налоговый доход города снижается на ${term.flood.percent}% за раунд. Дороги через провинцию закрыты для обозов.`
+    ? `${term.flood.title} flood. City tax revenue falls by ${term.flood.percent}% per round. Roads through the province are closed to caravans.`
     : cityWeatherDescriptions[term.kind];
   return { ...term, cityId, title: cityWeatherNames[term.kind], description,
     duration: term.throughRound - term.startsRound + 1, remaining: term.throughRound - state.round + 1 };

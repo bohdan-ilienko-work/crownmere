@@ -58,6 +58,44 @@ it('adds morale pressure while fighting outnumbered even if only one nearby enem
   expect(legacy.units[0]).toMatchObject({ strength: 89, morale: 51 });
 });
 
+it('keeps a fresh formation in the fight through overlapping long-range fire', () => {
+  const spec = field([
+    { id: 'line', side: 'attacker', kind: 'L', strength: 100, position: [85, 70] },
+    ...[54, 64, 76, 86].map((y): BattleUnitSpec => ({ id: `bow-${y}`, side: 'defender', kind: 'B', strength: 100, position: [135, y] })),
+  ]);
+  const original = createBattle(spec);
+  const paced = createBattle({ ...spec, rangedRules: 'falloff' });
+  advance(original, 120);
+  advance(paced, 120);
+  expect(original.units[0].routed).toBe(true);
+  expect(paced.units[0].routed).toBeUndefined();
+  expect(paced.units[0].strength).toBeGreaterThan(60);
+  expect(paced.units[0].strength).toBeLessThan(100);
+  expect(paced.units[0].morale).toBeGreaterThan(50);
+});
+
+it('still routs a depleted line under sustained close arrows and records the actual shots in a replay', () => {
+  const spec: BattleSpec = { ...field([
+    { id: 'line', side: 'attacker', kind: 'L', strength: 54, morale: 38, position: [85, 70] },
+    { id: 'reserve', side: 'attacker', kind: 'P', strength: 100, position: [64, 70] },
+    ...[62, 70, 78].map((y): BattleUnitSpec => ({ id: `bow-${y}`, side: 'defender', kind: 'B', strength: 100, position: [109, y] })),
+  ]), rangedRules: 'falloff' };
+  const opening = createBattle(spec);
+  const battle = createBattle(spec);
+  advance(battle, 160);
+  expect(battle.units[0].routed).toBe(true);
+  expect(battle.units[0].strength).toBeGreaterThan(0);
+  expect(battle.logs).toContainEqual({ type: 'ranged-shot', tick: 40, unitId: 'bow-70', targetId: 'line', projectile: 'arrow',
+    from: [109, 70], to: [85, 70], fromElevation: 1.1, toElevation: 1 });
+  expect(battle.logs.find(({ type }) => type === 'morale-shock')).toMatchObject({ unitId: 'reserve', loss: 3 });
+
+  withdrawBattleSide(battle, 'attacker');
+  const replay = createBattleReplay({ kind: 'land', state: opening }, { kind: 'land', state: battle })!;
+  while (replay.status === 'running') stepBattleReplay(replay);
+  expect(replay.status).toBe('complete');
+  expect(replay.state).toEqual(battle);
+});
+
 it('shocks only nearby visible witnesses behind a beaten squad and does not cascade', () => {
   const terrain: BattleTerrain = {
     costAt: () => 1,
@@ -87,7 +125,7 @@ it('shocks only nearby visible witnesses behind a beaten squad and does not casc
 it('shows a larger commander shock to nearby allies in any direction and replays the rout', () => {
   const spec = field([
     { id: 'escort', side: 'attacker', kind: 'R', strength: 100, morale: 19, position: [90, 60],
-      commander: { id: 'hero', name: 'Командир' } },
+      commander: { id: 'hero', name: 'Commander' } },
     { id: 'front-witness', side: 'attacker', kind: 'P', strength: 100, morale: 60, position: [101, 86] },
     { id: 'distant', side: 'attacker', kind: 'P', strength: 100, morale: 60, position: [120, 107] },
     { id: 'enemy', side: 'defender', kind: 'P', strength: 100, position: [96, 60] },
@@ -114,7 +152,7 @@ it('combines simultaneous witnessed defeats into one capped shock', () => {
   const battle = createBattle(field([
     { id: 'screen', side: 'attacker', kind: 'L', strength: 5, position: [100, 54] },
     { id: 'escort', side: 'attacker', kind: 'R', strength: 100, morale: 19, position: [100, 80],
-      commander: { id: 'hero', name: 'Командир' } },
+      commander: { id: 'hero', name: 'Commander' } },
     { id: 'witness', side: 'attacker', kind: 'P', strength: 100, morale: 60, position: [80, 67] },
     { id: 'north-enemy', side: 'defender', kind: 'H', strength: 100, position: [108, 54] },
     { id: 'south-enemy', side: 'defender', kind: 'P', strength: 100, position: [108, 80] },
@@ -130,7 +168,7 @@ it('combines simultaneous witnessed defeats into one capped shock', () => {
 
 it('does not hold the field with a lone tactical bodyguard', () => {
   const battle = createBattle(field([
-    { id: 'escort', side: 'attacker', kind: 'R', strength: 100, position: [30, 60], commander: { id: 'hero', name: 'Командир' } },
+    { id: 'escort', side: 'attacker', kind: 'R', strength: 100, position: [30, 60], commander: { id: 'hero', name: 'Commander' } },
     { id: 'enemy', side: 'defender', kind: 'P', strength: 100, position: [96, 60] },
   ]));
   advance(battle, 1);
@@ -145,7 +183,7 @@ it('pairs the assigned generals with tactical escorts while committing only real
   const pending = prepareRealmLandBattle(realm, 'landing', attacker, 'field', defender)!;
   const escort = pending.battle.units.find(({ side, commander }) => side === 'attacker' && commander)!;
   expect(pending.battle).toMatchObject({ moraleRules: 'witness' });
-  expect(escort).toMatchObject({ kind: 'R', commander: { id: attacker.commanderId, name: 'Гулка' } });
+  expect(escort).toMatchObject({ kind: 'R', commander: { id: attacker.commanderId, name: 'Gulka' } });
   expect(pending.battle.units.filter(({ commander }) => commander)).toHaveLength(2);
   expect(pending.battle.units.filter(({ commander, side }) => !commander && side === 'attacker').map(({ id }) => id))
     .toEqual(attacker.units.map(({ id }) => id));

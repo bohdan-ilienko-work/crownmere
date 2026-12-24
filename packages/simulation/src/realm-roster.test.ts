@@ -8,9 +8,9 @@ import { realmCityKind, realmCityYield } from './realm-model';
 import type { RealmAction, RealmState } from './realm-model';
 
 const chartered = [
-  [7, 'P28', 'Шорох', 'Осок'],
-  [8, 'P48', 'Долгоклюв', 'Отмель'],
-  [9, 'P25', 'Речегон', 'Волнорез'],
+  [7, 'P28', 'Rustle', 'Sedge'],
+  [8, 'P48', 'Longbill', 'Shoal'],
+  [9, 'P25', 'Riverchaser', 'Wavecutter'],
 ] as const;
 const olderRoster = [1, 2, 3, 4, 5, 6];
 

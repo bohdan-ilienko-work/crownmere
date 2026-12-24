@@ -38,8 +38,8 @@ it('takes the quoted price on signature and delivers once per buyer turn, includ
   signed.cities.find(({ id }) => id === 'P01')!.development!.marketLevel = 3;
   for (let i = 0; i < 10 && signed.tradeContracts![0].status !== 'completed'; i++) signed = act(signed, { type: 'end-turn' });
   expect(signed.tradeContracts![0]).toMatchObject({ amount, payment: contract.payment, shipping: contract.shipping, delivered: 3, status: 'completed' });
-  expect(signed.log.filter(({ text }) => text.includes('поставка')).map(({ text }) => text)).toEqual([
-    expect.stringContaining('поставка 1 из 3'), expect.stringContaining('поставка 2 из 3'), expect.stringContaining('поставка 3 из 3'),
+  expect(signed.log.filter(({ text }) => text.includes(' · Delivery ')).map(({ text }) => text)).toEqual([
+    expect.stringContaining('Delivery 1 of 3'), expect.stringContaining('Delivery 2 of 3'), expect.stringContaining('Delivery 3 of 3'),
   ]);
   expect(realmPortContractUsage(signed, 'P17')).toEqual({ active: 0, capacity: 2 });
 });
@@ -52,11 +52,11 @@ it('reserves independent contract berths in both ports and keeps the separate sp
   state = act(act(state, buy), { ...buy, commodity: 'iron', deliveries: 5 });
   expect(realmPortContractUsage(state, 'P01')).toEqual({ active: 2, capacity: 6 });
   expect(realmPortContractUsage(state, 'P17')).toEqual({ active: 2, capacity: 2 });
-  expect(actRealm(state, buy).error).toContain('портах партнёра заняты');
+  expect(actRealm(state, buy).error).toContain('ports are in use');
   state = act(state, { type: 'trade-commodity', cityId: 'P01', partnerId: 5, commodity: 'food', direction: 'buy' });
   partner().development!.portLevel = 2;
   home().development!.portLevel = 1;
-  expect(actRealm(state, buy).error).toContain('в вашем порту заняты');
+  expect(actRealm(state, buy).error).toContain('your port are in use');
   home().development!.portLevel = 3;
   state = act(state, { ...buy, commodity: 'stone', deliveries: 10 });
   expect(realmPortContractUsage(state, 'P17')).toEqual({ active: 3, capacity: 4 });
@@ -73,14 +73,14 @@ it('pauses for blockade, lack of goods or money and resumes without catch-up cha
   const wallet = buyer.gold;
   const attempt = () => { buyer.turns++; return advanceRealmTradeContracts(state, buyer.id); };
   state.blockades.push({ portId: 'P17', fleetId: state.fleets[0].id });
-  expect(attempt()[0].contract).toMatchObject({ status: 'paused', delivered: 1, reason: 'Один из портов блокирован.' });
+  expect(attempt()[0].contract).toMatchObject({ status: 'paused', delivered: 1, reason: 'One of the ports is blockaded.' });
   expect(buyer.gold).toBe(wallet);
   state.blockades = [];
   supplier.stock!.timber = 0;
-  expect(attempt()[0].contract.reason).toBe('У поставщика мало товара.');
+  expect(attempt()[0].contract.reason).toBe('The supplier lacks stock.');
   supplier.stock!.timber = 100;
   buyer.gold = 0;
-  expect(attempt()[0].contract.reason).toBe('Покупателю не хватает золота.');
+  expect(attempt()[0].contract.reason).toBe('The buyer lacks gold.');
   buyer.gold = wallet;
   expect(attempt()[0].contract).toMatchObject({ status: 'active', delivered: 2 });
   expect(buyer.gold).toBe(wallet - contract.payment - contract.shipping);
@@ -90,10 +90,10 @@ it('pauses for blockade, lack of goods or money and resumes without catch-up cha
 it('breaks contracts when war starts or a signed port is lost', () => {
   const state = act(fixture(), buy);
   const war = act(state, { type: 'war', target: 5 });
-  expect(war.tradeContracts![0]).toMatchObject({ delivered: 1, status: 'terminated', reason: 'Партнёры вступили в войну.' });
+  expect(war.tradeContracts![0]).toMatchObject({ delivered: 1, status: 'terminated', reason: 'The trade partners went to war.' });
   expect(realmPortContractUsage(war, 'P01').active).toBe(0);
   state.cities.find(({ id }) => id === 'P17')!.owner = null;
-  expect(advanceRealmTradeContracts(state, 1)[0].contract).toMatchObject({ status: 'terminated', reason: 'Один из портов утрачен.' });
+  expect(advanceRealmTradeContracts(state, 1)[0].contract).toMatchObject({ status: 'terminated', reason: 'One of the ports was lost.' });
   expect(realmPortContractUsage(state, 'P01').active).toBe(0);
 });
 
@@ -120,11 +120,11 @@ it('accepts distinct spot partners up to port capacity and keeps that usage acro
   for (const id of [2, 4, 5]) getDiplomaticPair(state.diplomacy, 1, id)!.treaties.push({ kind: 'trade', signedRound: state.round });
   const order = { type: 'trade-commodity', cityId: 'P01', direction: 'buy', commodity: 'food' } as const;
   state = act(state, { ...order, partnerId: 5 });
-  expect(actRealm(state, { ...order, partnerId: 5 }).error).toContain('уже провёл обмен');
+  expect(actRealm(state, { ...order, partnerId: 5 }).error).toContain('already traded');
   state = act(state, { ...order, partnerId: 2 });
   state = JSON.parse(JSON.stringify(state)) as RealmState;
   expect(realmPortSpotUsage(state, 'P01')).toEqual({ active: 2, capacity: 2 });
-  expect(actRealm(state, { ...order, partnerId: 4 }).error).toContain('места для разовых обменов');
+  expect(actRealm(state, { ...order, partnerId: 4 }).error).toContain('slots for one-off trades');
   state.cities.find(({ id }) => id === 'P01')!.development!.portLevel = 2;
   state = act(state, { ...order, partnerId: 4 });
   expect(realmPortSpotUsage(state, 'P01')).toEqual({ active: 3, capacity: 4 });

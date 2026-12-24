@@ -1,7 +1,9 @@
+import { navalWeatherModifiers, navalWeatherRange, type BattleWeather } from './battle-weather';
 import { findTerrainRoute, tacticalToWorld, waterCost } from './atlas';
 import type { BattleWindow, Point } from './atlas';
 import { BATTLE_TICK_MS, PACED_BATTLE_TICKS } from './battle';
-import type { BattleSide } from './battle';
+import type { BattleAITemperament, BattleSide } from './battle';
+import { planNavalOrders } from './naval-ai';
 import { add, compareBattleIds, direction, distance, scale, subtract, tangent } from './battle-navigation';
 import { battleLineDeploymentZone, deploymentZoneFits } from './battle-deployment';
 import { footprintFits, footprintLineFits, nearbyBattlePoints } from './battle-placement';
@@ -24,6 +26,7 @@ export interface NavalShipSpec extends Ship {
 }
 
 export interface NavalBattleSpec {
+  weather?: BattleWeather;
   id: string;
   field: BattleWindow;
   meeting: Point;
@@ -31,6 +34,7 @@ export interface NavalBattleSpec {
   size: Point;
   ships: NavalShipSpec[];
   tacticalRules?: 'paced';
+  aiTemperaments?: Partial<Record<BattleSide, BattleAITemperament>>;
 }
 
 export function navalBattleDurationTicks(spec: NavalBattleSpec): number {
@@ -49,6 +53,8 @@ export interface NavalBattleShip extends NavalShipSpec {
   shield: number;
   destination: Point | null;
   path: Point[];
+  shipsSunk?: number;
+  conditionLost?: number;
 }
 
 export type NavalEndReason = 'destroyed' | 'mutual-destruction' | 'circle' | 'timeout' | 'withdrawal';
@@ -59,6 +65,13 @@ export interface NavalBattleResult {
   reason: NavalEndReason;
   tick: number;
   ships: Record<string, number>;
+  shipStats?: Record<string, NavalShipStatistics>;
+}
+
+export interface NavalShipStatistics {
+  shipsSunk: number;
+  conditionLost: number;
+  sunk: boolean;
 }
 
 export type NavalBattleEvent =
@@ -83,6 +96,8 @@ export interface NavalBattleState {
   pending: NavalPendingOrder[];
   logs: NavalBattleEvent[];
   result: NavalBattleResult | null;
+  /** Present when this battle has recorded attribution from its opening. */
+  trackCombatStats?: true;
 }
 
 const HOLD: NavalOrder = { type: 'hold' };
@@ -99,6 +114,10 @@ function radiusContains(center: Point, radius: number, position: Point): boolean
 function availableWater(spec: NavalBattleSpec, point: Point, terrain: NavalTerrain): boolean {
   return point[0] >= 0 && point[0] <= spec.size[0] && point[1] >= 0 && point[1] <= spec.size[1]
     && Number.isFinite(terrain.costAt(point));
+}
+
+function sailingPace(spec: NavalBattleSpec): number {
+  return spec.tacticalRules === 'paced' ? 0.72 : 1;
 }
 
 function sailRate(cost: number, shoalSpeed: number): number {
@@ -142,7 +161,7 @@ function setupShips(spec: NavalBattleSpec): NavalBattleShip[] {
 export function createNavalBattle(spec: NavalBattleSpec): NavalBattleState {
   const state: NavalBattleState = {
     id: spec.id, spec, tick: 0, ships: setupShips(spec), holdTicks: { attacker: 0, defender: 0 },
-    weight: { attacker: 0, defender: 0 }, pending: [], logs: [], result: null,
+    weight: { attacker: 0, defender: 0 }, pending: [], logs: [], result: null, trackCombatStats: true,
   };
   updateWeight(state);
   return state;
@@ -185,7 +204,7 @@ export function resetNavalDeployment(state: NavalBattleState): void {
 }
 
 function inContest(state: NavalBattleState, ship: NavalBattleShip, enemy: NavalBattleShip, terrain: NavalTerrain): boolean {
-  return enemy.condition > 0 && radiusContains(ship.position, NAVAL_CONTEST_RADIUS, enemy.position)
+  return enemy.condition > 0 && radiusContains(ship.position, NAVAL_CONTEST_RADIUS * navalWeatherRange(state.spec.weather), enemy.position)
     && directWater(state.spec, ship.position, enemy.position, terrain);
 }
 
@@ -327,12 +346,16 @@ function progressShip(state: NavalBattleState, ship: NavalBattleShip, terrain: N
       ship.path = resumed.path;
     }
   }
-  const pace = state.spec.tacticalRules === 'paced' ? 0.72 : 1;
-  let budget = NAVAL_SHIPS[ship.kind].speed * pace / TICKS_PER_SECOND;
+  const speed = NAVAL_SHIPS[ship.kind].speed * navalWeatherModifiers(state.spec.weather, ship.kind).speed;
+  let budget = speed * sailingPace(state.spec) / TICKS_PER_SECOND;
   while (ship.path.length && budget > EPSILON) {
     const waypoint = ship.path[0];
     const remaining = distance(ship.position, waypoint);
-    if (remaining <= EPSILON) {
+    // A passing hull can push us beyond a bend and then block the old
+    // waypoint. Rejoin the next leg only if we can sail it in open water.
+    if (remaining <= EPSILON || (ship.path.length > 1 && remaining < SHIP_RADIUS
+      && state.ships.some(other => other !== ship && other.condition > 0 && distance(other.position, waypoint) < 2 * SHIP_RADIUS)
+      && directWater(state.spec, ship.position, ship.path[1], terrain))) {
       ship.path.shift();
       continue;
     }
@@ -362,15 +385,29 @@ function progressShip(state: NavalBattleState, ship: NavalBattleShip, terrain: N
 }
 
 function exchangePressure(state: NavalBattleState, terrain: NavalTerrain): void {
-  const impacts = new Map<NavalBattleShip, number>();
+  const impacts = new Map<NavalBattleShip, { pressure: number; strongest: NavalBattleShip }>();
   for (const ship of state.ships) {
     if (ship.condition <= 0) continue;
     const target = nearestRival(state, ship, terrain);
-    if (target) impacts.set(target, (impacts.get(target) ?? 0) + NAVAL_SHIPS[ship.kind].pressure);
+    if (!target) continue;
+    const pressure = NAVAL_SHIPS[ship.kind].pressure;
+    const impact = impacts.get(target);
+    if (!impact) impacts.set(target, { pressure, strongest: ship });
+    else {
+      impact.pressure += pressure;
+      const strongest = NAVAL_SHIPS[impact.strongest.kind].pressure;
+      if (pressure > strongest || pressure === strongest && compareBattleIds(ship, impact.strongest) < 0) impact.strongest = ship;
+    }
   }
-  for (const [ship, pressure] of impacts) {
+  for (const [ship, { pressure, strongest }] of impacts) {
+    const priorCondition = ship.condition;
     ship.condition = Math.max(0, ship.condition - Math.max(0, pressure - ship.shield));
     ship.shield = Math.max(0, ship.shield - pressure);
+    if (state.trackCombatStats && ship.condition < priorCondition) {
+      ship.conditionLost = (ship.conditionLost ?? 0) + priorCondition - ship.condition;
+      // Exchanges are simultaneous. Credit a sinking once to its strongest contributor.
+      if (!ship.condition) strongest.shipsSunk = (strongest.shipsSunk ?? 0) + 1;
+    }
     if (ship.condition === 0) stop(ship);
     state.logs.push({ type: 'contest', tick: state.tick, shipId: ship.id, condition: ship.condition, shield: ship.shield });
   }
@@ -385,7 +422,12 @@ function updateWeight(state: NavalBattleState, terrain?: NavalTerrain): void {
 }
 
 function finishNavalBattle(state: NavalBattleState, winner: BattleSide | null, reason: NavalEndReason): void {
-  state.result = { id: state.id, tick: state.tick, winner, reason, ships: Object.fromEntries(state.ships.map(({ id, condition }) => [id, condition])) };
+  state.result = { id: state.id, tick: state.tick, winner, reason,
+    ships: Object.fromEntries(state.ships.map(({ id, condition }) => [id, condition])),
+    ...(state.trackCombatStats ? { shipStats: Object.fromEntries(state.ships.map(({ id, condition, conditionLost, shipsSunk }) => [id, {
+      shipsSunk: shipsSunk ?? 0, conditionLost: conditionLost ?? 0, sunk: condition === 0 && !!conditionLost,
+    }])) } : {}),
+  };
   state.pending = [];
   state.logs.push({ type: 'result', tick: state.tick, winner, reason });
 }
@@ -395,20 +437,15 @@ export function withdrawNavalSide(state: NavalBattleState, side: BattleSide): vo
 }
 
 function orderNavalSide(state: NavalBattleState, side: BattleSide, terrain: NavalTerrain): void {
-  const own = state.ships.filter((ship) => ship.side === side && ship.condition > 0);
-  const available = own.filter((ship) => ship.order.type === 'hold' && !state.pending.some(({ shipId }) => shipId === ship.id));
-  const center = state.spec.meeting;
-  const enemy = side === 'attacker' ? 'defender' : 'attacker';
-  available.sort((a, b) => distance(a.position, center) - distance(b.position, center) || compareBattleIds(a, b));
-  if (state.weight[side] <= state.weight[enemy] && available.length) {
-    const closest = available.shift()!;
-    issueNavalOrder(state, closest.id, { type: 'circle' }, terrain);
-  }
-  for (const ship of available) {
-    const rival = !radiusContains(center, NAVAL_CIRCLE_RADIUS, ship.position) && nearestRival(state, ship, terrain);
-    if (rival) issueNavalOrder(state, ship.id, { type: 'contest', targetId: rival.id }, terrain);
-    else issueNavalOrder(state, ship.id, { type: 'circle' }, terrain);
-  }
+  planNavalOrders(state, side, {
+    radius: NAVAL_CIRCLE_RADIUS, reach: NAVAL_CONTEST_RADIUS * navalWeatherRange(state.spec.weather),
+    ticks: TICKS_PER_SECOND, hold: NAVAL_HOLD_TICKS,
+    pace: ship => sailingPace(state.spec) * navalWeatherModifiers(state.spec.weather, ship.kind).speed,
+    fits: point => shipFits(state.spec, point, terrain),
+    clear: (from, to) => directWater(state.spec, from, to, terrain),
+    rate: (ship, point) => sailRate(terrain.costAt(point), ship.shoalSpeed ?? 0.5),
+    issue: (ship, order) => issueNavalOrder(state, ship.id, order, terrain),
+  });
 }
 
 export function stepNavalBattle(
@@ -416,7 +453,7 @@ export function stepNavalBattle(
 ): NavalBattleState {
   if (state.result) return state;
   state.tick++;
-  if (state.tick % 5 === 1) {
+  if (state.tick % TICKS_PER_SECOND === 1) {
     for (const side of SIDES) if (aiSides.includes(side)) orderNavalSide(state, side, terrain);
   }
   const orders = state.pending;

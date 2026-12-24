@@ -76,7 +76,7 @@ describe('province uprisings', () => {
     expect(relationship(state.diplomacy, communityId, 2)).toBeGreaterThan(0);
     expect(relationship(state.diplomacy, 2, communityId)).toBeGreaterThan(0);
     expect(relationship(state.diplomacy, communityId, 1)).toBeLessThan(0);
-    expect(state.log.filter((event) => event.text.includes('мятежники вышли'))).toHaveLength(1);
+    expect(state.log.filter((event) => event.text.includes('rebels have left'))).toHaveLength(1);
   });
 
   it('uses the same own-turn lifecycle for an AI owner, including a garrison hit', () => {
@@ -113,7 +113,7 @@ describe('province uprisings', () => {
     city(state).unrest = revoltThreshold;
     advanceRealmUprisings(state, 1);
     expect(state.armies.filter(({ faction }) => faction === communityId)).toHaveLength(1);
-    expect(state.log.filter((event) => event.text.includes('мятежники вышли'))).toHaveLength(1);
+    expect(state.log.filter((event) => event.text.includes('rebels have left'))).toHaveLength(1);
 
     state.armies = state.armies.filter(({ id }) => id !== firstArmy);
     state = send(state, { type: 'set-tax-policy', rate: 'normal' });

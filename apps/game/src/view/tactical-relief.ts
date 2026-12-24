@@ -1,6 +1,7 @@
 import { createTacticalRelief, settlementElevationBounds, worldContinentAt } from '@crownmere/simulation';
 import type { Point, SettlementPlan, TacticalRelief } from '@crownmere/simulation';
 import { Surface, color, tint, type BoardBounds } from './geometry';
+import { tacticalTerrainEdges } from './tactical-plant-placement';
 
 const coast = { base: '#7E8C63', light: '#A8AE79', low: '#667756', stone: '#8E8973' };
 const upland = { base: '#9B9266', light: '#C4B482', low: '#827A53', stone: '#999383' };
@@ -31,6 +32,7 @@ export function tacticalRelief(arena: BoardBounds, settlement?: SettlementPlan, 
 
 export function drawTacticalLand(surface: Surface, relief: TacticalRelief) {
   const { bounds, height } = relief;
+  const edgeAt = tacticalTerrainEdges(bounds);
   const step = Math.max(2.6, Math.sqrt((bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY) / 4900));
   const samples = new Map<number, { point: Point; land: ReturnType<typeof worldContinentAt>; height: number }>();
   function sample(x: number, y: number) {
@@ -71,7 +73,16 @@ export function drawTacticalLand(surface: Surface, relief: TacticalRelief) {
         const stone = Math.min(.38, Math.max(0, (grade - .16) * 1.4));
         const shaded = color(themes.base).scale(1 - light - cool)
           .add(color(themes.light).scale(light)).add(color(themes.low).scale(cool));
-        const pigment = shaded.scale(1 - stone).add(color(themes.stone).scale(stone));
+        // Tie soil to the same margins used to place rushes, saplings and flowers.
+        // This keeps the river in a green floodplain even on the dry eastern plateau.
+        const edge = edgeAt([px, py]);
+        const moisture = .55 * ease(1 - Math.max(0, edge.water) / 7);
+        const humus = .33 * ease(1 - edge.forest / 6) * (1 - moisture);
+        const trail = .21 * ease(1 - Math.max(0, edge.road) / 2.4);
+        const soil = shaded.scale(1 - moisture - humus - trail)
+          .add(color('#739461').scale(moisture)).add(color('#6D8056').scale(humus))
+          .add(color('#AD915E').scale(trail));
+        const pigment = soil.scale(1 - stone).add(color(themes.stone).scale(stone));
         const sun = Math.max(-.17, Math.min(.16, slopeX * .36 + slopeY * .48));
         const variation = (hash(x, y, 12 + ia + ib) - .5) * .034;
         const vertex = ({ point }: typeof a) => [point[0], point[1], .026] as const;

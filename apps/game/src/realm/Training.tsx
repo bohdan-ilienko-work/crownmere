@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { translate } from "../locales/messages";
 import type { ReactNode } from "react";
 import {
   atlas, cityPortCondition, commodityNames, dispatchTargetBlocked, dispatchTravel, districtNames,
@@ -22,45 +23,46 @@ type Service = { city: RealmCity; ships: boolean; retrainId?: string; project: (
 type Destination = { army: RealmArmy };
 type Offer = { request: CityTrainingRequest; city?: RealmCity; quote?: CityTrainingQuote; travel: number };
 const ships = Object.keys(realmShipyardRules) as ShipKind[];
-const shipRoles = { boat: "Прибрежный транспорт", swift: "Быстрая разведка", barge: "Тяжёлый транспорт" };
-const statuses = { waiting: "В очереди", active: "Подготовка", paused: "Приостановлено", ready: "Готово" };
+const shipRoles = { boat: "Coastal transport", swift: "Fast scout", barge: "Heavy transport" };
+const statuses = { waiting: "Queued", active: "Training", paused: "Paused", ready: "Done" };
 const jobName = (request: CityTrainingRequest) => request.type === "ship" ? NAVAL_SHIPS[request.kind].name : LAND_UNITS[request.kind].name;
-const slotName = ({ kind }: CityTrainingSlot) => kind === "general" ? "Крепость" : kind === "shipyard" ? "Верфь" : districtNames[kind];
+const slotName = ({ kind }: CityTrainingSlot) => kind === "general" ? "Fortress" : kind === "shipyard" ? "Shipyard" : districtNames[kind];
 const cost = ({ gold, reserves, materials }: RealmTrainingPayment) => [
-  gold + " зол.", reserves + " рез.", ...provinceCommodities.flatMap((id) => materials?.[id] ? [commodityNames[id] + " " + materials[id]] : []),
+  gold + " gold", reserves + " res.", ...provinceCommodities.flatMap((id) => materials?.[id] ? [translate(commodityNames[id]) + " " + materials[id]] : []),
 ].join(" · ");
-const armyName = (realm: RealmState, id: string) => heroForGroup(realm.heroes, id)?.name ?? "Полевая армия";
-const eta = (turns: number) => turns === 0 ? "сейчас" : "через " + turns + " ход.";
+const armyName = (realm: RealmState, id: string) => heroForGroup(realm.heroes, id)?.name ?? "Field army";
+const eta = (turns: number) => translate(turns === 0 ? "now" : `in ${turns} turns`);
 function slotBreakdown(slots: CityTrainingSlot[]) {
   return [...new Set(slots.map(slotName))].map((name) => {
     const group = slots.filter((s) => slotName(s) === name);
-    return name + " " + group.filter((s) => s.orderId).length + "/" + group.length;
+    return translate(name) + " " + group.filter((s) => s.orderId).length + "/" + group.length;
   }).join("   ·   ");
 }
 
 function Details({ offer, field, project }: { offer: Offer; field: boolean; project?: Service["project"] }) {
   const { request, quote, city, travel } = offer;
-  if (!quote || !city) return <p>Нет доступного города с нужным районом и открытым сухопутным путём.</p>;
+  if (!quote || !city) return <p>No accessible city has the required district and an open land route.</p>;
   const { requirement, source } = quote;
   const ready = quote.readyTurn;
   const target = request.type !== "ship" && LAND_UNITS[request.kind];
+  const upkeep = source ? `${realmRecruitOptions[source.kind].upkeep} → ${quote.upkeep}` : quote.upkeep;
   return <>
     <p className="training-date">{field ? provinceName(city.id) + " · " : ""}
-      {ready && field ? "В строю " + eta(quote.turns + travel) + " · ход " + (ready + travel)
-        : ready ? "Готовность · ход " + ready : quote.status === "waiting" ? "Ожидает запуска" : "Набор закрыт"}</p>
-    <p>{request.type === "ship" ? "Постройка" : request.type === "retrain" ? "Переобучение" : "Подготовка"} · {quote.turns} ход.
-      {field && (travel ? " + марш " + travel + " ход." : " · рядом с армией")}
+      {ready && field ? `Joins the army ${eta(quote.turns + travel)} · Turn ${ready + travel}`
+        : ready ? `Ready · turn ${ready}` : quote.status === "waiting" ? "Awaiting start" : "Recruitment closed"}</p>
+    <p>{request.type === "ship" ? "Construction" : request.type === "retrain" ? "Retraining" : "Training"} · {`${quote.turns} turns`}
+      {field && (travel ? ` + ${travel} turns to march` : " · near army")}
       {quote.slot && " · " + slotName(quote.slot)}</p>
-    <p>{cost(quote)} · содержание {source ? realmRecruitOptions[source.kind].upkeep + " → " : ""}{quote.upkeep}</p>
-    {quote.reason && <p className="training-reason">{quote.reason}{quote.status === "waiting" && " Оплата при запуске."}</p>}
+    <p>{cost(quote)}{` · upkeep ${upkeep}`}</p>
+    {quote.reason && <p className="training-reason">{quote.reason}{quote.status === "waiting" && " Paid when started."}</p>}
     {requirement && project && project(requirement.kind === "port" ? { kind: "port" } : { kind: "district", district: requirement.district })}
-    {request.type === "ship" ? <p>{shipRoles[request.kind]} · порт ур. {realmShipyardRules[request.kind].level}
-      <br />Вместимость · {NAVAL_SHIPS[request.kind].transport} отр. · скорость {NAVAL_SHIPS[request.kind].speed}</p>
+    {request.type === "ship" ? <p>{shipRoles[request.kind]}{` · port level ${realmShipyardRules[request.kind].level}`}
+      <br />{`Capacity · ${NAVAL_SHIPS[request.kind].transport} units · Speed ${NAVAL_SHIPS[request.kind].speed}`}</p>
       : source && target ? <>
-        <p>Ополчение → {target.name} · состав {source.strength}% и опыт сохранятся. {unitExperienceLabel(source.battles).summary}</p>
-        <p>Атака {LAND_UNITS.M.attack} → {target.attack} · защита {LAND_UNITS.M.defense} → {target.defense}
-          <br />Дух {LAND_UNITS.M.morale} → {target.morale} · скорость {LAND_UNITS.M.speed} → {target.speed}</p>
-      </> : <p>{landUnitRole(request.kind)?.detail ?? (target && `Атака ${target.attack} · защита ${target.defense} · дух ${target.morale}`)}</p>}
+        <p>{`Militia → ${target.name} · Keeps its ${source.strength}% strength and experience.`} {unitExperienceLabel(source.battles).summary}</p>
+        <p>{`Attack ${LAND_UNITS.M.attack} → ${target.attack} · Defense ${LAND_UNITS.M.defense} → ${target.defense}`}
+          <br />{`Morale ${LAND_UNITS.M.morale} → ${target.morale} · Speed ${LAND_UNITS.M.speed} → ${target.speed}`}</p>
+      </> : <p>{landUnitRole(request.kind)?.detail ?? (target && `Attack ${target.attack} · defense ${target.defense} · morale ${target.morale}`)}</p>}
   </>;
 }
 
@@ -70,19 +72,19 @@ function QueueRow({ realm, session, order, city, army }: Base & { order: CityTra
   const target = army ?? (recipient ? realm.armies.find(({ id }) => id === recipient) : undefined);
   const gate = atlas.provinces.find(({ id }) => id === city.id)!.gate;
   const trip = target && dispatchTravel(realm, gate, target);
-  const routeProblem = target && (dispatchTargetBlocked(realm, target) ?? (!trip ? "Нет пути к армии." : undefined));
+  const routeProblem = target && (dispatchTargetBlocked(realm, target) ?? (!trip ? "No route to army." : undefined));
   return <article>
     <UnitPortrait kind={request.kind} faction={realm.player} />
     <div><b>{jobName(request)} · {statuses[order.status]}</b>
-      <p>{request.type === "retrain" ? "Переобучение" : request.type === "ship" ? "Постройка" : "Наём"} · {provinceName(city.id)}
-        {order.slot && " · " + slotName(order.slot)} · осталось {order.remainingTurns} ход.</p>
+      <p>{request.type === "retrain" ? "Retraining" : request.type === "ship" ? "Construction" : "Recruitment"} · {provinceName(city.id)}
+        {order.slot && " · " + slotName(order.slot)}{` · ${order.remainingTurns} turns left`}</p>
       {order.reason && <p className="training-reason">{order.reason}</p>}
       {target && <p>{armyName(realm, target.id)} · {routeProblem ?? (trip && order.readyTurn
-        ? "в строю " + eta(order.remainingTurns + trip.turns) + " · ход " + (order.readyTurn + trip.turns)
-        : "после возобновления подготовки")}</p>}
-      <p>{order.paid ? "При отмене вернётся " + cost(refund) : "Без списания"}</p>
+        ? `joins the army ${eta(order.remainingTurns + trip.turns)} · Turn ${order.readyTurn + trip.turns}`
+        : "after training resumes")}</p>}
+      <p>{order.paid ? `Canceling refunds ${translate(cost(refund))}` : "No charge"}</p>
     </div>
-    <Button onClick={() => session.send({ type: "cancel-training", cityId: city.id, orderId: order.id })}>Отменить</Button>
+    <Button onClick={() => session.send({ type: "cancel-training", cityId: city.id, orderId: order.id })}>Cancel</Button>
   </article>;
 }
 
@@ -116,7 +118,7 @@ export function Training(props: Base & (Service | Destination)) {
   const offer = offers.find((o) => o.request.kind === choice) ?? offers[0];
   const count = jobs.length + moving.length;
   const room = army ? realmArmyRoom(realm, army) - incomingCount(realm, army.id) : 0;
-  const blocked = army && (dispatchTargetBlocked(realm, army) ?? (room < 1 ? "Места заняты заказами." : undefined));
+  const blocked = army && (dispatchTargetBlocked(realm, army) ?? (room < 1 ? "All slots are occupied." : undefined));
   const owner = realm.factions.find((f) => f.id === realm.player)!;
   const setMode = (id?: string) => { setChoice(""); setUnit(id); setQueue(false); setNotice(""); };
   function order() {
@@ -126,31 +128,31 @@ export function Training(props: Base & (Service | Destination)) {
     const accepted = session.send(request.type === "ship" ? { ...base, type: "recruit-ship", kind: request.kind } : { ...base, ...request });
     if (accepted) {
       if (request.type === "retrain") setMode();
-      setNotice(jobName(request) + (quote.status === "waiting" ? " · в очереди" : " · заказ принят"));
+      setNotice(jobName(request) + (quote.status === "waiting" ? " · queued" : " · order accepted"));
     }
   }
   return <section className="training">
     <div className="training-tools">
-      <Button aria-pressed={!selected && !queue} onClick={() => setMode()}>{fleet ? "Постройка" : "Наём"}</Button>
-      {!!militia.length && <Button aria-pressed={!!selected && !queue} onClick={() => setMode(militia[0].id)}>Переобучить</Button>}
-      <Button aria-pressed={queue} onClick={() => { setQueue(true); setNotice(""); }}>Очередь · {count}</Button>
-      <span>{capacity ? "Места " + capacity.used + "/" + capacity.capacity : "Свободно " + Math.max(0, room)}
-        {" · "}{owner.gold} зол. · {owner.reserves} рез.</span>
+      <Button aria-pressed={!selected && !queue} onClick={() => setMode()}>{fleet ? "Construction" : "Recruitment"}</Button>
+      {!!militia.length && <Button aria-pressed={!!selected && !queue} onClick={() => setMode(militia[0].id)}>Retrain</Button>}
+      <Button aria-pressed={queue} onClick={() => { setQueue(true); setNotice(""); }}>{`Queue · ${count}`}</Button>
+      <span>{capacity ? "Slots " + capacity.used + "/" + capacity.capacity : "Available " + Math.max(0, room)}
+        {` · ${owner.gold} gold · ${owner.reserves} reserves`}</span>
     </div>
     {session.notice && <p className="training-reason" role="status">{session.notice}</p>}
     {queue ? <div className="training-orders">
       {capacity && <p className="training-date">{slotBreakdown(capacity.slots)}</p>}
-      {!count && <p>Заказов пока нет.</p>}
+      {!count && <p>No orders yet.</p>}
       {jobs.map((job) => <QueueRow key={job.order.id} {...job} army={army} realm={realm} session={session} />)}
       {army && moving.map((group) => {
         const trip = dispatchTravel(realm, group.position, army);
         return <article key={group.id}>
           <UnitPortrait kind={group.units[0].kind} faction={group.faction} />
-          <div><b>{armyName(realm, group.id)} · {group.units.length} отр.</b>
-            <p>{group.dispatch?.cityId ? provinceName(group.dispatch.cityId) : "В поле"} → {armyName(realm, army.id)}</p>
-            <p>{dispatchTargetBlocked(realm, army) ?? (trip ? "Прибытие " + eta(Math.max(1, trip.turns)) : "Нет пути к армии.")}</p>
+          <div><b>{armyName(realm, group.id)} · {group.units.length} units</b>
+            <p>{group.dispatch?.cityId ? provinceName(group.dispatch.cityId) : "In the field"} → {armyName(realm, army.id)}</p>
+            <p>{dispatchTargetBlocked(realm, army) ?? (trip ? `Arrives ${eta(Math.max(1, trip.turns))}` : "No route to army.")}</p>
           </div>
-          <Button onClick={() => session.send({ type: "stop-dispatch", armyId: group.id })}>Остановить</Button>
+          <Button onClick={() => session.send({ type: "stop-dispatch", armyId: group.id })}>Stop</Button>
         </article>;
       })}
     </div> : offer && <div className="training-main">
@@ -159,8 +161,8 @@ export function Training(props: Base & (Service | Destination)) {
           onClick={() => { setChoice(request.kind); setNotice(""); }}>
           <UnitPortrait kind={request.kind} faction={realm.player} />
           <span><b>{jobName(request)}</b>
-            <small>{!origin || !quote ? "Нет пути или района" : quote.status === "unavailable" ? quote.reason
-              : (army ? provinceName(origin.id) + " · " : quote.gold + " зол. · ") + (quote.status === "waiting" ? "очередь" : (quote.turns + travel) + " ход.")}</small>
+            <small>{!origin || !quote ? "No route or district" : quote.status === "unavailable" ? quote.reason
+              : (army ? provinceName(origin.id) + " · " : quote.gold + " gold · ") + (quote.status === "waiting" ? "queued" : (quote.turns + travel) + " turns")}</small>
           </span>
         </button>)}
       </div>
@@ -168,15 +170,15 @@ export function Training(props: Base & (Service | Destination)) {
         <div className="training-scroll" key={offer.request.kind}>
           {selected && militia.length > 1 && <div className="training-militia">{militia.map((u, i) => <Button key={u.id}
             aria-pressed={selected.id === u.id} onClick={() => setMode(u.id)}>№{i + 1} · {u.strength}%</Button>)}</div>}
-          <h3>{selected ? "Ополчение → " : ""}{jobName(offer.request)}</h3>
+          <h3>{selected ? "Militia → " : ""}{jobName(offer.request)}</h3>
           <Details offer={offer} field={!!army} project={"project" in props && !realm.tutorial ? props.project : undefined} />
           {capacity && <p>{slotBreakdown(capacity.slots)}</p>}
           {fleet && city && cityPortCondition(city) < 100 && "project" in props && !realm.tutorial && props.project({ kind: "repair-port" })}
           {blocked && <p className="training-reason">{blocked}</p>}
         </div>
         <Button primary disabled={!!blocked || !offer.quote || offer.quote.status === "unavailable"} onClick={order}>
-          {offer.quote?.status === "waiting" ? "В очередь" : fleet ? "Заложить судно" : selected ? "Начать подготовку" : "Нанять"}
-          {offer.quote && " · " + offer.quote.gold + " зол."}
+          {offer.quote?.status === "waiting" ? "Queue" : fleet ? "Order ship" : selected ? "Start training" : "Recruit"}
+          {offer.quote && " · " + offer.quote.gold + " gold"}
         </Button>
         {notice && <small role="status">{notice}</small>}
       </div>
@@ -187,7 +189,7 @@ export function Training(props: Base & (Service | Destination)) {
 export function ArmyRecruitment({ realm, session, armyId, close }: Base & { armyId: string; close: () => void }) {
   const army = realm.armies.find((a) => a.id === armyId && a.faction === realm.player);
   if (!army) return null;
-  return <Dialog wide onClose={close} title={"Подкрепление · " + armyName(realm, army.id)}>
+  return <Dialog wide onClose={close} title={"Reinforcement · " + armyName(realm, army.id)}>
     <Training army={army} realm={realm} session={session} />
   </Dialog>;
 }

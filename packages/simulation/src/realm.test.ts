@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { atlas, imperialCapitalId, provinceAt, relocateEasternPoint } from './atlas';
-import { autoResolveBattle } from './battle';
+import { autoResolveBattle, battleBaseAttackRange, createBattle } from './battle';
+import { battleReachability, dot } from './battle-navigation';
 import { declareWar, getDiplomaticPair } from './diplomacy';
 import { autoResolveNavalBattle } from './naval';
 import { prepareRealmLandBattle, refreshRealmSight } from './realm-land';
@@ -206,16 +207,26 @@ it('evicts a guest army before declaring war on its former passage partner', () 
   expect(duel.cities.find(({ id }) => id === provinceAt(expelled.position)?.id)?.owner).not.toBe(2);
 });
 
-it('finds legal initial positions on a shore-facing encounter after the regular formation meets the lake', () => {
+it('preserves the contact, approach and room to close in a shoreline battle', () => {
   const duel = createRealm({ player: 1, opponents: [2] });
   const attacker = { ...duel.armies[0], position: [41.742620060024414, 145.93978790983041] as const, cityId: null };
   const defender = { ...duel.armies[1], position: [49.742620060024414, 145.93978790983041] as const, cityId: null };
   const encounter = prepareRealmLandBattle(duel, 'shore-contact', attacker, 'field', defender)!;
-  expect(encounter.battle.units.filter(({ commander }) => !commander)).toHaveLength(8);
-  expect(encounter.battle.units.filter(({ commander }) => commander)).toHaveLength(2);
+  const { battle } = encounter;
+  expect(battle.units.filter(({ commander }) => !commander)).toHaveLength(8);
+  expect(battle.units.filter(({ commander }) => commander)).toHaveLength(2);
+  expect(encounter.point).toEqual([45.742620060024414, 145.93978790983041]);
+  expect(battle.approach).toEqual([1, 0]);
   const terrain = realmBattleTerrain(encounter);
-  for (const unit of encounter.battle.units) expect(Number.isFinite(terrain.costAt(unit.position))).toBe(true);
-  expect(encounter.field.size).toEqual([120, 90]);
+  const connected = battleReachability(createBattle(battle), battle.meeting!, terrain);
+  for (const unit of battle.units) {
+    expect(Number.isFinite(terrain.costAt(unit.position)), unit.id).toBe(true);
+    expect(connected(unit.position), unit.id).toBe(true);
+  }
+  const depth = ({ position }: typeof battle.units[number]) => dot(position, battle.approach);
+  const attackerFront = Math.max(...battle.units.filter(({ side }) => side === 'attacker').map(depth));
+  const defenderFront = Math.min(...battle.units.filter(({ side }) => side === 'defender').map(depth));
+  expect(defenderFront - attackerFront).toBeGreaterThan(battleBaseAttackRange('B', battle.weather));
 });
 
 it('forecasts only observed commerce, applies bot trade evaluation and retains a settled port ledger', () => {

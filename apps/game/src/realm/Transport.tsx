@@ -25,31 +25,31 @@ export function TransportOrders({ realm, selection, notice, close, issue }: {
   const nearby = dock && realm.fleets.filter(({ faction, held, position }) =>
     faction === realm.player && !held && Math.hypot(position[0] - dock[0], position[1] - dock[1]) <= 8.001);
   const cargo = selection.kind === "disembark" ? realmFleetCargo(realm, selection.fleetId) : [];
-  return <Dialog title={selection.kind === "embark" ? "Посадка на корабли" : "Высадка армии"} onClose={close} compact>
+  return <Dialog title={selection.kind === "embark" ? "Embarkation" : "Army landing"} onClose={close} compact>
     <p>{provinceName(portId)}</p>
     <div className="force-picker">
       {selection.kind === "embark" && nearby?.map((fleet) => {
         const problem = realmEmbarkProblem(realm, selection.armyId, fleet.id, portId);
-        const name = heroForGroup(realm.heroes, fleet.id)?.name ?? "Флот";
+        const name = heroForGroup(realm.heroes, fleet.id)?.name ?? "Fleet";
         const load = realmFleetTransportLoad(realm, fleet.id);
         const capacity = realmFleetTransportCapacity(fleet);
         return <Button key={fleet.id} disabled={Boolean(problem)} onClick={() => issue({
           type: "embark", armyId: selection.armyId, fleetId: fleet.id, portId,
         })}>
-          <Icon name="flag" /><span><b>{name} · {load}/{capacity} мест</b><small>{problem ?? "Принять армию на борт"}</small></span>
+          <Icon name="flag" /><span><b>{name} · {`${load}/${capacity} slots`}</b><small>{problem ?? "Embark army"}</small></span>
         </Button>;
       })}
-      {selection.kind === "embark" && !nearby?.length && <p>Подведите свой флот к причалу.</p>}
+      {selection.kind === "embark" && !nearby?.length && <p>Move your fleet to the dock.</p>}
       {selection.kind === "disembark" && cargo.map((army) => {
         const problem = realmDisembarkProblem(realm, army.id, selection.fleetId, portId);
-        const name = heroForGroup(realm.heroes, army.id)?.name ?? "Армия";
+        const name = heroForGroup(realm.heroes, army.id)?.name ?? "Army";
         return <Button key={army.id} disabled={Boolean(problem)} onClick={() => issue({
           type: "disembark", armyId: army.id, fleetId: selection.fleetId, portId,
         })}>
-          <Icon name="sword" /><span><b>{name} · {army.units.length} отр.</b><small>{problem ?? "Высадить отряды"}</small></span>
+          <Icon name="sword" /><span><b>{name} · {army.units.length} units</b><small>{problem ?? "Disembark units"}</small></span>
         </Button>;
       })}
-      {selection.kind === "disembark" && !cargo.length && <p>На борту пока нет армии.</p>}
+      {selection.kind === "disembark" && !cargo.length && <p>No army on board.</p>}
     </div>
     {notice && <p role="status">{notice}</p>}
   </Dialog>;
@@ -66,14 +66,14 @@ export function FleetPorts({ realm, fleet, close, choose }: {
   const cargo = realmFleetCargo(realm, fleet.id);
   const canAct = realm.turn === realm.player && realm.phase === "orders";
   const distance = (port: NavalPort) => Math.hypot(fleet.position[0] - port.dock[0], fleet.position[1] - port.dock[1]);
-  return <Dialog title="Порты и десант" onClose={close} compact>
-    <p>На борту {realmFleetTransportLoad(realm, fleet.id)} из {realmFleetTransportCapacity(fleet)} отрядов.</p>
+  return <Dialog title={"Ports and landings"} onClose={close} compact>
+    <p>{`${realmFleetTransportLoad(realm, fleet.id)} of ${realmFleetTransportCapacity(fleet)} unit slots occupied.`}</p>
     <div className="force-picker">
       {ports.sort((a, b) => distance(a) - distance(b)).map((port) => {
         const ready = canAct && cargo.some(({ id }) => !realmDisembarkProblem(realm, id, fleet.id, port.id));
         return <Button key={port.id} onClick={() => choose(port)}>
           <IntelCrest intel={intel[port.id]} /><span><b>{provinceName(port.id)}</b>
-            <small>{ready ? "Можно высадить армию" : intelOwnerName(intel[port.id])}</small></span>
+            <small>{ready ? "Army can disembark" : intelOwnerName(intel[port.id])}</small></span>
           <Icon name="arrow" />
         </Button>;
       })}
@@ -91,16 +91,16 @@ export function CargoTransfers({ realm, fleet, notice, close, issue }: {
   const nearby = realm.fleets.filter(({ id, faction, held, position }) =>
     id !== fleet.id && faction === realm.player && !held
     && Math.hypot(position[0] - fleet.position[0], position[1] - fleet.position[1]) <= 8.001);
-  return <Dialog title="Перевести армию на другой флот" onClose={close} compact>
-    {!nearby.length && <p>Подведите другой свой флот на расстояние до восьми шагов.</p>}
+  return <Dialog title={"Transfer army to another fleet"} onClose={close} compact>
+    {!nearby.length && <p>Bring another fleet within eight steps.</p>}
     {nearby.length > 0 && realmFleetCargo(realm, fleet.id).map((army) => <section key={army.id} className="force-picker">
-      <h3>{heroForGroup(realm.heroes, army.id)?.name ?? "Армия"} · {army.units.length} отр.</h3>
+      <h3>{heroForGroup(realm.heroes, army.id)?.name ?? "Army"} · {army.units.length} units</h3>
       {nearby.map((target) => {
         const problem = realmCargoTransferProblem(realm, army.id, fleet.id, target.id);
-        const name = heroForGroup(realm.heroes, target.id)?.name ?? "Флот";
+        const name = heroForGroup(realm.heroes, target.id)?.name ?? "Fleet";
         return <Button key={target.id} disabled={Boolean(problem)} onClick={() => issue({
           type: "transfer-cargo", armyId: army.id, fromFleetId: fleet.id, toFleetId: target.id,
-        })}><Icon name="flag" /><span><b>{name}</b><small>{problem ?? "Принять армию на борт"}</small></span></Button>;
+        })}><Icon name="flag" /><span><b>{name}</b><small>{problem ?? "Embark army"}</small></span></Button>;
       })}
     </section>)}
     {notice && <p role="status">{notice}</p>}

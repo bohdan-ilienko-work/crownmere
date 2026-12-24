@@ -19,10 +19,12 @@ function roadBorder(point: Point, from: Point, to: Point) {
   return (x - dx * along) ** 2 + (y - dy * along) ** 2;
 }
 
-function campaignJunction(at: Point, roadId: string) {
+export function nearCampaignRoad(at: Point, radius: number, roadId?: string) {
   if (!junctionIndex) {
     junctionIndex = new Map();
-    for (const { id, centerline } of atlas.roads) {
+    const portPaths = atlas.provinces.flatMap(({ id, gate, dock }) =>
+      dock ? [{ id: `dock-${id}`, centerline: [gate, dock] }] : []);
+    for (const { id, centerline } of [...atlas.roads, ...portPaths]) {
       for (let index = 1; index < centerline.length; index++) {
         const from = centerline[index - 1], to = centerline[index];
         const edge = { roadId: id, from, to };
@@ -40,7 +42,7 @@ function campaignJunction(at: Point, roadId: string) {
     }
   }
   return junctionIndex.get(`${Math.floor(at[0] / junctionCell)}:${Math.floor(at[1] / junctionCell)}`)
-    ?.some(({ roadId: id, from, to }) => id !== roadId && roadBorder(at, from, to) <= junctionDistance ** 2) ?? false;
+    ?.some(({ roadId: id, from, to }) => id !== roadId && roadBorder(at, from, to) <= radius ** 2) ?? false;
 }
 
 function roadStations(road: Road, phase: number, tactical: boolean): Station[] {
@@ -143,9 +145,9 @@ export function drawDirtRoad(surface: Surface, road: Road, forestAt: (point: Poi
       drawTacticalTrack(surface, from, to, wooded, cartRoad, phase, cut);
       continue;
     }
-    const junction = campaignJunction(from.point, road.id) || campaignJunction(to.point, road.id);
+    const junction = nearCampaignRoad(from.point, junctionDistance, road.id) || nearCampaignRoad(to.point, junctionDistance, road.id);
     const variation = 1 + 0.07 * Math.sin(from.travelled * 0.15 + phase) + 0.035 * Math.cos(from.travelled * 0.54);
-    const soil = tint(junction ? '#9A825D' : wooded ? '#8D7955' : '#A18960', junction ? 1 : variation);
+    const soil = tint(junction ? '#AA8760' : wooded ? '#A7875F' : '#B69669', junction ? 1 : variation);
     const rutBands = (station: Station) => {
       const left = 0.07 * Math.sin(station.travelled * 0.23 - phase);
       const right = 0.07 * Math.sin(station.travelled * 0.23 + phase);
@@ -154,8 +156,17 @@ export function drawDirtRoad(surface: Surface, road: Road, forestAt: (point: Poi
     const tracks = cartRoad && !junction && random() > 0.16;
     const start = tracks ? rutBands(from) : [-1, 1];
     const end = tracks ? rutBands(to) : [-1, 1];
-    const rut = tint(soil, 0.91);
-    const shades = tracks ? [soil, rut, soil, rut, soil] : [soil];
+    const rut = tint(soil, 0.87);
+    const shades = tracks ? [soil, rut, tint(soil, 1.04), rut, soil] : [soil];
+    if (!junction) {
+      // Ragged, darker shoulders sit edge to edge with the wheel tracks.
+      const shoulder = tint(soil, 0.84);
+      for (const side of [-1, 1]) {
+        const edge = (station: Station) => side * (1.16 + 0.1 * Math.sin(station.travelled * 0.72 + side * phase));
+        surface.quad(section(from, side, soilHeight), section(to, side, soilHeight),
+          section(to, edge(to), soilHeight), section(from, edge(from), soilHeight), shoulder);
+      }
+    }
     for (let band = 0; band < shades.length; band++) {
       surface.quad(section(from, start[band], soilHeight), section(to, end[band], soilHeight),
         section(to, end[band + 1], soilHeight), section(from, start[band + 1], soilHeight), shades[band]);

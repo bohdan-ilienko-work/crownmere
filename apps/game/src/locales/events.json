@@ -1,950 +1,1006 @@
 {
-  "Перекличка": [
-    "Roll Call",
+  "Roll Call": [
+    "Перекличка",
     "Перекличка"
   ],
-  "Лёгкие мечники и копейщики получают 4 очка духа при первом падении до 50.": [
-    "Light swordsmen and spearmen gain 4 morale when they first fall to 50.",
+  "Light swordsmen and spearmen gain 4 morale when they first fall to 50.": [
+    "Лёгкие мечники и копейщики получают 4 очка духа при первом падении до 50.",
     "Легкі мечники й списники отримують 4 очки духу, коли він уперше падає до 50."
   ],
-  "Речная почта": [
-    "River Post",
+  "River Post": [
+    "Речная почта",
     "Річкова пошта"
   ],
-  "Открытые торговые рейсы приносят сведения о чужих флотах вдоль маршрута.": [
-    "Open trade voyages reveal foreign fleets along their routes.",
+  "Open trade voyages reveal foreign fleets along their routes.": [
+    "Открытые торговые рейсы приносят сведения о чужих флотах вдоль маршрута.",
     "Відкриті торгові рейси приносять відомості про чужі флоти вздовж маршруту."
   ],
-  "Дежурная артель": [
-    "Duty Crew",
+  "Duty Crew": [
+    "Дежурная артель",
     "Черговий гурт"
   ],
-  "В штурме артель поглощает первые 8 потерь одного гарнизонного отряда.": [
-    "During a siege, the crew absorbs the first 8 casualties of one garrison unit.",
+  "During a siege, the crew absorbs the first 8 casualties of one garrison unit.": [
+    "В штурме артель поглощает первые 8 потерь одного гарнизонного отряда.",
     "Під час штурму гурт поглинає перші 8 втрат одного гарнізонного загону."
   ],
-  "Высокий дозор": [
-    "High Watch",
+  "High Watch": [
+    "Высокий дозор",
     "Висока варта"
   ],
-  "Полевые армии видят на 6 шагов дальше на карте кампании.": [
-    "Field armies see 6 steps farther on the campaign map.",
+  "Field armies see 6 steps farther on the campaign map.": [
+    "Полевые армии видят на 6 шагов дальше на карте кампании.",
     "Польові армії бачать на 6 кроків далі на карті кампанії."
   ],
-  "Пёстрый гребень": [
-    "Dappled Ridge",
+  "Dappled Ridge": [
+    "Пёстрый гребень",
     "Строкатий гребінь"
   ],
-  "Лес скрывает армии на 3 дополнительных шага от наблюдателей.": [
-    "Forests conceal armies from observers for an additional 3 steps.",
+  "Forests conceal armies from observers for an additional 3 steps.": [
+    "Лес скрывает армии на 3 дополнительных шага от наблюдателей.",
     "Ліс приховує армії від спостерігачів ще на 3 кроки."
   ],
-  "Мелкая вода": [
-    "Shallow Waters",
+  "Shallow Waters": [
+    "Мелкая вода",
     "Мілка вода"
   ],
-  "В морском бою суда сохраняют на мелях 60% скорости вместо обычных 50%.": [
-    "Ships retain 60% of their speed in shallows during naval battles instead of the usual 50%.",
+  "Ships retain 60% of their speed in shallows during naval battles instead of the usual 50%.": [
+    "В морском бою суда сохраняют на мелях 60% скорости вместо обычных 50%.",
     "У морському бою судна на мілині зберігають 60% швидкості замість звичайних 50%."
   ],
-  "Тропы сквозь камыш": [
-    "Reed Paths",
+  "Reed Paths": [
+    "Тропы сквозь камыш",
     "Стежки крізь очерет"
   ],
-  "Самостоятельные агенты видят на 3 шага дальше.": [
-    "Independent agents see 3 steps farther.",
+  "Independent agents see 3 steps farther.": [
+    "Самостоятельные агенты видят на 3 шага дальше.",
     "Самостійні агенти бачать на 3 кроки далі."
   ],
-  "Длинное древко": [
-    "Long Shaft",
+  "Long Shaft": [
+    "Длинное древко",
     "Довге ратище"
   ],
-  "Наём пеших копейщиков стоит на 6% меньше золота.": [
-    "Recruiting foot spearmen costs 6% less gold.",
+  "Recruiting foot spearmen costs 6% less gold.": [
+    "Наём пеших копейщиков стоит на 6% меньше золота.",
     "Найм піхотних списників коштує на 6% менше золота."
   ],
-  "Сбор у пролива": [
-    "Strait Toll",
+  "Strait Toll": [
+    "Сбор у пролива",
     "Збір біля протоки"
   ],
-  "Открытый портовый рейс даёт казне 3 дополнительных золота за ход. Бонус действует один раз за державу.": [
-    "An open port voyage grants the treasury 3 extra gold per turn. This bonus applies once per realm.",
+  "An open port voyage grants the treasury 3 extra gold per turn. This bonus applies once per realm.": [
+    "Открытый портовый рейс даёт казне 3 дополнительных золота за ход. Бонус действует один раз за державу.",
     "Відкритий портовий рейс дає скарбниці 3 додаткового золота за хід. Бонус діє один раз на державу."
   ],
-  "Сторожевые ярусы": [
-    "Watch Tiers",
+  "Watch Tiers": [
+    "Сторожевые ярусы",
     "Вартові яруси"
   ],
-  "Города видят на 4 шага дальше.": [
-    "Cities see 4 steps farther.",
+  "Cities see 4 steps farther.": [
+    "Города видят на 4 шага дальше.",
     "Міста бачать на 4 кроки далі."
   ],
-  "Мера артели": [
-    "Guild Measure",
+  "Guild Measure": [
+    "Мера артели",
     "Міра артілі"
   ],
-  "Городские проекты стоят на 5% меньше золота.": [
-    "City projects cost 5% less gold.",
+  "City projects cost 5% less gold.": [
+    "Городские проекты стоят на 5% меньше золота.",
     "Міські проєкти коштують на 5% менше золота."
   ],
-  "Тропа полоза": [
-    "Serpent Trail",
+  "Serpent Trail": [
+    "Тропа полоза",
     "Стежка полоза"
   ],
-  "Сухопутные армии получают 5 дополнительных ОП в начале своего хода.": [
-    "Land armies gain 5 extra movement points at the start of their turn.",
+  "Land armies gain 5 extra movement points at the start of their turn.": [
+    "Сухопутные армии получают 5 дополнительных ОП в начале своего хода.",
     "Сухопутні армії отримують 5 додаткових очок руху на початку свого ходу."
   ],
-  "Двор к двору": [
-    "Courtyard Exchange",
+  "Courtyard Exchange": [
+    "Двор к двору",
     "Двір до двору"
   ],
-  "Снабжаемые города получают 2 дополнительных очка роста за ход. Болезни и осада приостанавливают бонус.": [
-    "Supplied cities gain 2 extra growth points per turn. Disease and siege suspend the bonus.",
+  "Supplied cities gain 2 extra growth points per turn. Disease and siege suspend the bonus.": [
+    "Снабжаемые города получают 2 дополнительных очка роста за ход. Болезни и осада приостанавливают бонус.",
     "Забезпечені міста отримують 2 додаткові очки зростання за хід. Хвороби й облога призупиняють бонус."
   ],
-  "Глаз в проливе": [
-    "Eye of the Strait",
+  "Eye of the Strait": [
+    "Глаз в проливе",
     "Око у протоці"
   ],
-  "Флоты видят на 4 шага дальше на карте кампании.": [
-    "Fleets see 4 steps farther on the campaign map.",
+  "Fleets see 4 steps farther on the campaign map.": [
+    "Флоты видят на 4 шага дальше на карте кампании.",
     "Флоти бачать на 4 кроки далі на карті кампанії."
   ],
-  "Белое оперение": [
-    "White Plume",
+  "White Plume": [
+    "Белое оперение",
     "Біле оперення"
   ],
-  "Пешие лучники начинают бой с 3 дополнительными очками духа.": [
-    "Foot archers begin battles with 3 extra morale points.",
+  "Foot archers begin battles with 3 extra morale points.": [
+    "Пешие лучники начинают бой с 3 дополнительными очками духа.",
     "Піші лучники починають бій із 3 додатковими очками духу."
   ],
-  "Красный парус": [
-    "Red Sail",
+  "Red Sail": [
+    "Красный парус",
     "Червоне вітрило"
   ],
-  "Флоты получают 5 дополнительных ОП в начале своего хода.": [
-    "Fleets gain 5 extra movement points at the start of their turn.",
+  "Fleets gain 5 extra movement points at the start of their turn.": [
+    "Флоты получают 5 дополнительных ОП в начале своего хода.",
     "Флоти отримують 5 додаткових очок руху на початку свого ходу."
   ],
-  "Отборный лес": [
-    "Selected Timber",
+  "Selected Timber": [
+    "Отборный лес",
     "Добірний ліс"
   ],
-  "Неосаждённые лесные промыслы дают по 1 дополнительной древесине, до 3 на державу за ход.": [
-    "Unbesieged timber sites produce 1 extra timber each, up to 3 per realm per turn.",
+  "Unbesieged timber sites produce 1 extra timber each, up to 3 per realm per turn.": [
+    "Неосаждённые лесные промыслы дают по 1 дополнительной древесине, до 3 на державу за ход.",
     "Необложені лісові промисли дають по 1 додатковій деревині, до 3 на державу за хід."
   ],
-  "Сумеречный дозор": [
-    "Twilight Watch",
+  "Twilight Watch": [
+    "Сумеречный дозор",
     "Сутінкова варта"
   ],
-  "В тумане дозоры городов, армий и флотов видят на 3 шага дальше.": [
-    "City, army and fleet patrols see 3 steps farther in fog.",
+  "City, army and fleet patrols see 3 steps farther in fog.": [
+    "В тумане дозоры городов, армий и флотов видят на 3 шага дальше.",
     "Дозори міст, армій і флотів у тумані бачать на 3 кроки далі."
   ],
-  "Гостевой порог": [
-    "Guest Threshold",
+  "Guest Threshold": [
+    "Гостевой порог",
     "Гостьовий поріг"
   ],
-  "Наём любого агента стоит на 5% меньше золота.": [
-    "Recruiting any agent costs 5% less gold.",
+  "Recruiting any agent costs 5% less gold.": [
+    "Наём любого агента стоит на 5% меньше золота.",
     "Найм будь-якого агента коштує на 5% менше золота."
   ],
-  "Закладные брусья": [
-    "Embedded Beams",
+  "Embedded Beams": [
+    "Закладные брусья",
     "Закладні бруси"
   ],
-  "Ворота теряют до 3 очков прочности меньше за ход осады.": [
-    "Gates lose up to 3 fewer strength points per siege turn.",
+  "Gates lose up to 3 fewer strength points per siege turn.": [
+    "Ворота теряют до 3 очков прочности меньше за ход осады.",
     "Ворота втрачають до 3 очок міцності менше за хід облоги."
   ],
-  "Ольховые стяжки": [
-    "Alder Ties",
+  "Alder Ties": [
+    "Ольховые стяжки",
     "Вільхові стяжки"
   ],
-  "После снятия осады ворота восстанавливают 5 дополнительных очков прочности за ход.": [
-    "After a siege ends, gates recover 5 extra strength points per turn.",
+  "After a siege ends, gates recover 5 extra strength points per turn.": [
+    "После снятия осады ворота восстанавливают 5 дополнительных очков прочности за ход.",
     "Після зняття облоги ворота відновлюють 5 додаткових очок міцності за хід."
   ],
-  "Запас у канала": [
-    "Canal Stores",
+  "Canal Stores": [
+    "Запас у канала",
     "Запас біля каналу"
   ],
-  "Неосаждённые продовольственные промыслы дают по 1 дополнительной еде, до 3 на державу за ход.": [
-    "Unbesieged food sites produce 1 extra food each, up to 3 per realm per turn.",
+  "Unbesieged food sites produce 1 extra food each, up to 3 per realm per turn.": [
+    "Неосаждённые продовольственные промыслы дают по 1 дополнительной еде, до 3 на державу за ход.",
     "Необложені продовольчі промисли дають по 1 додатковій їжі, до 3 на державу за хід."
   ],
-  "Тихий след": [
-    "Quiet Trail",
+  "Quiet Trail": [
+    "Тихий след",
     "Тихий слід"
   ],
-  "Агенты получают 5 дополнительных ОП в начале своего хода.": [
-    "Agents gain 5 extra movement points at the start of their turn.",
+  "Agents gain 5 extra movement points at the start of their turn.": [
+    "Агенты получают 5 дополнительных ОП в начале своего хода.",
     "Агенти отримують 5 додаткових очок руху на початку свого ходу."
   ],
-  "Ракушечная верфь": [
-    "Shell Shipyard",
+  "Shell Shipyard": [
+    "Ракушечная верфь",
     "Ракушкова верф"
   ],
-  "Строительство корабля стоит на 6% меньше золота.": [
-    "Building a ship costs 6% less gold.",
+  "Building a ship costs 6% less gold.": [
+    "Строительство корабля стоит на 6% меньше золота.",
     "Будівництво корабля коштує на 6% менше золота."
   ],
-  "Засуха": [
-    "Drought",
+  "Drought": [
+    "Засуха",
     "Посуха"
   ],
-  "Благодатные дожди": [
-    "Blessed Rains",
-    "Благодатні дощі"
+  "Bountiful Rains": [
+    "Благодатные дожди",
+    "Рясні дощі"
   ],
-  "Болезнь": [
-    "Disease",
+  "Illness": [
+    "Болезнь",
     "Хвороба"
   ],
-  "Шторм": [
-    "Storm",
+  "Storm": [
+    "Шторм",
     "Шторм"
   ],
-  "Густой туман": [
-    "Dense Fog",
+  "Dense Fog": [
+    "Густой туман",
     "Густий туман"
   ],
-  "Заморозки": [
-    "Frosts",
+  "Frosts": [
+    "Заморозки",
     "Заморозки"
   ],
-  "Паводок": [
-    "Flood",
+  "Flood": [
+    "Паводок",
     "Паводок"
   ],
-  "Попутный ветер": [
-    "Favorable Wind",
+  "Tailwind": [
+    "Попутный ветер",
     "Попутний вітер"
   ],
-  "Снижает урожай. Орошение смягчает потери.": [
-    "Reduces harvests. Irrigation mitigates losses.",
+  "Reduces harvests. Irrigation mitigates losses.": [
+    "Снижает урожай. Орошение смягчает потери.",
     "Знижує врожай. Зрошення пом’якшує втрати."
   ],
-  "Поднимает урожай и ускоряет рост города.": [
-    "Increases harvests and speeds city growth.",
+  "Increases harvests and speeds city growth.": [
+    "Поднимает урожай и ускоряет рост города.",
     "Підвищує врожай і прискорює зростання міста."
   ],
-  "Замедляет рост, ослабляет охрану и мешает её восстановлению.": [
-    "Slows growth, weakens the guard and hinders its recovery.",
+  "Slows growth, weakens the guard and hinders its recovery.": [
+    "Замедляет рост, ослабляет охрану и мешает её восстановлению.",
     "Сповільнює зростання, послаблює охорону й заважає її відновленню."
   ],
-  "Повреждает причал. Дождь приносит дополнительный урожай.": [
-    "Damages the pier. Rain brings an additional harvest.",
+  "Damages the pier. Rain brings an additional harvest.": [
+    "Повреждает причал. Дождь приносит дополнительный урожай.",
     "Пошкоджує причал. Дощ приносить додатковий урожай."
   ],
-  "Города и отряды в зоне тумана видят примерно на треть меньше.": [
-    "Cities and units in fog have roughly one-third less visibility.",
+  "Cities and units in fog have roughly one-third less visibility.": [
+    "Города и отряды в зоне тумана видят примерно на треть меньше.",
     "Міста й загони в зоні туману бачать приблизно на третину менше."
   ],
-  "Город расходует на 2 еды больше за ход и получает на 4 пункта роста меньше.": [
-    "The city consumes 2 more food and gains 4 fewer growth points per turn.",
+  "The city consumes 2 more food and gains 4 fewer growth points per turn.": [
+    "Город расходует на 2 еды больше за ход и получает на 4 пункта роста меньше.",
     "Місто витрачає на 2 їжі більше за хід і отримує на 4 очки зростання менше."
   ],
-  "Дороги через провинцию закрыты для обозов. Город получает на 8%, 14% или 22% меньше налогового дохода в зависимости от силы паводка.": [
-    "Roads through the province are closed to caravans. Tax revenue falls by 8%, 14% or 22%, depending on flood severity.",
+  "Roads through the province are closed to caravans. Tax revenue falls by 8%, 14% or 22%, depending on flood severity.": [
+    "Дороги через провинцию закрыты для обозов. Город получает на 8%, 14% или 22% меньше налогового дохода в зависимости от силы паводка.",
     "Дороги через провінцію закриті для обозів. Податковий дохід міста зменшується на 8%, 14% або 22% залежно від сили паводка."
   ],
-  "Действующие морские рейсы дают на 20% больше золота.": [
-    "Active sea voyages yield 20% more gold.",
+  "Active sea voyages yield 20% more gold.": [
+    "Действующие морские рейсы дают на 20% больше золота.",
     "Чинні морські рейси дають на 20% більше золота."
   ],
-  "Умеренный": [
-    "Moderate",
+  "Moderate": [
+    "Умеренный",
     "Помірний"
   ],
-  "Сильный": [
-    "Strong",
+  "Strong": [
+    "Сильный",
     "Сильний"
   ],
-  "Тяжёлый": [
-    "Severe",
+  "Severe": [
+    "Тяжёлый",
     "Тяжкий"
   ],
-  "{0} паводок. Налоговый доход города снижается на {1}% за раунд. Дороги через провинцию закрыты для обозов.": [
-    "{0} flood. City tax revenue falls by {1}% per round. Roads through the province are closed to caravans.",
+  "{0} flood. City tax revenue falls by {1}% per round. Roads through the province are closed to caravans.": [
+    "{0} паводок. Налоговый доход города снижается на {1}% за раунд. Дороги через провинцию закрыты для обозов.",
     "{0} паводок. Податковий дохід міста знижується на {1}% за раунд. Дороги через провінцію закриті для обозів."
   ],
-  "Городское предложение уже закрыто или недоступно.": [
-    "The city offer has closed or is unavailable.",
+  "The city offer has closed or is unavailable.": [
+    "Городское предложение уже закрыто или недоступно.",
     "Міська пропозиція вже закрита або недоступна."
   ],
-  "Предложение недоступно.": [
-    "The offer is unavailable.",
+  "The offer is unavailable.": [
+    "Предложение недоступно.",
     "Пропозиція недоступна."
   ],
-  "{0}. Уплачено {1} золота. Бонусы действуют следующие {2} собственных хода.": [
-    "{0}. Paid {1} gold. Bonuses last for the next {2} of your turns.",
+  "{0}. Paid {1} gold. Bonuses last for the next {2} of your turns.": [
+    "{0}. Уплачено {1} золота. Бонусы действуют следующие {2} собственных хода.",
     "{0}. Сплачено {1} золота. Бонуси діють наступні {2} ваших ходів."
   ],
-  "{0}. Совет отказался от услуг.": [
-    "{0}. The council declined the services.",
+  "{0}. The council declined the services.": [
+    "{0}. Совет отказался от услуг.",
     "{0}. Рада відмовилася від послуг."
   ],
-  "Причал повреждён · {0}% · {1}. Дождь принёс дополнительный урожай.": [
-    "Pier damaged · {0}% · {1}. Rain brought an additional harvest.",
+  "Pier damaged · {0}% · {1}. Rain brought an additional harvest.": [
+    "Причал повреждён · {0}% · {1}. Дождь принёс дополнительный урожай.",
     "Причал пошкоджено · {0}% · {1}. Дощ приніс додатковий урожай."
   ],
-  "порт закрыт до ремонта": [
-    "port closed for repairs",
+  "port closed for repairs": [
+    "порт закрыт до ремонта",
     "порт закрито до ремонту"
   ],
-  "торговый доход порта снизился": [
-    "port trade income fell",
+  "port trade income fell": [
+    "торговый доход порта снизился",
     "торговий дохід порту зменшився"
   ],
-  "1 раунд": [
-    "1 round",
+  "1 round": [
+    "1 раунд",
     "1 раунд"
   ],
-  "{0} раунда": [
-    "{0} rounds",
+  "{0} rounds": [
+    "{0} раунда",
     "{0} раунди"
   ],
-  "Портовая дань · передано {0} ед. продовольствия.": [
-    "Port tribute · {0} food delivered.",
+  "Port tribute · {0} food delivered.": [
+    "Портовая дань · передано {0} ед. продовольствия.",
     "Портова данина · передано {0} од. продовольства."
   ],
-  "Портовая дань · передано {0} из {1} ед. продовольствия. Город испытывает нехватку.": [
-    "Port tribute · {0} of {1} food delivered. The city faces shortages.",
+  "Port tribute · {0} of {1} food delivered. The city faces shortages.": [
+    "Портовая дань · передано {0} из {1} ед. продовольствия. Город испытывает нехватку.",
     "Портова данина · передано {0} із {1} од. продовольства. Місто потерпає від нестачі."
   ],
-  "Голод · не хватило {0} ед. продовольствия, рост города остановился.": [
-    "Famine · short of {0} food. City growth has stopped.",
+  "Famine · short of {0} food. City growth has stopped.": [
+    "Голод · не хватило {0} ед. продовольствия, рост города остановился.",
     "Голод · забракло {0} од. продовольства, зростання міста зупинилося."
   ],
-  "Запасы еды пополнены. Голод отступил.": [
-    "Food stores replenished. Famine has ended.",
+  "Food stores replenished. Famine has ended.": [
+    "Запасы еды пополнены. Голод отступил.",
     "Запаси їжі поповнено. Голод відступив."
   ],
-  "Город вырос до уровня {0}.": [
-    "The city grew to level {0}.",
+  "The city grew to level {0}.": [
+    "Город вырос до уровня {0}.",
     "Місто зросло до рівня {0}."
   ],
-  "Держава «{0}» объявила войну державе «{1}».": [
-    "{0} declared war on {1}.",
+  "{0} declared war on {1}.": [
+    "Держава «{0}» объявила войну державе «{1}».",
     "Держава «{0}» оголосила війну державі «{1}»."
   ],
-  "В провинции «{0}» восстановлена держава «{1}».": [
-    "The realm of {1} was restored in {0}.",
+  "The realm of {1} was restored in {0}.": [
+    "В провинции «{0}» восстановлена держава «{1}».",
     "У провінції «{0}» відновлено державу «{1}»."
   ],
-  "Провинция «{0}» перешла к державе «{1}» после подкупа.": [
-    "{1} acquired {0} through bribery.",
+  "{1} acquired {0} through bribery.": [
+    "Провинция «{0}» перешла к державе «{1}» после подкупа.",
     "Провінція «{0}» перейшла до держави «{1}» після підкупу."
   ],
-  "Держава «{0}» взяла провинцию «{1}» штурмом.": [
-    "{0} took {1} by assault.",
+  "{0} took {1} by assault.": [
+    "Держава «{0}» взяла провинцию «{1}» штурмом.",
     "Держава «{0}» взяла провінцію «{1}» штурмом."
   ],
-  "Держава «{0}» заняла провинцию «{1}» после сдачи гарнизона.": [
-    "{0} occupied {1} after the garrison surrendered.",
+  "{0} occupied {1} after the garrison surrendered.": [
+    "Держава «{0}» заняла провинцию «{1}» после сдачи гарнизона.",
     "Держава «{0}» зайняла провінцію «{1}» після здачі гарнізону."
   ],
-  "Держава «{0}» заняла провинцию «{1}» без боя.": [
-    "{0} occupied {1} without a fight.",
+  "{0} occupied {1} without a fight.": [
+    "Держава «{0}» заняла провинцию «{1}» без боя.",
     "Держава «{0}» зайняла провінцію «{1}» без бою."
   ],
-  "Провинция «{0}» перешла под власть державы «{1}».": [
-    "{0} passed under the rule of {1}.",
+  "{0} passed under the rule of {1}.": [
+    "Провинция «{0}» перешла под власть державы «{1}».",
     "Провінція «{0}» перейшла під владу держави «{1}»."
   ],
-  "При объявлении войны действующие обязательства были нарушены.": [
-    "The declaration of war violated existing commitments.",
+  "The declaration of war violated existing commitments.": [
+    "При объявлении войны действующие обязательства были нарушены.",
     "Оголошення війни порушило чинні зобов’язання."
   ],
-  "{0} · мятежники вышли из города и собираются взять его.": [
-    "{0} · rebels have left the city and are preparing to seize it.",
+  "{0} · rebels have left the city and are preparing to seize it.": [
+    "{0} · мятежники вышли из города и собираются взять его.",
     "{0} · заколотники вийшли з міста й готуються захопити його."
   ],
-  "Мятежное войско действует за городскими стенами. Если оно возьмёт город, появится независимая держава.": [
-    "A rebel army is operating outside the walls. If it takes the city, an independent realm will emerge.",
+  "A rebel army is operating outside the walls. If it takes the city, an independent realm will emerge.": [
+    "Мятежное войско действует за городскими стенами. Если оно возьмёт город, появится независимая держава.",
     "Повстанське військо діє за міськими мурами. Якщо воно захопить місто, постане незалежна держава."
   ],
-  "{0} провозглашает независимость.": [
-    "{0} declares independence.",
+  "{0} declares independence.": [
+    "{0} провозглашает независимость.",
     "{0} проголошує незалежність."
   ],
-  "{0} · мятежное войско распалось.": [
-    "{0} · the rebel army dispersed.",
+  "{0} · the rebel army dispersed.": [
+    "{0} · мятежное войско распалось.",
     "{0} · повстанське військо розпалося."
   ],
-  "Капитуляция · {0} становится вассалом державы «{1}».": [
-    "Surrender · {0} becomes a vassal of {1}.",
+  "Surrender · {0} becomes a vassal of {1}.": [
+    "Капитуляция · {0} становится вассалом державы «{1}».",
     "Капітуляція · {0} стає васалом держави «{1}»."
   ],
-  "Разграбление · {0} · добыча {1} золота, потеряно жителей {2}.": [
-    "Sack · {0} · {1} gold looted, {2} inhabitants lost.",
+  "Sack · {0} · {1} gold looted, {2} inhabitants lost.": [
+    "Разграбление · {0} · добыча {1} золота, потеряно жителей {2}.",
     "Розграбування · {0} · здобич {1} золота, втрачено мешканців {2}."
   ],
-  "Восстановление · {0} возвращается в провинцию {1} как вассал.": [
-    "Restoration · {0} returns to {1} as a vassal.",
+  "Restoration · {0} returns to {1} as a vassal.": [
+    "Восстановление · {0} возвращается в провинцию {1} как вассал.",
     "Відновлення · {0} повертається до провінції {1} як васал."
   ],
-  "Выход к границе закрыт. Войска ждут безопасного возвращения.": [
-    "The route to the border is closed. Troops await safe withdrawal.",
+  "The route to the border is closed. Troops await safe withdrawal.": [
+    "Выход к границе закрыт. Войска ждут безопасного возвращения.",
     "Вихід до кордону закрито. Війська чекають безпечного повернення."
   ],
-  "Войска отошли за границу и ждут приказа.": [
-    "Troops withdrew across the border and await orders.",
+  "Troops withdrew across the border and await orders.": [
+    "Войска отошли за границу и ждут приказа.",
     "Війська відійшли за кордон і чекають наказу."
   ],
-  "Маршрут отменён. Причал больше недоступен.": [
-    "Route cancelled. The pier is no longer available.",
+  "Route cancelled. The pier is no longer available.": [
+    "Маршрут отменён. Причал больше недоступен.",
     "Маршрут скасовано. Причал більше недоступний."
   ],
-  "Проход через земли державы «{0}» закрыт. Приказ отменён.": [
-    "Passage through the lands of {0} is closed. The order was cancelled.",
+  "Passage through the lands of {0} is closed. The order was cancelled.": [
+    "Проход через земли державы «{0}» закрыт. Приказ отменён.",
     "Прохід землями держави «{0}» закрито. Наказ скасовано."
   ],
-  "Держава «{0}» согласилась вывести войска.": [
-    "{0} agreed to withdraw its troops.",
+  "{0} agreed to withdraw its troops.": [
+    "Держава «{0}» согласилась вывести войска.",
     "Держава «{0}» погодилася вивести війська."
   ],
-  "Держава «{0}» отклонила ультиматум.": [
-    "{0} rejected the ultimatum.",
+  "{0} rejected the ultimatum.": [
+    "Держава «{0}» отклонила ультиматум.",
     "Держава «{0}» відхилила ультиматум."
   ],
-  "Держава «{0}» требует вывода войск державы «{1}».": [
-    "{0} demands the withdrawal of {1}’s troops.",
+  "{0} demands the withdrawal of {1}’s troops.": [
+    "Держава «{0}» требует вывода войск державы «{1}».",
     "Держава «{0}» вимагає виведення військ держави «{1}»."
   ],
-  "Держава «{0}» не стала обострять конфликт. Войска остаются на месте без права прохода.": [
-    "{0} chose not to escalate the conflict. Troops remain without passage rights.",
+  "{0} chose not to escalate the conflict. Troops remain without passage rights.": [
+    "Держава «{0}» не стала обострять конфликт. Войска остаются на месте без права прохода.",
     "Держава «{0}» не стала загострювати конфлікт. Війська залишаються на місці без права проходу."
   ],
-  "Слух о дипломатических переговорах · {0}.": [
-    "Rumor of diplomatic talks · {0}.",
+  "Rumor of diplomatic talks · {0}.": [
+    "Слух о дипломатических переговорах · {0}.",
     "Чутка про дипломатичні переговори · {0}."
   ],
-  "Нарушена выплата по договору": [
-    "Treaty payment missed",
+  "Treaty payment missed": [
+    "Нарушена выплата по договору",
     "Порушено виплату за договором"
   ],
-  "Дань выплачена полностью": [
-    "Tribute paid in full",
+  "Tribute paid in full": [
+    "Дань выплачена полностью",
     "Данину сплачено повністю"
   ],
-  "Дружелюбный": [
-    "Friendly",
+  "Friendly": [
+    "Дружелюбный",
     "Дружній"
   ],
-  "Хитрый": [
-    "Deceitful",
+  "Deceitful": [
+    "Хитрый",
     "Хитрий"
   ],
-  "Благородный": [
-    "Honorable",
+  "Honorable": [
+    "Благородный",
     "Шляхетний"
   ],
-  "Вспыльчивый": [
-    "Hotheaded",
+  "Hotheaded": [
+    "Вспыльчивый",
     "Запальний"
   ],
-  "{0} принимает регентство до совершеннолетия наследника ({1}).": [
-    "{0} becomes regent until the heir ({1}) comes of age.",
+  "{0} becomes regent until the heir ({1}) comes of age.": [
+    "{0} принимает регентство до совершеннолетия наследника ({1}).",
     "{0} приймає регентство до повноліття спадкоємця ({1})."
   ],
-  "{0} принимает титул сёгуна.": [
-    "{0} takes the title of shogun.",
+  "{0} takes the title of shogun.": [
+    "{0} принимает титул сёгуна.",
     "{0} приймає титул сьоґуна."
   ],
-  "Сёгун {0} погиб в бою.": [
-    "Shogun {0} died in battle.",
+  "Shogun {0} died in battle.": [
+    "Сёгун {0} погиб в бою.",
     "Сьоґун {0} загинув у бою."
   ],
-  "Скончался сёгун {0}.": [
-    "Shogun {0} has died.",
+  "Shogun {0} has died.": [
+    "Скончался сёгун {0}.",
     "Помер сьоґун {0}."
   ],
-  "Выберите форму предложения.": [
-    "Choose a proposal type.",
+  "Choose a proposal type.": [
+    "Выберите форму предложения.",
     "Оберіть форму пропозиції."
   ],
-  "Добавьте от одного до шести условий.": [
-    "Add one to six terms.",
+  "Add one to six terms.": [
+    "Добавьте от одного до шести условий.",
     "Додайте від однієї до шести умов."
   ],
-  "Условие неизвестно.": [
-    "Unknown term.",
+  "Unknown term.": [
+    "Условие неизвестно.",
     "Невідома умова."
   ],
-  "Укажите вид договора и срок от одного до восьми раундов.": [
-    "Specify the treaty type and duration from one to eight rounds.",
+  "Specify the treaty type and duration from one to eight rounds.": [
+    "Укажите вид договора и срок от одного до восьми раундов.",
     "Укажіть вид договору і строк від одного до восьми раундів."
   ],
-  "Право прохода даёт одна из сторон переговоров.": [
-    "Passage rights must be granted by one of the negotiating parties.",
+  "Passage rights must be granted by one of the negotiating parties.": [
+    "Право прохода даёт одна из сторон переговоров.",
     "Право проходу надає одна зі сторін переговорів."
   ],
-  "Укажите обе стороны, от одного до восьми выплат и от 1 до 500 единиц золота или продовольствия за выплату.": [
-    "Specify both parties, one to eight payments, and 1 to 500 gold or food per payment.",
-    "Укажіть обидві сторони, від однієї до восьми виплат і від 1 до 500 одиниць золота чи продовольства за виплату."
-  ],
-  "Укажите члена династии, сторону и срок передачи.": [
-    "Specify the dynasty member, party and transfer duration.",
+  "Specify the dynasty member, party and transfer duration.": [
+    "Укажите члена династии, сторону и срок передачи.",
     "Укажіть члена династії, сторону й строк передачі."
   ],
-  "Условия пакета повторяются или противоречат друг другу.": [
-    "The terms are duplicated or contradict one another.",
+  "The terms are duplicated or contradict one another.": [
+    "Условия пакета повторяются или противоречат друг другу.",
     "Умови пакета повторюються або суперечать одна одній."
   ],
-  "Во время войны пакет должен предусматривать мир или перемирие.": [
-    "During war, the package must include peace or a truce.",
+  "During war, the package must include peace or a truce.": [
+    "Во время войны пакет должен предусматривать мир или перемирие.",
     "Під час війни пакет має передбачати мир або перемир’я."
   ],
-  "Мир и перемирие заключают воюющие стороны.": [
-    "Only warring parties can conclude peace or a truce.",
+  "Only warring parties can conclude peace or a truce.": [
+    "Мир и перемирие заключают воюющие стороны.",
     "Мир і перемир’я укладають воюючі сторони."
   ],
-  "Для этого договора стороны должны заключить мир.": [
-    "The parties must make peace before signing this treaty.",
+  "The parties must make peace before signing this treaty.": [
+    "Для этого договора стороны должны заключить мир.",
     "Для цього договору сторони мають укласти мир."
   ],
-  "Один из договоров уже действует между этими сторонами.": [
-    "One of these treaties is already in force between the parties.",
+  "One of these treaties is already in force between the parties.": [
+    "Один из договоров уже действует между этими сторонами.",
     "Один із договорів уже діє між цими сторонами."
   ],
-  "Для союза нужны хотя бы три державы в кампании.": [
-    "An alliance requires at least three realms in the campaign.",
+  "An alliance requires at least three realms in the campaign.": [
+    "Для союза нужны хотя бы три державы в кампании.",
     "Для союзу потрібні щонайменше три держави в кампанії."
   ],
-  "Один из участников уже связан договором с другой державой.": [
-    "A participant already has a treaty with another realm.",
+  "A participant already has a treaty with another realm.": [
+    "Один из участников уже связан договором с другой державой.",
     "Один з учасників уже має договір з іншою державою."
   ],
-  "Одна из сторон не может внести первый платёж.": [
-    "One party cannot make the first payment.",
+  "One party cannot make the first payment.": [
+    "Одна из сторон не может внести первый платёж.",
     "Одна зі сторін не може внести перший платіж."
   ],
-  "На складе не хватает продовольствия для первой поставки.": [
-    "There is not enough food in storage for the first delivery.",
+  "There is not enough food in storage for the first delivery.": [
+    "На складе не хватает продовольствия для первой поставки.",
     "На складі бракує продовольства для першої поставки."
   ],
-  "В казне не хватает золота для первого взноса.": [
-    "The treasury lacks gold for the first payment.",
+  "The treasury lacks gold for the first payment.": [
+    "В казне не хватает золота для первого взноса.",
     "У скарбниці бракує золота для першого внеску."
   ],
-  "Одно из условий передачи члена династии недоступно.": [
-    "One of the dynastic transfer terms is unavailable.",
+  "One of the dynastic transfer terms is unavailable.": [
+    "Одно из условий передачи члена династии недоступно.",
     "Одна з умов передачі члена династії недоступна."
   ],
-  "Другая сторона недоступна для переговоров.": [
-    "The other party is unavailable for negotiations.",
+  "The other party is unavailable for negotiations.": [
+    "Другая сторона недоступна для переговоров.",
     "Інша сторона недоступна для переговорів."
   ],
-  "Совет уже рассматривает другое предложение.": [
-    "The council is already considering another proposal.",
+  "The council is already considering another proposal.": [
+    "Совет уже рассматривает другое предложение.",
     "Рада вже розглядає іншу пропозицію."
   ],
-  "Лимит встречных предложений исчерпан.": [
-    "The counteroffer limit has been reached.",
+  "The counteroffer limit has been reached.": [
+    "Лимит встречных предложений исчерпан.",
     "Ліміт зустрічних пропозицій вичерпано."
   ],
-  "Эти стороны уже вели переговоры в этом раунде.": [
-    "These parties already negotiated this round.",
+  "These parties already negotiated this round.": [
+    "Эти стороны уже вели переговоры в этом раунде.",
     "Ці сторони вже вели переговори цього раунду."
   ],
-  "Это предложение больше не ожидает вашего ответа.": [
-    "This proposal is no longer awaiting your answer.",
+  "This proposal is no longer awaiting your answer.": [
+    "Это предложение больше не ожидает вашего ответа.",
     "Ця пропозиція більше не чекає на вашу відповідь."
   ],
-  "Во встречном предложении нужно изменить условия.": [
-    "A counteroffer must change the terms.",
+  "A counteroffer must change the terms.": [
+    "Во встречном предложении нужно изменить условия.",
     "У зустрічній пропозиції потрібно змінити умови."
   ],
-  "Этот участник не может принять решение за другого.": [
-    "This participant cannot decide for another.",
+  "This participant cannot decide for another.": [
+    "Этот участник не может принять решение за другого.",
     "Цей учасник не може ухвалити рішення за іншого."
   ],
-  "Это требование больше не действует.": [
-    "This demand is no longer in force.",
+  "This demand is no longer in force.": [
+    "Это требование больше не действует.",
     "Ця вимога більше не діє."
   ],
-  "Подтвердите отмену приказа.": [
-    "Confirm cancellation of the order.",
+  "Confirm cancellation of the order.": [
+    "Подтвердите отмену приказа.",
     "Підтвердьте скасування наказу."
   ],
-  "Выберите доступный ответ.": [
-    "Choose an available response.",
+  "Choose an available response.": [
+    "Выберите доступный ответ.",
     "Оберіть доступну відповідь."
   ],
-  "Сначала закройте отчёт о победе и выберите действующее решение.": [
-    "Close the victory report and select an available decision first.",
+  "Close the victory report and select an available decision first.": [
+    "Сначала закройте отчёт о победе и выберите действующее решение.",
     "Спочатку закрийте звіт про перемогу й оберіть чинне рішення."
   ],
-  "Владение этой провинцией уже изменилось.": [
-    "Ownership of this province has already changed.",
+  "Ownership of this province has already changed.": [
+    "Владение этой провинцией уже изменилось.",
     "Власник цієї провінції вже змінився."
   ],
-  "Вассализация недоступна.": [
-    "Vassalization is unavailable.",
+  "Vassalization is unavailable.": [
+    "Вассализация недоступна.",
     "Васалізація недоступна."
   ],
-  "Разграбление недоступно.": [
-    "Sacking is unavailable.",
+  "Sacking is unavailable.": [
+    "Разграбление недоступно.",
     "Розграбування недоступне."
   ],
-  "Восстановление этой державы недоступно.": [
-    "Restoring this realm is unavailable.",
+  "Restoring this realm is unavailable.": [
+    "Восстановление этой державы недоступно.",
     "Відновлення цієї держави недоступне."
   ],
-  "Флот вернулся на карту.": [
-    "The fleet returned to the map.",
+  "The fleet returned to the map.": [
+    "Флот вернулся на карту.",
     "Флот повернувся на карту."
   ],
-  "Флот ждёт безопасной точки для возвращения.": [
-    "The fleet is waiting for a safe return point.",
+  "The fleet is waiting for a safe return point.": [
+    "Флот ждёт безопасной точки для возвращения.",
     "Флот чекає на безпечну точку повернення."
   ],
-  "Армия выведена из закрытой провинции.": [
-    "The army withdrew from the closed province.",
+  "The army withdrew from the closed province.": [
+    "Армия выведена из закрытой провинции.",
     "Армію виведено із закритої провінції."
   ],
-  "Армия ждёт безопасной точки для возвращения.": [
-    "The army is waiting for a safe return point.",
+  "The army is waiting for a safe return point.": [
+    "Армия ждёт безопасной точки для возвращения.",
     "Армія чекає на безпечну точку повернення."
   ],
-  "Армия вернулась на карту.": [
-    "The army returned to the map.",
+  "The army returned to the map.": [
+    "Армия вернулась на карту.",
     "Армія повернулася на карту."
   ],
-  "{0} · блокада порта.": [
-    "{0} · port blockade.",
+  "{0} · port blockade.": [
+    "{0} · блокада порта.",
     "{0} · блокада порту."
   ],
-  "Речная почта · отмечено флотилий {0}.": [
-    "River Post · {0} flotillas spotted.",
+  "River Post · {0} flotillas spotted.": [
+    "Речная почта · отмечено флотилий {0}.",
     "Річкова пошта · помічено флотилій {0}."
   ],
-  "Казна {0}, резервы +{1}.": [
-    "Treasury {0}, reserves +{1}.",
+  "Treasury {0}, reserves +{1}.": [
+    "Казна {0}, резервы +{1}.",
     "Скарбниця {0}, резерви +{1}."
   ],
-  "Начался ход · {0}.": [
-    "Turn started · {0}.",
+  "Turn started · {0}.": [
+    "Начался ход · {0}.",
     "Почався хід · {0}."
   ],
-  "Столица и провинции под контролем {0} из {1} раундов.": [
-    "Capital and provinces held for {0} of {1} rounds.",
+  "Capital and provinces held for {0} of {1} rounds.": [
+    "Столица и провинции под контролем {0} из {1} раундов.",
     "Столиця й провінції під контролем {0} із {1} раундів."
   ],
-  "Имперская столица удержана. Кампания выиграна.": [
-    "The imperial capital has been held. Campaign won.",
+  "The imperial capital has been held. Campaign won.": [
+    "Имперская столица удержана. Кампания выиграна.",
     "Імперську столицю втримано. Кампанію виграно."
   ],
-  "Разведать город": [
-    "Scout City",
+  "Scout City": [
+    "Разведать город",
     "Розвідати місто"
   ],
-  "Создать сеть": [
-    "Establish Network",
+  "Establish Network": [
+    "Создать сеть",
     "Створити мережу"
   ],
-  "Пошатнуть верность": [
-    "Undermine Loyalty",
+  "Undermine Loyalty": [
+    "Пошатнуть верность",
     "Похитнути вірність"
   ],
-  "Укрепить верность": [
-    "Strengthen Loyalty",
+  "Strengthen Loyalty": [
+    "Укрепить верность",
     "Зміцнити вірність"
   ],
-  "Арестовать агента": [
-    "Arrest Agent",
+  "Arrest Agent": [
+    "Арестовать агента",
     "Заарештувати агента"
   ],
-  "Устранить агента": [
-    "Eliminate Agent",
+  "Eliminate Agent": [
+    "Устранить агента",
     "Усунути агента"
   ],
-  "Обратить агента": [
-    "Convert Agent",
+  "Convert Agent": [
+    "Обратить агента",
     "Навернути агента"
   ],
-  "Захватить дипломата": [
-    "Capture Diplomat",
+  "Capture Diplomat": [
+    "Захватить дипломата",
     "Захопити дипломата"
   ],
-  "Подкупить дипломата": [
-    "Bribe Diplomat",
+  "Bribe Diplomat": [
+    "Подкупить дипломата",
     "Підкупити дипломата"
   ],
-  "Разговорить дипломата": [
-    "Persuade Diplomat",
+  "Persuade Diplomat": [
+    "Разговорить дипломата",
     "Розговорити дипломата"
   ],
-  "Подкупить город": [
-    "Bribe City",
+  "Bribe City": [
+    "Подкупить город",
     "Підкупити місто"
   ],
-  "Переманить армию": [
-    "Win Over Army",
+  "Win Over Army": [
+    "Переманить армию",
     "Переманити армію"
   ],
-  "Диверсия против армии": [
-    "Sabotage Army",
+  "Sabotage Army": [
+    "Диверсия против армии",
     "Диверсія проти армії"
   ],
-  "Мастерство": [
-    "Mastery",
+  "Mastery": [
+    "Мастерство",
     "Майстерність"
   ],
-  "Бдительность": [
-    "Vigilance",
+  "Vigilance": [
+    "Бдительность",
     "Пильність"
   ],
-  "Выносливость": [
-    "Endurance",
+  "Endurance": [
+    "Выносливость",
     "Витривалість"
   ],
-  "+12 п. п. к расчёту шанса против агента за уровень. Усиливает и другие задания.": [
-    "+12 percentage points to the chance against agents per level. Also improves other missions.",
+  "+12 percentage points to the chance against agents per level. Also improves other missions.": [
+    "+12 п. п. к расчёту шанса против агента за уровень. Усиливает и другие задания.",
     "+12 відсоткових пунктів до шансу проти агентів за рівень. Посилює й інші завдання."
   ],
-  "−13 п. п. к расчёту шанса чужой операции за уровень. Агента труднее заметить.": [
-    "−13 percentage points to the chance of hostile operations per level. The agent is harder to detect.",
+  "−13 percentage points to the chance of hostile operations per level. The agent is harder to detect.": [
+    "−13 п. п. к расчёту шанса чужой операции за уровень. Агента труднее заметить.",
     "−13 відсоткових пунктів до шансу чужої операції за рівень. Агента важче помітити."
   ],
-  "+8 очков пути в начале своего хода за уровень.": [
-    "+8 movement points at the start of your turn per level.",
+  "+8 movement points at the start of your turn per level.": [
+    "+8 очков пути в начале своего хода за уровень.",
     "+8 очок руху на початку свого ходу за рівень."
   ],
-  "Получены полные дипломатические сведения.": [
-    "Full diplomatic intelligence obtained.",
+  "Full diplomatic intelligence obtained.": [
+    "Получены полные дипломатические сведения.",
     "Отримано повні дипломатичні відомості."
   ],
-  "Получены отдельные дипломатические сведения.": [
-    "Partial diplomatic intelligence obtained.",
+  "Partial diplomatic intelligence obtained.": [
+    "Получены отдельные дипломатические сведения.",
     "Отримано окремі дипломатичні відомості."
   ],
-  "Операция сорвалась. Агент скрылся.": [
-    "The operation failed. The agent escaped.",
+  "The operation failed. The agent escaped.": [
+    "Операция сорвалась. Агент скрылся.",
     "Операція зірвалася. Агент утік."
   ],
-  "Операция сорвалась. Агент погиб.": [
-    "The operation failed. The agent died.",
+  "The operation failed. The agent died.": [
+    "Операция сорвалась. Агент погиб.",
     "Операція зірвалася. Агент загинув."
   ],
-  "Дипломат не выдал сведений.": [
-    "The diplomat revealed nothing.",
+  "The diplomat revealed nothing.": [
+    "Дипломат не выдал сведений.",
     "Дипломат не видав відомостей."
   ],
-  "Цель операции — {0} державы «{1}».": [
-    "Operation target: {0} of {1}.",
+  "Operation target: {0} of {1}.": [
+    "Цель операции — {0} державы «{1}».",
     "Ціль операції — {0} держави «{1}»."
   ],
-  "{0} · задание сорвалось.": [
-    "{0} · mission failed.",
+  "{0} · mission failed.": [
+    "{0} · задание сорвалось.",
     "{0} · завдання зірвалося."
   ],
-  "Агент устранён.": [
-    "The agent was eliminated.",
+  "The agent was eliminated.": [
+    "Агент устранён.",
     "Агента усунуто."
   ],
-  "Агент арестован до его второго следующего хода.": [
-    "The agent is detained until their second following turn.",
+  "The agent is detained until their second following turn.": [
+    "Агент арестован до его второго следующего хода.",
     "Агента заарештовано до його другого наступного ходу."
   ],
-  "Агент перешёл на другую сторону.": [
-    "The agent defected.",
+  "The agent defected.": [
+    "Агент перешёл на другую сторону.",
     "Агент перейшов на інший бік."
   ],
-  "Диверсия задержит армию на следующем ходу.": [
-    "Sabotage will delay the army next turn.",
+  "Sabotage will delay the army next turn.": [
+    "Диверсия задержит армию на следующем ходу.",
     "Диверсія затримає армію наступного ходу."
   ],
-  "Диверсия против армии сорвалась.": [
-    "Army sabotage failed.",
+  "Army sabotage failed.": [
+    "Диверсия против армии сорвалась.",
     "Диверсія проти армії зірвалася."
   ],
-  "{0} присоединился к армии.": [
-    "{0} joined the army.",
+  "{0} joined the army.": [
+    "{0} присоединился к армии.",
     "{0} приєднався до армії."
   ],
-  "{0} покинул армию.": [
-    "{0} left the army.",
+  "{0} left the army.": [
+    "{0} покинул армию.",
     "{0} залишив армію."
   ],
-  "Сначала получите свежие сведения о городе.": [
-    "First obtain fresh intelligence on the city.",
+  "First obtain fresh intelligence on the city.": [
+    "Сначала получите свежие сведения о городе.",
     "Спочатку отримайте свіжі відомості про місто."
   ],
-  "Цель сейчас недоступна.": [
-    "The target is currently unavailable.",
+  "The target is currently unavailable.": [
+    "Цель сейчас недоступна.",
     "Ціль зараз недоступна."
   ],
-  "Агент сейчас недоступен.": [
-    "The agent is currently unavailable.",
+  "The agent is currently unavailable.": [
+    "Агент сейчас недоступен.",
     "Агент зараз недоступний."
   ],
-  "Нет доступного сообщения между этими портами.": [
-    "No connection is available between these ports.",
+  "No connection is available between these ports.": [
+    "Нет доступного сообщения между этими портами.",
     "Немає доступного сполучення між цими портами."
   ],
-  "Агент уже выполнил задание в этот ход.": [
-    "The agent has already completed a mission this turn.",
+  "The agent has already completed a mission this turn.": [
+    "Агент уже выполнил задание в этот ход.",
     "Агент уже виконав завдання цього ходу."
   ],
-  "У агента недостаточно очков хода.": [
-    "The agent lacks movement points.",
+  "The agent lacks movement points.": [
+    "У агента недостаточно очков хода.",
     "Агентові бракує очок руху."
   ],
-  "Сначала подведите агента к городу.": [
-    "Move the agent close to the city first.",
+  "Move the agent close to the city first.": [
+    "Сначала подведите агента к городу.",
     "Спочатку підведіть агента до міста."
   ],
-  "Дипломатический контакт больше недоступен.": [
-    "The diplomatic contact is no longer available.",
+  "The diplomatic contact is no longer available.": [
+    "Дипломатический контакт больше недоступен.",
     "Дипломатичний контакт більше недоступний."
   ],
-  "Подведите агента к месту переговоров.": [
-    "Move the agent to the meeting site.",
+  "Move the agent to the meeting site.": [
+    "Подведите агента к месту переговоров.",
     "Підведіть агента до місця переговорів."
   ],
-  "Не хватает золота.": [
-    "Not enough gold.",
+  "Not enough gold.": [
+    "Не хватает золота.",
     "Бракує золота."
   ],
-  "Этот район нельзя снести.": [
-    "This district cannot be demolished.",
+  "This district cannot be demolished.": [
+    "Этот район нельзя снести.",
     "Цей район не можна знести."
   ],
-  "Городские работы доступны в свой ход.": [
-    "City projects are available on your turn.",
+  "City projects are available on your turn.": [
+    "Городские работы доступны в свой ход.",
     "Міські роботи доступні у свій хід."
   ],
-  "Работы приостановлены сухопутной осадой.": [
-    "Work is suspended by the land siege.",
+  "Work is suspended by the land siege.": [
+    "Работы приостановлены сухопутной осадой.",
     "Роботи призупинено через сухопутну облогу."
   ],
-  "Ремонт приостановлен морской блокадой.": [
-    "Repairs are suspended by the naval blockade.",
+  "Repairs are suspended by the naval blockade.": [
+    "Ремонт приостановлен морской блокадой.",
     "Ремонт призупинено через морську блокаду."
   ],
-  "Городские услуги возобновятся на следующем ходу.": [
-    "City services resume next turn.",
+  "City services resume next turn.": [
+    "Городские услуги возобновятся на следующем ходу.",
     "Міські послуги відновляться наступного ходу."
   ],
-  "Выберите режим блокады.": [
-    "Choose a blockade policy.",
+  "Choose a blockade policy.": [
+    "Выберите режим блокады.",
     "Оберіть режим блокади."
   ],
-  "Ваши войска не блокируют этот порт.": [
-    "Your forces are not blockading this port.",
+  "Your forces are not blockading this port.": [
+    "Ваши войска не блокируют этот порт.",
     "Ваші війська не блокують цей порт."
   ],
-  "Налоги можно устанавливать только для своего города.": [
-    "Taxes can only be set for your own city.",
+  "Taxes can only be set for your own city.": [
+    "Налоги можно устанавливать только для своего города.",
     "Податки можна встановлювати лише для власного міста."
   ],
-  "Эта налоговая ставка недоступна.": [
-    "This tax rate is unavailable.",
+  "This tax rate is unavailable.": [
+    "Эта налоговая ставка недоступна.",
     "Ця податкова ставка недоступна."
   ],
-  "Требуется торговый договор.": [
-    "A trade treaty is required.",
+  "A trade treaty is required.": [
+    "Требуется торговый договор.",
     "Потрібен торговий договір."
   ],
-  "Один из портов блокирован.": [
-    "One of the ports is blockaded.",
+  "One of the ports is blockaded.": [
+    "Один из портов блокирован.",
     "Один із портів заблоковано."
   ],
-  "Один из портовых городов осаждён.": [
-    "One of the port cities is under siege.",
+  "One of the port cities is under siege.": [
+    "Один из портовых городов осаждён.",
     "Одне з портових міст в облозі."
   ],
-  "Поставка ожидает заключения мира.": [
-    "Delivery awaits a peace agreement.",
+  "Delivery awaits a peace agreement.": [
+    "Поставка ожидает заключения мира.",
     "Постачання очікує укладення миру."
   ],
-  "Торговый рейс между портами закрыт.": [
-    "The trade voyage between the ports is closed.",
+  "The trade voyage between the ports is closed.": [
+    "Торговый рейс между портами закрыт.",
     "Торговий рейс між портами закрито."
   ],
-  "У поставщика мало товара.": [
-    "The supplier lacks stock.",
+  "The supplier lacks stock.": [
+    "У поставщика мало товара.",
     "У постачальника замало товару."
   ],
-  "Покупателю не хватает золота.": [
-    "The buyer lacks gold.",
+  "The buyer lacks gold.": [
+    "Покупателю не хватает золота.",
     "Покупцеві бракує золота."
   ],
-  "Выберите 3, 5 или 10 поставок.": [
-    "Choose 3, 5 or 10 deliveries.",
+  "Choose 3, 5 or 10 deliveries.": [
+    "Выберите 3, 5 или 10 поставок.",
     "Оберіть 3, 5 або 10 поставок."
   ],
-  "Присоединились к армии у ворот.": [
-    "Joined the army at the gates.",
+  "Joined the army at the gates.": [
+    "Присоединились к армии у ворот.",
     "Приєдналися до армії біля брами."
   ],
-  "{0} · {1} выступили на соединение.": [
-    "{0} · {1} set out to join the army.",
+  "{0} · {1} set out to join the army.": [
+    "{0} · {1} выступили на соединение.",
     "{0} · {1} вирушили на з’єднання."
   ],
-  "{0} · в армию прибыло отрядов — {1}.": [
-    "{0} · {1} units joined the army.",
+  "{0} · {1} units joined the army.": [
+    "{0} · в армию прибыло отрядов — {1}.",
     "{0} · до армії прибуло загонів — {1}."
   ],
-  "Место встречи потеряно. Подкрепление ждёт приказа на карте.": [
-    "The rendezvous was lost. Reinforcements await orders on the map.",
+  "The rendezvous was lost. Reinforcements await orders on the map.": [
+    "Место встречи потеряно. Подкрепление ждёт приказа на карте.",
     "Місце зустрічі втрачено. Підкріплення чекає наказу на карті."
   ],
-  "Отряды прервали марш при встрече с противником.": [
-    "Units halted their march after encountering an enemy.",
+  "Units halted their march after encountering an enemy.": [
+    "Отряды прервали марш при встрече с противником.",
     "Загони перервали марш при зустрічі з ворогом."
   ],
-  "Армия взята на борт у порта {0}.": [
-    "The army embarked at {0} port.",
+  "The army embarked at {0} port.": [
+    "Армия взята на борт у порта {0}.",
     "Армія піднялася на борт у порту {0}."
   ],
-  "Армия высадилась у порта {0}.": [
-    "The army landed at {0} port.",
+  "The army landed at {0} port.": [
+    "Армия высадилась у порта {0}.",
     "Армія висадилася біля порту {0}."
   ],
-  "Армия перешла на другой флот.": [
-    "The army transferred to another fleet.",
+  "The army transferred to another fleet.": [
+    "Армия перешла на другой флот.",
     "Армія перейшла до іншого флоту."
   ],
-  "Армия погибла вместе с транспортом.": [
-    "The army was lost with its transport.",
+  "The army was lost with its transport.": [
+    "Армия погибла вместе с транспортом.",
     "Армія загинула разом із транспортом."
   ],
-  "{0} · начаты работы «{1}».": [
-    "{0} · work started on {1}.",
+  "{0} · work started on {1}.": [
+    "{0} · начаты работы «{1}».",
     "{0} · розпочато роботи «{1}»."
   ],
-  "{0} · {1} · подготовка завершена.": [
-    "{0} · {1} · training complete.",
+  "{0} · {1} · training complete.": [
+    "{0} · {1} · подготовка завершена.",
     "{0} · {1} · підготовку завершено."
   ],
-  "{0} · сухопутная блокада порта.": [
-    "{0} · land blockade of the port.",
+  "{0} · land blockade of the port.": [
+    "{0} · сухопутная блокада порта.",
     "{0} · сухопутна блокада порту."
   ],
-  "Орошение разрушено · {0}.": [
-    "Irrigation destroyed · {0}.",
+  "Irrigation destroyed · {0}.": [
+    "Орошение разрушено · {0}.",
     "Зрошення зруйновано · {0}."
   ],
-  "Маршрут отменён · причал назначения закрыт.": [
-    "Route cancelled · destination pier closed.",
+  "Route cancelled · destination pier closed.": [
+    "Маршрут отменён · причал назначения закрыт.",
     "Маршрут скасовано · причал призначення закрито."
   ],
-  "Маршрут отменён · {0}": [
-    "Route cancelled · {0}",
+  "Route cancelled · {0}": [
+    "Маршрут отменён · {0}",
     "Маршрут скасовано · {0}"
   ],
-  "Морской бой · победа державы «{0}».": [
-    "Naval battle · victory for {0}.",
+  "Naval battle · victory for {0}.": [
+    "Морской бой · победа державы «{0}».",
     "Морський бій · перемога держави «{0}»."
   ],
-  "Победа державы «{0}».": [
-    "Victory for {0}.",
+  "Victory for {0}.": [
+    "Победа державы «{0}».",
     "Перемога держави «{0}»."
+  ],
+  "The {0} gained independence.": [
+    "Держава «{0}» добилась независимости.",
+    "Держава «{0}» здобула незалежність."
+  ],
+  "The vassal began a war of independence.": [
+    "Вассал начал войну за независимость.",
+    "Васал почав війну за незалежність."
+  ],
+  "The {0} were released from vassalage.": [
+    "Держава «{0}» освобождена от вассальной зависимости.",
+    "Державу «{0}» звільнено від васальної залежності."
+  ],
+  "The {0} recognized the {1} as their suzerain.": [
+    "Держава «{0}» признала сюзеренитет державы «{1}».",
+    "Держава «{0}» визнала сюзеренітет держави «{1}»."
+  ],
+  "The {0} and the {1} entered a war of independence.": [
+    "Державы «{0}» и «{1}» вступили в войну за независимость.",
+    "Держави «{0}» і «{1}» вступили у війну за незалежність."
+  ],
+  "Vassalage between the {0} and the {1} has ended.": [
+    "Державы «{0}» и «{1}» больше не связаны вассальной зависимостью.",
+    "Держави «{0}» і «{1}» більше не пов’язані васальною залежністю."
+  ],
+  "The council accepted the terms.": [
+    "Совет принял условия договора.",
+    "Рада прийняла умови договору."
+  ],
+  "The council rejected the terms.": [
+    "Совет отклонил условия договора.",
+    "Рада відхилила умови договору."
+  ],
+  "The council made a counteroffer.": [
+    "Совет выдвинул встречные условия.",
+    "Рада висунула зустрічні умови."
+  ],
+  "Choose both parties, 1–8 payments and 1–500 units per payment.": [
+    "Укажите обе стороны, от одного до восьми выплат и от 1 до 500 единиц за выплату.",
+    "Виберіть обидві сторони, від 1 до 8 виплат і від 1 до 500 одиниць за виплату."
+  ],
+  "Not enough resources in storage for the first delivery.": [
+    "На складе не хватает ресурсов для первой поставки.",
+    "На складі бракує ресурсів для першої поставки."
+  ],
+  "{0} → {1} · paid {2} {3}.": [
+    "{0} → {1} · выплата {2} {3}.",
+    "{0} → {1} · виплата {2} {3}."
+  ],
+  "{0} missed a payment of {1} {2}. The agreement has ended.": [
+    "{0} пропускает выплату {1} {2}. Договор расторгнут.",
+    "Держава «{0}» пропускає виплату {1} {2}. Договір розірвано."
+  ],
+  "{0} → {1} · {2} {3} per turn · {4} turn": [
+    "«{0}» → «{1}» · {2} {3} за ход · {4} ход",
+    "«{0}» → «{1}» · {2} {3} за хід · {4} хід"
+  ],
+  "{0} → {1} · {2} {3} per turn · {4} turns": [
+    "«{0}» → «{1}» · {2} {3} за ход · {4} ходов",
+    "«{0}» → «{1}» · {2} {3} за хід · {4} ходів"
   ]
 }

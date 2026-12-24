@@ -45,8 +45,8 @@ const order = (project: CityProjectRequest, queue = false, cityId = capitalId): 
 const demolish = (district: CityDemolitionDistrict): CityProjectRequest => ({ kind: 'demolish', district });
 
 function master(state: RealmState, cityId = capitalId) {
-  state.provinceEffects = [{ id: 'master-builder', cityId, faction: 1, kind: 'master-builder', title: 'Мастер-строитель',
-    effects: [{ kind: 'construction-speed', amount: 1, label: 'Дополнительный этап' }, { kind: 'construction-discount', amount: 20, label: 'Скидка' }],
+  state.provinceEffects = [{ id: 'master-builder', cityId, faction: 1, kind: 'master-builder', title: 'Master Builder',
+    effects: [{ kind: 'construction-speed', amount: 1, label: 'Extra stage' }, { kind: 'construction-discount', amount: 20, label: 'Discount' }],
     startsTurn: faction(state).turns, throughTurn: faction(state).turns + 5 }];
 }
 
@@ -92,7 +92,7 @@ describe('city construction queue', () => {
     const before = faction(state);
     state = act(state, order(spearSchool, true));
     expect(faction(state).gold).toBe(before.gold);
-    expect(jobs(state)[1]).toMatchObject({ status: 'waiting', reason: expect.stringContaining('осадой') });
+    expect(jobs(state)[1]).toMatchObject({ status: 'waiting', reason: expect.stringContaining('siege') });
     state = nextTurn(state);
     expect(jobs(state)[0]).toMatchObject({ status: 'paused', remainingTurns: 1 });
     const beforeRefund = faction(state);
@@ -129,8 +129,8 @@ describe('city construction queue', () => {
     city(state).development!.districts = { 'sword-school': 1, forge: 1, workshop: 1, walls: 1 };
     city(state).development!.marketLevel = 2;
     const fort = cityFortification(city(state));
-    expect(realmConstructionQuote(state, capitalId, demolish('sword-school'))).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('Оружейная') });
-    expect(realmConstructionQuote(state, capitalId, demolish('forge'))).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('Осадная мастерская') });
+    expect(realmConstructionQuote(state, capitalId, demolish('sword-school'))).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('Armory') });
+    expect(realmConstructionQuote(state, capitalId, demolish('forge'))).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('Siege workshop') });
     for (const district of ['port', 'level']) {
       expect(actRealm(state, order(demolish(district as CityDemolitionDistrict), true)).state).toBe(state);
     }
@@ -189,7 +189,7 @@ describe('city construction queue', () => {
     const production = cityProduction(city(state)).amount;
     faction(state).stock!.iron = 0;
     state = act(state, order(swordSchool, true));
-    expect(jobs(state)[0]).toMatchObject({ status: 'waiting', reason: expect.stringContaining('материалов') });
+    expect(jobs(state)[0]).toMatchObject({ status: 'waiting', reason: expect.stringContaining('materials') });
     state = act(state, order(spearSchool, true));
     expect(jobs(state).map(({ status }) => status)).toEqual(['active', 'waiting']);
     expect(jobs(state)[0].request).toEqual(spearSchool);

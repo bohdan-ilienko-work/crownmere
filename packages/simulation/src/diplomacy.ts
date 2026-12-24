@@ -44,16 +44,23 @@ export interface RealmVassalage {
   suzerain: number
   vassal: number
   sinceRound: number
+  /** Legacy campaigns kept a vassal on the rolls until the first peace. */
   independenceSince?: number
   tradeLevy?: import('./realm-trade-routes').RealmVassalTradeRate
 }
 
 export type NegotiationIntent = 'offer' | 'demand'
 
+export const FOREIGN_ACTIONS = ['declare-war', 'end-trade', 'revoke-passage', 'break-alliance'] as const
+export type ForeignAction = typeof FOREIGN_ACTIONS[number]
+
 export type NegotiationTerm =
+  | { kind: 'independence'; vassal: number; suzerain: number }
   | { kind: 'treaty'; treaty: Agreement; duration: number; grantor?: number }
-  | { kind: 'tribute'; from: number; to: number; gold: number; turns: number; resource?: 'food' }
+  | { kind: 'tribute'; from: number; to: number; gold: number; turns: number; resource?: import('./realm-development').ProvinceCommodity }
   | { kind: 'hostage'; from: number; to: number; characterId: string; turns: number }
+  | { kind: 'foreign-action'; actor: number; target: number; action: ForeignAction }
+  | { kind: 'military-aid'; from: number; to: number; enemy: number; cityId: string }
 
 export interface NegotiationOffer {
   id: string
@@ -96,8 +103,8 @@ export interface DiplomacyDecision {
   ok: boolean
   reason?: 'invalid-party' | 'pending' | 'already-offered' | 'wrong-status' | 'already-active' | 'partner-taken'
     | 'too-few-factions' | 'stale-request' | 'war-protected' | 'confirm-breach' | 'no-treaty' | 'already-ending'
-    | 'vassalage' | 'vassal-cycle' | 'suzerain-at-peace'
-  war?: { from: number; to: number; broken: PeaceTreaty[] }
+    | 'vassalage' | 'vassal-cycle'
+  war?: { from: number; to: number; broken: PeaceTreaty[]; breachedPeace?: true }
   peace?: { from: number; to: number }
   alliance?: 'available' | 'already-at-war' | 'war-protected'
   termination?: { from: number; to: number; treaty: PeaceTreaty; effectiveRound: number; compactId?: string }
@@ -180,16 +187,14 @@ export function releaseVassalage(state: DiplomacyState, suzerain: number, vassal
   if (relation?.suzerain !== suzerain) return denied('vassalage')
   if (relation.independenceSince !== undefined) return denied('wrong-status')
   state.vassalages = state.vassalages!.filter((item) => item !== relation)
-  record(state, 'vassalage-released', suzerain, vassal)
+  const id = record(state, 'vassalage-released', suzerain, vassal)
+  memory(state, id, vassal, suzerain, 'help', 14, 8)
   return { ok: true }
 }
 
-export function recognizeIndependence(state: DiplomacyState, a: number, b: number): boolean {
-  const relation = vassalageBetween(state, a, b)
-  if (relation?.independenceSince === undefined || diplomaticStatus(state, a, b) === 'war') return false
-  state.vassalages = state.vassalages!.filter((item) => item !== relation)
-  record(state, 'independence-recognized', relation.vassal, relation.suzerain)
-  return true
+export function clearLegacyIndependenceWars(state: DiplomacyState) {
+  if (state.vassalages?.some(({ independenceSince }) => independenceSince !== undefined))
+    state.vassalages = state.vassalages.filter(({ independenceSince }) => independenceSince === undefined)
 }
 
 export function canEnterLand(state: DiplomacyState, visitor: number, owner: number | null): boolean {
@@ -245,6 +250,7 @@ export function hasActiveCompact(state: DiplomacyState, from: number, to: number
 export function advanceDiplomacy(state: DiplomacyState, round: number, living: readonly number[] = state.factionIds): DiplomacyState {
   if (round < state.round) return state
   state.round = round
+  clearLegacyIndependenceWars(state)
   state.factionIds = state.factionIds.filter((id) => living.includes(id))
   state.memories = state.memories.filter(({ through }) => through >= round)
   if (state.vassalages) state.vassalages = state.vassalages.filter(({ suzerain, vassal }) =>
@@ -305,7 +311,6 @@ export function respondToAgreement(state: DiplomacyState, actor: number, id: str
   const responseId = record(state, 'accepted', to, from, treaty)
   if (treaty === 'peace' || treaty === 'truce') {
     pair.status = treaty
-    recognizeIndependence(state, from, to)
     if (treaty === 'truce') pair.truceThrough = state.round + 2
     else pair.warAllowedRound = state.round + 1
     memory(state, `${responseId}/${to}`, from, to, 'peace', 10, 4)
@@ -346,8 +351,9 @@ function checkWarAvailability(state: DiplomacyState, from: number, to: number, c
   if (!pair) return denied('invalid-party')
   if (!independence && vassalageBetween(state, from, to)) return denied('vassalage')
   if (pair.status === 'war') return denied('wrong-status')
-  if (pair.status === 'truce' || state.round < (pair.warAllowedRound ?? 0)) return denied('war-protected')
-  if ((pair.treaties.length || hasActiveCompact(state, from, to)) && !confirmBreach) return denied('confirm-breach')
+  const protectedPeace = pair.status === 'truce' || state.round < (pair.warAllowedRound ?? 0)
+  if (protectedPeace && !independence) return denied('war-protected')
+  if ((protectedPeace || pair.treaties.length || hasActiveCompact(state, from, to)) && !confirmBreach) return denied('confirm-breach')
   return { ok: true }
 }
 
@@ -355,40 +361,39 @@ export function warAvailability(state: DiplomacyState, from: number, to: number,
   return checkWarAvailability(state, from, to, confirmBreach, false)
 }
 
-export function independenceAvailability(state: DiplomacyState, vassal: number, suzerain: number, confirmBreach = false,
-  knowsWar = (a: number, b: number) => diplomaticStatus(state, a, b) === 'war'): DiplomacyDecision {
+export function independenceAvailability(state: DiplomacyState, vassal: number, suzerain: number, confirmBreach = false): DiplomacyDecision {
   const relation = vassalageBetween(state, vassal, suzerain)
   if (relation?.vassal !== vassal || relation.independenceSince !== undefined) return denied('vassalage')
   if (state.pending || state.negotiation) return denied('pending')
-  const distracted = state.factionIds.some((other) => other !== vassal && other !== suzerain
-    && knowsWar(suzerain, other))
-  if (!distracted) return denied('suzerain-at-peace')
   return checkWarAvailability(state, vassal, suzerain, confirmBreach, true)
 }
 
 export function declareIndependence(state: DiplomacyState, vassal: number, suzerain: number, confirmBreach = false): DiplomacyDecision {
   const available = independenceAvailability(state, vassal, suzerain, confirmBreach)
   if (!available.ok) return available
-  vassalageBetween(state, vassal, suzerain)!.independenceSince = state.round
+  state.vassalages = state.vassalages!.filter((relation) => relation.vassal !== vassal)
   record(state, 'independence-war', vassal, suzerain)
   return startWar(state, vassal, suzerain, true)
 }
 
 function startWar(state: DiplomacyState, from: number, to: number, allowCall: boolean): DiplomacyDecision {
   const pair = getDiplomaticPair(state, from, to)!
+  const breachedPeace = pair.status === 'truce' || state.round < (pair.warAllowedRound ?? 0)
+  delete pair.warAllowedRound
+  delete pair.truceThrough
   const broken = pair.treaties.map(({ kind }) => kind)
   pair.treaties = []
   pair.status = 'war'
   const id = record(state, 'war', from, to)
   memory(state, `${id}/declaration`, to, from, 'declaration', -25, 6)
-  if (broken.length || hasActiveCompact(state, from, to)) {
+  if (breachedPeace || broken.length || hasActiveCompact(state, from, to)) {
     record(state, 'betrayal', from, to, undefined, id)
     memory(state, `${id}/broken`, to, from, 'broken-agreement', -30, 8)
     for (const observer of state.factionIds.filter((faction) => faction !== from && faction !== to)) {
       memory(state, `${id}/observer/${observer}`, observer, from, 'reputation', -10, 8)
     }
   }
-  const result: DiplomacyDecision = { ok: true, war: { from, to, broken } }
+  const result: DiplomacyDecision = { ok: true, war: { from, to, broken, ...(breachedPeace ? { breachedPeace: true } : {}) } }
   const ally = allowCall ? treatyPartner(state, to, 'alliance') : undefined
   if (ally === undefined) return result
   if (diplomaticStatus(state, ally, from) === 'war') return { ...result, alliance: 'already-at-war' }
@@ -401,6 +406,29 @@ export function declareWar(state: DiplomacyState, from: number, to: number, { co
   if (state.pending || state.negotiation) return denied('pending')
   const available = warAvailability(state, from, to, confirmBreach)
   return available.ok ? startWar(state, from, to, true) : available
+}
+
+const foreignActionTreaty = { 'end-trade': 'trade', 'revoke-passage': 'passage', 'break-alliance': 'alliance' } as const
+
+export function foreignActionAvailability(state: DiplomacyState, actor: number, target: number, action: ForeignAction): DiplomacyDecision {
+  if (state.pending) return denied('pending')
+  // The pending negotiation is the instrument authorizing the action.
+  const council = { ...state, negotiation: undefined }
+  if (action === 'declare-war') return warAvailability(council, actor, target)
+  if (action === 'revoke-passage') {
+    const passage = getDiplomaticPair(council, actor, target)?.treaties.find(({ kind }) => kind === 'passage')
+    if (passage?.grantor !== undefined && passage.grantor !== actor) return denied('no-treaty')
+  }
+  return treatyTerminationAvailability(council, actor, target, foreignActionTreaty[action])
+}
+
+/** Execute an authorized term on a private diplomacy draft. The ordinary rules and notices still apply. */
+export function applyForeignAction(state: DiplomacyState, actor: number, target: number, action: ForeignAction): DiplomacyDecision {
+  const availability = foreignActionAvailability(state, actor, target, action)
+  if (!availability.ok) return availability
+  if (state.negotiation) return denied('pending')
+  return action === 'declare-war' ? declareWar(state, actor, target)
+    : notifyTreatyTermination(state, actor, target, foreignActionTreaty[action])
 }
 
 export function answerAllianceCall(state: DiplomacyState, actor: number, id: string, accept: boolean, confirmBreach = false): DiplomacyDecision {

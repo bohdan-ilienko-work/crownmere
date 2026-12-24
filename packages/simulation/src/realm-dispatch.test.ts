@@ -71,7 +71,7 @@ describe('strategic army dispatch', () => {
     const order = { type: 'recruit', cityId: home, kind: 'L', destinationArmyId: overseas.id } as const;
     expect(realmRecruitSources(state, overseas.id).find(({ kind }) => kind === 'L')?.source).toBeUndefined();
     expect(actRealm(state, order).state).toBe(state);
-    expect(realmTransferQuote(state, army(state).id, [army(state).units[0].id], overseas.id).error).toContain('сухопутного пути');
+    expect(realmTransferQuote(state, army(state).id, [army(state).units[0].id], overseas.id).error).toContain('permitted route over land');
     expect(side(state).gold).toBe(1000);
     expect(state.cities.some(({ training }) => Boolean(training?.length))).toBe(false);
   });
@@ -124,7 +124,7 @@ describe('strategic army dispatch', () => {
     expect(town(state, home).garrison).toEqual(homeGuards);
     expect(incomingCount(state, target.id)).toBe(2);
     const excess = group(state, source.id).units[0].id;
-    expect(realmTransferQuote(state, source.id, [excess], target.id)).toMatchObject({ room: 2, incoming: 2, error: expect.stringContaining('мест') });
+    expect(realmTransferQuote(state, source.id, [excess], target.id)).toMatchObject({ room: 2, incoming: 2, error: expect.stringContaining('slots are reserved') });
     expect(actRealm(state, { ...order, unitIds: [excess] }).state).toBe(state);
     state = nextTurn(nextTurn(state));
     expect(group(state, target.id).units.slice(-2)).toEqual(selected);
@@ -157,7 +157,7 @@ describe('strategic army dispatch', () => {
     refreshRealmSight(state);
     expect(realmArmyInContact(state, group(state, target.id))).toBe(true);
     expect(realmArmyInContact(state, group(state, source.id))).toBe(false);
-    expect(realmTransferQuote(state, army(state).id, [army(state).units[0].id], target.id).error).toContain('контакте');
+    expect(realmTransferQuote(state, army(state).id, [army(state).units[0].id], target.id).error).toContain('contact');
     state = nextTurn(state);
     expect(group(state, source.id).units).toEqual(source.units);
     expect(group(state, target.id).units).toHaveLength(6);

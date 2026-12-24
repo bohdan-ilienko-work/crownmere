@@ -69,14 +69,14 @@ export function realmEmbarkProblem(state: RealmState, armyId: string, fleetId: s
   const army = cargoArmy(state, armyId);
   const fleet = ownFleet(state, fleetId);
   const port = portState(state, portId);
-  if (state.phase !== 'orders' || state.report || !army || !realmArmyOnLand(army) || !fleet || !port) return 'Выберите свою армию, флот и порт.';
-  if (!fleetDockedAt(fleet, port.dock) || distance(army.position, port.port.gate) > 0.1) return 'Армия должна быть у ворот, а флот у причала одного порта.';
-  if (!allowsRealmDock(state, army.faction, port.city.owner)) return 'Для посадки нужен свой порт или договор о проходе.';
-  if ((!visibleOnly || port.city.owner === army.faction) && cityPortCapacity(port.city) === 0) return 'Причал закрыт до ремонта.';
-  if (army.movement <= 0) return 'У армии закончились очки пути.';
-  if (army.siegeCityId || port.city.siegeArmyId || realmArmyInContact(state, army, visibleOnly)) return 'Посадка недоступна во время осады или контакта.';
-  if (state.blockades.some(({ portId }) => portId === port.city.id) || navalThreat(state, fleet, fleet.position, visibleOnly)) return 'Сначала освободите причал от противника.';
-  if (realmFleetTransportLoad(state, fleet.id) + army.units.length > fleetTransportCapacity(fleet)) return 'Во флоте нет места для всей армии.';
+  if (state.phase !== 'orders' || state.report || !army || !realmArmyOnLand(army) || !fleet || !port) return 'Select your army, fleet, and port.';
+  if (!fleetDockedAt(fleet, port.dock) || distance(army.position, port.port.gate) > 0.1) return 'The army must be at the gates and the fleet at the dock of the same port.';
+  if (!allowsRealmDock(state, army.faction, port.city.owner)) return 'Embarkation requires a port you control or a right-of-passage treaty.';
+  if ((!visibleOnly || port.city.owner === army.faction) && cityPortCapacity(port.city) === 0) return 'Dock closed until repaired.';
+  if (army.movement <= 0) return 'The army has run out of movement points.';
+  if (army.siegeCityId || port.city.siegeArmyId || realmArmyInContact(state, army, visibleOnly)) return 'Embarkation is unavailable during a siege or enemy contact.';
+  if (state.blockades.some(({ portId }) => portId === port.city.id) || navalThreat(state, fleet, fleet.position, visibleOnly)) return 'Clear the enemy from the dock first.';
+  if (realmFleetTransportLoad(state, fleet.id) + army.units.length > fleetTransportCapacity(fleet)) return 'The fleet has too little room for the whole army.';
   return null;
 }
 
@@ -92,7 +92,7 @@ export function beginRealmEmbark(state: RealmState, action: Extract<RealmAction,
   army.movement = 0;
   delete army.marchPath;
   if (action.destinationPortId && portState(state, action.destinationPortId)) fleet.transportPortId = action.destinationPortId;
-  noteRealm(state, 'naval', `Армия взята на борт у порта ${province(action.portId).name}.`, army.faction, [army.faction]);
+  noteRealm(state, 'naval', `The army embarked at ${province(action.portId).name} port.`, army.faction, [army.faction]);
 }
 
 function landingPoint(state: RealmState, army: RealmArmy, port: ReturnType<typeof province>, visibleOnly: boolean): Point | null {
@@ -130,25 +130,25 @@ function disembark(state: RealmState, armyId: string, fleetId: string, portId: s
   const army = cargoArmy(state, armyId);
   const fleet = ownFleet(state, fleetId);
   const port = portState(state, portId);
-  if (state.phase !== 'orders' || state.report || !army || army.embarkedOn !== fleetId || !fleet || !port) return { error: 'Выберите армию на борту и порт высадки.' };
-  if (distance(fleet.position, port.dock) > FLEET_CONTACT_RANGE + EPSILON) return { error: 'Подведите флот к месту высадки.' };
+  if (state.phase !== 'orders' || state.report || !army || army.embarkedOn !== fleetId || !fleet || !port) return { error: 'Select an embarked army and a landing port.' };
+  if (distance(fleet.position, port.dock) > FLEET_CONTACT_RANGE + EPSILON) return { error: 'Move the fleet closer to the landing site.' };
   const hostile = !allowsRealmDock(state, army.faction, port.city.owner);
-  if (hostile && !atWar(state, army.faction, port.city.owner)) return { error: 'Высадка требует права прохода либо войны с владельцем порта.' };
-  if (!hostile && (!visibleOnly || port.city.owner === army.faction) && cityPortCapacity(port.city) === 0) return { error: 'Причал закрыт до ремонта.' };
+  if (hostile && !atWar(state, army.faction, port.city.owner)) return { error: 'Landing requires right of passage or war with the port\'s owner.' };
+  if (!hostile && (!visibleOnly || port.city.owner === army.faction) && cityPortCapacity(port.city) === 0) return { error: 'Dock closed until repaired.' };
   const reachable = hostile
     ? distance(fleet.position, port.dock) <= FLEET_CONTACT_RANGE + EPSILON && Number.isFinite(waterLineCost(fleet.position, port.dock))
     : fleetDockedAt(fleet, port.dock);
-  if (!reachable) return { error: hostile ? 'Подойдите к причалу по воде на восемь шагов.' : 'Сначала подведите флот к причалу.' };
+  if (!reachable) return { error: hostile ? 'Move within eight steps of the dock by water.' : 'Move the fleet to the dock first.' };
   const occupiedDock = hostile && state.fleets.some((other) => !other.held && other.id !== fleet.id && fleetDockedAt(other, port.dock)
     && (!visibleOnly || other.faction === fleet.faction || state.seen[fleet.faction]?.some(({ id, visible }) => id === other.id && visible)));
   const blocked = state.blockades.some(({ portId, fleetId }) => portId === port.city.id
     && state.fleets.some((blockader) => blockader.id === fleetId && blockader.faction !== fleet.faction));
-  if (occupiedDock || blocked || navalThreat(state, fleet, port.dock, visibleOnly)) return { error: 'Сначала освободите место высадки от кораблей противника.' };
-  if (!hostile && port.city.siegeArmyId) return { error: 'Высадка в осаждённом порту недоступна.' };
+  if (occupiedDock || blocked || navalThreat(state, fleet, port.dock, visibleOnly)) return { error: 'Clear enemy ships from the landing site first.' };
+  if (!hostile && port.city.siegeArmyId) return { error: 'Landing is unavailable at a besieged port.' };
   const movementCost = hostile ? HOSTILE_LANDING_COST : 0;
-  if (fleet.movement + EPSILON < movementCost) return { error: 'Для высадки у чужого причала нужно 10 ОП флота.' };
+  if (fleet.movement + EPSILON < movementCost) return { error: 'Landing at another realm\'s dock costs the fleet 10 MP.' };
   const position = landingPoint(state, army, port.port, visibleOnly);
-  if (!position || !Number.isFinite(landCost(position))) return { error: 'У причала нет свободного прохода на берег.' };
+  if (!position || !Number.isFinite(landCost(position))) return { error: 'There is no clear route ashore from the dock.' };
   return { plan: { position, hostile, movementCost } };
 }
 
@@ -169,7 +169,7 @@ export function finishRealmDisembark(state: RealmState, action: Extract<RealmAct
   army.position = landing.plan.position;
   army.movement = 0;
   fleet.movement = Math.max(0, fleet.movement - landing.plan.movementCost);
-  noteRealm(state, 'naval', `Армия высадилась у порта ${province(action.portId).name}.`, army.faction,
+  noteRealm(state, 'naval', `The army landed at ${province(action.portId).name} port.`, army.faction,
     realmEventWitnesses(state, army.position, army.faction));
 }
 
@@ -177,11 +177,11 @@ export function realmCargoTransferProblem(state: RealmState, armyId: string, fro
   const army = cargoArmy(state, armyId);
   const source = ownFleet(state, fromFleetId);
   const target = ownFleet(state, toFleetId);
-  if (state.phase !== 'orders' || state.report || !army || army.embarkedOn !== fromFleetId || !source || !target || source === target) return 'Выберите армию на борту и другой свой флот.';
-  if (distance(source.position, target.position) > FLEET_CONTACT_RANGE + EPSILON || !Number.isFinite(waterLineCost(source.position, target.position))) return 'Флоты должны находиться рядом по открытой воде.';
+  if (state.phase !== 'orders' || state.report || !army || army.embarkedOn !== fromFleetId || !source || !target || source === target) return 'Select an embarked army and another fleet you control.';
+  if (distance(source.position, target.position) > FLEET_CONTACT_RANGE + EPSILON || !Number.isFinite(waterLineCost(source.position, target.position))) return 'The fleets must be close together across open water.';
   if ([source, target].some((fleet) => fleet.movement <= 0 || state.blockades.some(({ fleetId }) => fleetId === fleet.id)
-    || navalThreat(state, fleet, fleet.position, visibleOnly))) return 'Передача недоступна при контакте, блокаде или без ОП.';
-  if (realmFleetTransportLoad(state, target.id) + army.units.length > fleetTransportCapacity(target)) return 'У принимающего флота нет места для армии.';
+    || navalThreat(state, fleet, fleet.position, visibleOnly))) return 'Enemy contact, blockade, or insufficient MP prevents the transfer.';
+  if (realmFleetTransportLoad(state, target.id) + army.units.length > fleetTransportCapacity(target)) return 'The receiving fleet has no room for the army.';
   return null;
 }
 
@@ -197,7 +197,7 @@ export function transferRealmCargo(state: RealmState, action: Extract<RealmActio
   target.movement = 0;
   target.retreated ||= source.retreated;
   source.retreated ||= target.retreated;
-  noteRealm(state, 'naval', 'Армия перешла на другой флот.', army.faction, [army.faction]);
+  noteRealm(state, 'naval', 'The army transferred to another fleet.', army.faction, [army.faction]);
 }
 
 export function synchronizeRealmCargo(state: RealmState): void {
@@ -211,7 +211,7 @@ export function synchronizeRealmCargo(state: RealmState): void {
     if (!fleet || fleet.faction !== army.faction || available < army.units.length) {
       removeRealmArmy(state, army, false);
       releaseHero(state.heroes, army.id, realmFaction(state, army.faction)?.turns ?? 0, true);
-      noteRealm(state, 'naval', 'Армия погибла вместе с транспортом.', army.faction, [army.faction]);
+      noteRealm(state, 'naval', 'The army was lost with its transport.', army.faction, [army.faction]);
       continue;
     }
     room.set(fleet.id, available - army.units.length);

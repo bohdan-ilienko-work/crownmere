@@ -71,7 +71,7 @@ it('keeps the army in place after refusal and lets the owner independently weigh
   expect(war.error).toBeUndefined();
   expect(diplomaticStatus(war.state.diplomacy, 1, 5)).toBe('war');
   expect(war.state.log).toContainEqual(expect.objectContaining({ faction: 5,
-    text: 'Держава «Тритоны» объявила войну державе «Жабы».', details: expect.stringContaining('после отказа вывести войска') }));
+    text: 'Newts declared war on Toads.', details: expect.stringContaining('after the troops refused to withdraw') }));
   expect(war.state.armies.find(a => a.id === guest.id)?.position).toEqual(guest.position);
   expect(realmPassageDecision(war.state)).toBeUndefined();
   const pair = getDiplomaticPair(next.diplomacy, 5, 1)!;
@@ -99,7 +99,7 @@ it('lets a stronger visiting bot refuse a human demand and lets the owner tolera
   const war = actRealm(response, { type: 'answer-passage', id, choice: 'war' }).state;
   expect(diplomaticStatus(war.diplomacy, 1, 2)).toBe('war');
   expect(war.log).toContainEqual(expect.objectContaining({ faction: 1,
-    text: 'Держава «Жабы» объявила войну державе «Карпы».', details: expect.stringContaining('после отказа вывести войска') }));
+    text: 'Toads declared war on Carps.', details: expect.stringContaining('after the troops refused to withdraw') }));
   expect(war.armies.find(a => a.id === guest.id)?.position).toEqual(guest.position);
 });
 
@@ -133,7 +133,7 @@ it('logs the landowner as the aggressor when two bots escalate a rejected ultima
   interruptRealmPassage(state, state.armies.find(({ faction }) => faction === 2)!, 1);
   const result = actRealm(state, { type: 'set-tax-policy', rate: 'normal' });
   expect(result.error).toBeUndefined();
-  expect(result.state.log).toContainEqual(expect.objectContaining({ faction: 2, text: 'Держава «Карпы» отклонила ультиматум.' }));
+  expect(result.state.log).toContainEqual(expect.objectContaining({ faction: 2, text: 'Carps rejected the ultimatum.' }));
   expect(result.state.log).toContainEqual(expect.objectContaining({ faction: 1,
-    text: 'Держава «Жабы» объявила войну державе «Карпы».', details: expect.stringContaining('после отказа вывести войска') }));
+    text: 'Toads declared war on Carps.', details: expect.stringContaining('after the troops refused to withdraw') }));
 });

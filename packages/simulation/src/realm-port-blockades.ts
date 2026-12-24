@@ -113,9 +113,9 @@ export function payRealmPortTradeToll(state: RealmState, payer: number, gold: nu
 }
 
 export function setRealmPortBlockadePolicy(state: RealmState, portId: string, groupId: string, policy: PortBlockadePolicy): string | undefined {
-  if (!portBlockadePolicies.includes(policy)) return 'Выберите режим блокады.';
+  if (!portBlockadePolicies.includes(policy)) return 'Choose a blockade policy.';
   const group = realmPortBlockaders(state, portId).find((item) => item.groupId === groupId && item.faction === state.turn);
-  if (!group) return 'Ваши войска не блокируют этот порт.';
+  if (!group) return 'Your forces are not blockading this port.';
   if (group.kind === 'land') state.armies.find(({ id }) => id === groupId)!.portBlockadePolicy = policy;
   else state.blockades.find((entry) => entry.portId === portId && entry.fleetId === groupId)!.policy = policy;
 }

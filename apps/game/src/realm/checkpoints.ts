@@ -226,7 +226,7 @@ export function createCheckpointStore<T>(options: CheckpointOptions<T>, backend 
 
   function capture(value: T) {
     const identity = options.identify(value);
-    if (!identity) throw new Error("У кампании нет идентификатора.");
+    if (!identity) throw new Error("This campaign has no ID.");
     return { identity: { ...identity }, details: options.describe(value), body: JSON.stringify(value), battle: options.encounter(value) };
   }
 
@@ -238,7 +238,7 @@ export function createCheckpointStore<T>(options: CheckpointOptions<T>, backend 
   async function verifiedWrite(slot: Slot, value: RecordHeader) {
     const serialized = JSON.stringify(value);
     await backend.write(slot, serialized);
-    if (await backend.read(slot) !== serialized) throw new Error("Сохранение не прошло проверку.");
+    if (await backend.read(slot) !== serialized) throw new Error("The save could not be validated.");
   }
 
   async function candidates(slots: Slot[]) {

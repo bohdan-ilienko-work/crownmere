@@ -1,5 +1,7 @@
 export * from "./atlas";
 export * from "./battle";
+export * from "./battle-weather";
+export * from "./battle-siege-weapons";
 export type { BattleFallenBatch } from "./battle-fallen";
 export { battleDeploymentZone, deploymentZoneFits } from "./battle-deployment";
 export * from "./unit-experience";
@@ -8,6 +10,7 @@ export * from "./diplomacy";
 export * from "./heroes";
 export * from "./naval";
 export * from "./battle-replay";
+export * from "./battle-report-record";
 export * from "./realm";
 export * from "./tactical-scenarios";
 export * from "./tactical-camp";
@@ -19,7 +22,7 @@ export * from "./realm-commerce";
 export * from "./realm-dynasty";
 export * from "./realm-events";
 export { MAX_NEGOTIATION_COUNTERS, MAX_NEGOTIATION_GOLD, MAX_NEGOTIATION_TERMS, MAX_NEGOTIATION_TURNS,
-  realmNegotiationPressure, realmNegotiationQuote } from "./realm-negotiation";
+  realmForeignActionOptions, realmMilitaryAidOptions, realmNegotiationPressure, realmNegotiationQuote, tributeAmount } from "./realm-negotiation";
 export type { NegotiationPressure, NegotiationResponse, RealmNegotiationQuote } from "./realm-negotiation";
 export * from "./settlement-plan";
 export { planRealmStart, realmStartDisputes, realmStartRanges, realmStartRole } from "./realm-start";

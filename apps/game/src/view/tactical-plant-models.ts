@@ -1,11 +1,13 @@
 import type { Point } from '@crownmere/simulation';
 import { rng, tint, type Surface } from './geometry';
+import { drawGroundProp, type GroundProp } from './tactical-ground-props';
 
 export type PlantKind = 'meadow-grass' | 'dry-grass' | 'fescue' | 'fern' | 'clover' | 'daisy' | 'poppy'
   | 'bluebell' | 'heather' | 'bramble' | 'shrub' | 'sedge' | 'reed' | 'rush';
 
 export interface GroundPlant {
-  kind: PlantKind;
+  kind: PlantKind | GroundProp;
+  base?: number;
   point: Point;
   scale: number;
   angle: number;
@@ -250,6 +252,11 @@ function shrub(surface: Surface, at: Place, kind: 'bramble' | 'shrub', random: R
 
 function waterStems(surface: Surface, at: Place, kind: 'reed' | 'rush', random: Random) {
   const reed = kind === 'reed';
+  for (let i = 0; i < (reed ? 6 : 4); i++) {
+    const phi = i * 2.4 + random() * .45;
+    blade(surface, at, phi, .19 + random() * .34, .18 + random() * .29, .094,
+      i % 2 ? '#719049' : '#557C48', direction(phi, .07, -.043));
+  }
   for (let i = 0; i < 3; i += 1) {
     const direction = i * tau / 3 + random() * .35;
     const x = Math.cos(direction) * .102;
@@ -257,7 +264,7 @@ function waterStems(surface: Surface, at: Place, kind: 'reed' | 'rush', random: 
     const height = (reed ? .66 : .54) + random() * (reed ? .19 : .25);
     const tip: Tip = [x * 1.58 + .08, y * 1.68, height];
     stem(surface, at, [x, y, 0], tip, .023, reed ? '#76844C' : '#62754A');
-    grain(surface, at, tip, reed ? .054 : .033, reed ? .15 : .075,
+    grain(surface, at, tip, reed ? .059 : .033, reed ? .18 : .075,
       reed ? '#805B43' : '#77724D', reed ? '#AA8761' : '#A39167');
     if (reed || i < 2) {
       leaf(surface, at, [x * 1.19 + .025, y * 1.26, height * .44],
@@ -270,7 +277,7 @@ export function drawGroundPlant(surface: Surface, plant: GroundPlant) {
   const { angle, scale, point: [x, y], kind } = plant;
   const cos = Math.cos(angle) * scale;
   const sin = Math.sin(angle) * scale;
-  const at: Place = ([u, v, height]) => [x + u * cos - v * sin, y + u * sin + v * cos, .051 + height * scale];
+  const at: Place = ([u, v, height]) => [x + u * cos - v * sin, y + u * sin + v * cos, (plant.base ?? .051) + height * scale];
   const random = rng(plant.seed);
   switch (kind) {
     case 'meadow-grass': case 'fescue': case 'sedge': grass(surface, at, kind, random); break;
@@ -282,5 +289,6 @@ export function drawGroundPlant(surface: Surface, plant: GroundPlant) {
     case 'heather': heather(surface, at, random); break;
     case 'bramble': case 'shrub': shrub(surface, at, kind, random); break;
     case 'reed': case 'rush': waterStems(surface, at, kind, random); break;
+    default: drawGroundProp(surface, kind, at, random);
   }
 }

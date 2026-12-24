@@ -1,84 +1,90 @@
-# Коронный плёс
+# Crownmere
 
-Одиночная офлайн-стратегия для iOS, Android и браузера. На карте 60 провинций на двух материках и островах. В полной кампании участвуют 24 державы. Шесть мажоров получают по шесть провинций в сценарии или по 5–7 при случайном старте. Восемнадцать миноров начинают с одной провинции. После старта все державы играют по общим правилам. Для победы нужно удерживать Венечный двор и ещё девять провинций пять раундов подряд. Венечный двор начинает с крепостью шестого уровня и имперской гвардией.
+Crownmere is an offline single-player strategy game for iOS, Android, and browsers. The map contains 60 provinces across two continents and several islands. The full campaign has 24 realms. In a scenario start, each of the six major realms begins with six provinces. With a random start, each receives five to seven. The eighteen minor realms start with one province apiece. Once the campaign begins, all realms follow the same rules.
 
-Сухопутные и морские сражения открываются на том же участке атласа. Приказы можно отдавать на паузе или в реальном времени. Авторасчёт и повторы используют те же правила симуляции. Доступны сценарная кампания, случайный старт с предпросмотром и учебная партия «Первый колокол». В меню кампании есть справочник с поиском по правилам, отрядам, кораблям, кварталам, державам, провинциям и событиям.
+To win, hold Crown Court and nine other provinces for five consecutive rounds. Crown Court starts with a level VI fortress and the imperial guard.
 
-## Подготовка войск и торговля
+Land and naval battles take place in the same part of the atlas where the encounter began. Give orders while paused or in real time. Auto-resolve and replays use the same simulation rules. Play a scenario campaign, preview a random start, or open Training for the First Bell tutorial and practice lessons. The searchable Codex covers rules, units, ships, districts, realms, provinces, and events.
 
-В новом сценарии сводка первого хода показывает войны, договоры и претензии. Нажмите на спорную провинцию для перехода к ней. Вассал управляет своими городами и армиями. Пока сюзерен воюет с третьей державой, вассал может начать войну за независимость через «Отношения». После взятия последнего владения можно принять капитуляцию державы и оставить ей провинцию на правах вассала. Если в захваченной провинции раньше правила исчезнувшая держава, её можно восстановить как вассала. Город можно занять мирно или разграбить. Разграбление приносит трофеи, но повреждает поселение и поднимает недовольство. Восставшее войско может отбить город и основать независимую державу.
+## Recruitment and Trade
 
-Ставку налогов можно назначить всей державе через «Казну» или отдельно каждой провинции. Сводка показывает влияние ставки, снабжения, недавнего захвата, местных войск и других факторов на население, лояльность и недовольство.
+The first-turn briefing shows current wars, treaties, and claims. Select a disputed province to move the camera there. Vassals manage their own cities and armies. On their turn, a vassal can open **Relations**, select their overlord, and negotiate for independence, issue an ultimatum, or declare war. A declaration of war ends vassalage immediately. If an offer is rejected, the vassal can still decide whether to declare war.
 
-«Нанять» в карточке армии подбирает ближайший доступный город для каждого класса и показывает срок подготовки и марша. В «Городе и кварталах» доступны местные заказы и их очередь. При запуске оплачивается работа и занимается профильное либо общее место. Первый ход подготовки засчитывается в начале следующего собственного хода. Агенты поступают на службу сразу.
+Either side can propose an independence agreement in exchange for gold, food, timber, iron, stone, or security guarantees. The overlord can propose **Freedom for aid**. The first payment is delivered on signing. Delivery and alliance terms expire on the agreed date. Independence is permanent.
 
-Ополчению достаточно крепости. Для переобучения выберите ополченцев в своём гарнизоне и нужную школу. Состав и боевой опыт сохраняются. Уцелевшие участники боя получают опыт, который повышает мораль и смягчает штрафы за удары в тыл и с разных сторон.
+After taking a realm's last province, you can accept its surrender and leave it that province as a vassal. You can also restore a defunct realm as a vassal in a province it once ruled. Occupy captured cities peacefully or sack them for loot at the cost of damage and unrest. A rebel army can retake a city and found an independent realm.
 
-У каждого порта своя верфь на 1, 2 или 3 судна по уровню. Морская блокада приостанавливает верфь и ремонт судов, сухопутная осада приостанавливает также подготовку войск. Блокирующая сторона может закрыть рейсы либо пропускать торговлю за дань или продовольствие.
+Set realm-wide taxes in the **Treasury**, or choose a separate rate for each province. The summary shows how taxes, supplies, recent conquest, local forces, and other factors affect population, loyalty, and unrest.
 
-На рынке доступны разовые сделки и контракты на 3, 5 или 10 поставок. Порты I, II и III уровня дают соответственно 2, 4 и 6 мест отдельно для контрактов и разовых сделок. В сделке участвуют оба порта. Каждый порт может провести с одной державой один разовый обмен за ход. При временной остановке поставки деньги за неё не списываются. Можно заключить несколько торговых договоров, каждый добавляет 8 золота за ход при открытых рейсах у обеих сторон.
+**Recruit** on the army card finds the nearest eligible city for each unit class and shows the training and marching times. **City and districts** shows local orders and their queue. Starting an order pays its cost and occupies a specialist or general slot. The first turn of training counts at the start of your next turn. Agents enter service immediately.
 
-## Журнал и городские работы
+Militia need only a fortress. To retrain a garrison militia unit, select it and choose a school. It keeps its personnel and combat experience. Survivors gain experience that raises morale and reduces penalties from rear attacks and attacks from multiple directions.
 
-Откройте «Журнал» на нижней панели. В хронике есть поиск, фильтры, подробности битв, войны, союзы, новости провинций и сроки действующих эффектов. Сведения о чужих войсках и боях зависят от обзора. Цифра на кнопке показывает число отложенных решений. Их нужно принять до передачи хода.
+A port's shipyard can work on one, two, or three ships, depending on port level. A naval blockade suspends shipbuilding and repairs. A land siege also suspends troop training. The blockading side can close routes or allow trade in exchange for tribute or food.
 
-В кампании 39 видов случайных событий и восемь погодных состояний. У каждой новой партии свой календарь. После загрузки продолжается уже начавшийся сезон. Засуха длится два раунда, орошение снижает ущерб. Приморский и речной туман сокращает обзор, внутренние северные заморозки повышают расход еды и замедляют рост, паводок перекрывает караванные дороги и снижает доход провинции, а попутный ветер повышает выручку открытых портов. Эффекты и оставшийся срок показаны в журнале. Голод зависит от запасов и расходов. Приглашённые мастера берут оплату один раз. Временный бонус начинается со следующего собственного хода. Боевые наставники обучают свой род войск по всей державе, пока город остаётся вашим.
+Markets offer spot trades and contracts for three, five, or ten deliveries. Level I, II, and III ports have two, four, and six slots respectively, with separate capacity for contracts and spot trades. Both ports participate. Each port can make one spot trade with a given realm per turn. Payment pauses when the corresponding delivery pauses. Each active trade treaty adds eight gold per turn while both sides have open routes.
 
-Отделённые части и новые армии из городского набора начинают службу без полководца. После трудной победы в журнале может появиться кандидат. Назначение даёт полководца со своим конным эскортом и одним свободным очком навыков.
+## Journal and City Projects
 
-В городском разделе «Строительство» можно ставить работы в очередь и отменять их. Ожидание бесплатно. У начатой стройки возвращается стоимость незавершённых этапов. Районы строятся и улучшаются несколько ходов. Снос занимает один ход для I уровня и два для II–III. До завершения сноса район работает. Порт и цитадель защищены.
+Open **Journal** from the bottom panel to search or filter battle reports, wars, alliances, province news, and active effects. Sight determines which foreign troops and battles appear. The button shows the number of deferred decisions, which must be resolved before ending the turn.
 
-## Торговые пути и границы
+The campaign has 39 random event types and eight weather states. Each campaign has its own calendar, which persists across saves. Drought lasts two rounds, and irrigation reduces its impact. Coastal and river mist limits sight. Northern inland frost increases food consumption and slows growth. Flooding closes caravan routes and reduces provincial income. A tailwind raises revenue from open ports. The journal shows effects and their remaining duration. Starvation depends on food stocks and consumption. Visiting masters charge a single fee, with temporary bonuses starting on your next turn. Military instructors grant class-specific training across the realm while their city remains under your control.
 
-«Пути» открывают список видимых караванов и рейсов. Пунктир можно скрыть в этом окне. Для перехвата подведите армию на 8 шагов или флот на 12. Приказ стоит 10 ОП. Оставьте группу на месте для сбора четверти выручки или захвата половины груза. Перехват портит отношения, в мирное время снижает честь и может спровоцировать войну. Свои, союзные и зависимые пути защищены. Сюзерен может установить долю в торговле вассала через «Отношения».
+Detachments and newly recruited city armies begin without a general. A difficult victory can produce a candidate in the journal. Commissioning them grants a general with a mounted guard and one unspent skill point.
 
-Цветной пунктир со стрелками показывает остановки дальнего марша. Армия или флот продолжат путь в начале следующего собственного хода. Кнопка «Отменить марш» снимает приказ. Если проход закрыли, старый приказ отменяется. Войска внутри закрытой провинции могут отойти до границы. Владелец территории может предъявить ультиматум. Только согласие гостя запускает отход. При отказе армия остаётся на месте, хозяин земель может отложить спор или объявить войну, если это разрешают договоры. Для ботов выбор зависит от ближайших сил, отношений и характера правителя.
+Queue or cancel projects under **Construction**. Queued projects incur no charge until they start. Cancelling an active project refunds its unfinished stages. Building and upgrading districts takes several turns. Demolition takes one turn at level I and two turns at levels II and III. A district keeps operating until demolition is complete. Ports and citadels are protected from demolition.
 
-## Управление
+## Trade Routes and Borders
 
-- Выберите армию или флот и коснитесь цели на карте. Переход начнётся сразу в пределах оставшихся очков пути. Крестик на карточке сбрасывает выбор. Чтобы отправить только один отряд, перед указанием цели коснитесь его портрета в карточке армии.
-- В своём городе армия входит в гарнизон при наличии места. Возле вражеского города для осады или штурма нужно 10 ОП. Перед штурмом доступны ручной бой, авторасчёт, отступление и переход к осаде. Полевой гарнизон может за 10 ОП совершить вылазку. Местная охрана при этом остаётся в стенах.
-- В «Составе и передаче» выберите части и полководца. В пределах прямой передачи они сразу присоединятся к армии. При дальнем переходе проверьте число ходов. Колонна на карте следует за получателем по доступному сухопутному пути. Море пересекают на кораблях.
-- Чтобы перевезти армию, подведите её к воротам порта, а флот к причалу. Выберите армию, откройте порт и нажмите «Посадить на корабли». Вместимость зависит от состава флота. На другом берегу откройте порт с выбранным флотом и нажмите «Высадить армию». К чужому порту нужен договор о проходе или свободный подход для десанта.
-- Развивайте крепости, военные и производственные кварталы в разделе «Город и кварталы». Развитие открывает элитный найм и увеличивает производство. Для заморского обмена товарами обеим сторонам нужен действующий порт.
-- Названия городов известны с начала партии. Дальние владения раскрывают разведка, торговля и союзы. Торговые партнёры сообщают о городах, союзники делятся обзором войск.
-- Откройте «Агенты» для найма и миссий. Ниндзя разведует города и создаёт сети. Монах меняет лояльность и защищает свой город от вражеского влияния. Юрист арестовывает обнаруженных агентов и переманивает доступные города и армии.
-- На стратегической карте управление расположено поверх ландшафта. Карточку выбранного города или армии можно свернуть. Кнопка «Осмотреть карту» скрывает панели и оставляет перемещение и приближение камеры.
-- Перетаскивайте карту одним пальцем. Меняйте масштаб двумя пальцами или кнопками. Двойное касание пустого участка приближает карту. Для плавного зума коснитесь карты, затем снова коснитесь и ведите палец вниз для приближения или вверх для отдаления. В бою камера двигается и на паузе.
-- В расстановке выберите отряд и нажмите «Расставить». Коснитесь места на доступной местности или перетащите выбранную группу. Путь и габариты отряда проверяются на общей геометрии.
-- Чтобы управлять несколькими отрядами, проведите по их карточкам или включите «Группа» и выберите карточки касаниями. Приказ движения распределяет строй по соседним свободным позициям.
-- Оставьте пехоту в лесу с приказом «Держать», чтобы подготовить засаду. Первый удар раскрывает отряд. Конница в лесу медленнее и наносит меньше урона.
-- В настройках можно включить крупный текст и сокращённую анимацию, отдельно управлять музыкой, окружением, сигналами и вибрацией.
+**Routes** lists visible caravans and voyages and lets you hide their dotted lines. To intercept a route, move an army within eight paces or a fleet within twelve. The order costs 10 movement points (MP). Keep the force in place to collect a quarter of the revenue or seize half the cargo. Interception harms relations. In peacetime it also lowers honor and may provoke war. Your own routes and those of allies and vassals are protected. An overlord can set its share of a vassal's trade through **Relations**.
 
-## Подкрепления и штурм
+Colored arrows on a dotted route show the stops of a long march. The army or fleet resumes movement at the start of its next turn. Choose **Cancel march** to clear the order. Closing access cancels an existing route through the province. Troops already inside can withdraw to the border. The owner can issue an ultimatum. Withdrawal begins only if the visiting realm accepts. On refusal, the army stays put. The territorial owner can defer the dispute or declare war if treaties permit. AI decisions depend on nearby forces, relations, and the ruler's temperament.
 
-В кампании свободная полевая армия может прийти на помощь своей державе или союзнику при штурме, вылазке или полевом сражении. Радиус составляет 42 шага от места боя, а стоимость доступного сухопутного маршрута должна укладываться в 52 очка. Гарнизоны, осаждающие город армии, войска на кораблях и уже отступившие группы в резерв не попадают.
+## Controls
 
-По оборонительному союзу армия может прийти и в атаку, и в оборону, если её держава уже воюет с противником. Исключение составляют штурмы нейтральных городов. Для подхода к месту боя можно пересечь землю союзника. Обычный проход и движение через земли третьих держав требуют отдельных договоров.
+- Select an army or fleet and tap its destination to move within its remaining MP. Close the card to clear the selection. To move one unit separately, select its portrait on the army card before tapping the destination.
+- An army can enter a friendly garrison if it has room. Spend 10 MP to besiege or assault an enemy city. Before an assault, choose to fight manually, auto-resolve, withdraw, or begin a siege. A field army in the garrison can sortie for 10 MP while the local guard stays behind the walls.
+- Use **Composition and transfers** to select troops and a general. A direct transfer is immediate. Check the estimated travel time for distant recipients. A marching column follows the receiving force by a passable land route. Crossing open water requires ships.
+- To transport an army, bring it to the city gate and move a fleet to the harbor. Select the army, open the port, and choose **Embark**. Capacity depends on the fleet's composition. At the destination, select the fleet, open the port, and choose **Disembark army**. An allied or foreign port requires passage rights or an open approach for a landing.
+- Upgrade fortresses, military districts, and production districts under **City and districts**. Development unlocks elite recruits and increases production. Overseas trade requires an operating port at each end.
+- City names are visible from the start. Scouting, trade, and alliances reveal distant holdings. Trade partners report on cities, while allies share troop sight.
+- Open **Agents** to recruit and assign missions. Ninjas scout cities and establish intelligence networks. Monks influence loyalty and protect friendly cities from hostile influence. Lawyers arrest exposed agents and persuade eligible cities or armies to defect.
+- The campaign interface overlays the terrain. Collapse the selected city's or army's card when you need more space. **Inspect map** hides panels while retaining camera controls.
+- Drag with one finger. Pinch or use the buttons to zoom. Double-tap an empty area to zoom in. For continuous zoom, tap the map, then touch again and drag down to zoom in or up to zoom out. The battle camera can move while paused.
+- In deployment, select a unit and tap legal terrain or drag the selected formation. The simulation checks both its route and its footprint against the same terrain geometry.
+- Select several units by dragging across their cards, using box selection, or enabling group mode and tapping cards. Movement orders assign units to nearby free positions.
+- Give infantry a hold order in the woods to prepare an ambush. The first strike reveals the unit. Woods slow cavalry and reduce its damage.
+- Settings offer larger text and reduced motion and provide separate controls for music, ambient sounds, sound effects, and vibration.
 
-Союзными отрядами командует ИИ. Нажмите на их флаг, чтобы перевести камеру, или на число отрядов, чтобы посмотреть состав. Если ваша армия может выручить союзника в бою двух других держав, выберите, отправлять ли её под управлением ИИ. Отказ оставляет армию на месте. Боты помогают друг другу без участия игрока.
+## Reinforcements and Assaults
 
-Перед боем показаны направление подхода и время прибытия каждой своей армии. Нажмите на флажок с таймером, чтобы посмотреть место входа. Пока отображается «Прибыли», повторное нажатие выберет подошедшие отряды. Подкрепления защитника входят снаружи стен. После боя участвовавшие армии сохраняют отдельный состав и расходуют оставшееся движение. Если бой закончился до их прибытия, время и бойцы у них сохраняются.
+In campaign, an available field army can reinforce its own realm or an ally during an assault, sortie, or field battle. The army must be within 42 paces and the passable land route must cost at most 52 MP. Garrisoned, besieging, embarked, and already-retreated armies are ineligible.
 
-Коснитесь нужных ворот для атаки или выберите пехоту и коснитесь стены для установки лестницы. Инженеры поблизости ускоряют установку вдвое. Стрелы наносят потери, но отряд продолжает ставить лестницу, пока держится. Удар в ближнем бою или попадание баллисты срывает установку. Движение в гору замедляет наступление. После прорыва удерживайте площадь у цитадели десять секунд.
+A defensive alliance permits reinforcement on either side while the ally is at war with the opponent. Assaults on neutral cities are the exception. Reinforcements can cross allied land to join a battle. Ordinary movement and crossing third-party land require separate passage agreements.
 
-При обороне выберите лучников, копейщиков или мечников и коснитесь стены или метки свободного поста. Во время расстановки отряд сразу занимает пост, в бою поднимается по лестнице со двора. Чтобы спуститься, коснитесь земли во дворе. Лучники с высоты стреляют дальше.
+AI controls allied units. Select their flag to move the camera or the unit count to inspect their troops. If your army can reinforce an allied battle between two other realms, choose whether to send it under AI control. Declining keeps the army in place. AI realms reinforce each other independently of the player.
 
-Пост прикрывает ближайший участок стены до ворот. У верхнего края лестницы отряды успевают обменяться ударами до трёх раз. Оба отряда теряют бойцов и боевой дух. Отбитый отряд спускается обратно и может повторить штурм, если не обращён в бегство. Если караул отступит или уйдёт с поста, нападающие смогут пройти во двор.
+Before the battle, the interface shows the direction and arrival time of each friendly army. Tap the flag and timer to see its entrance. While the arrival notice is visible, tap it again to select the arriving units. Defensive reinforcements enter outside the walls. Participating armies retain their separate rosters and spend their remaining movement. Armies that arrive after the battle ends retain their units and movement.
 
-Пешие и конные лучники в рукопашной убирают лук и достают кинжалы. Значок клинка на карточке выбранного отряда показывает смену оружия. Когда контакт прерван, стрельба возобновляется по прежней цели, если она доступна. Лучников стоит прикрывать пехотой. Даже лёгкие мечники сильнее них в прямой схватке. На стене лучники продолжают стрелять поверх края, пока противник не доберётся до их поста.
+Tap the gate you want to attack, or select infantry and tap a wall to raise ladders. Nearby engineers halve ladder setup time. Arrows inflict casualties, but the unit keeps working while it holds. A melee hit or ballista strike interrupts setup. Uphill movement slows the advance. After breaching the defenses, hold the square by the citadel for ten seconds.
 
-Цитадель стоит внутри последнего пояса стен. В тесном городе у воды она занимает меньше места, чтобы сохранить проход от ворот к площади. Высота укреплений зависит от уровня города, развития стен и материала. На смену частоколу приходят бревенчатые или каменные стены. В лесных провинциях внешний пояс может остаться деревянным, когда внутренний уже перестроен в камне.
+On defense, select archers, spearmen, or swordsmen and tap a wall or an unoccupied station. During deployment the unit takes the station immediately. During combat it climbs from the courtyard. Tap the ground inside the walls to descend. Elevation extends archers' range.
 
-## Город и двор
+A wall post covers its neighboring segment up to the gate. At the top of a ladder, both units may exchange blows up to three times, costing personnel and morale. A repelled unit descends and can try again if it has not routed. Attackers can reach the courtyard when the defenders retreat or leave the post.
 
-В 25 приморских провинциях есть порт. Отдельно улучшайте причал, рынок и местный особый район до III уровня. Уровень порта влияет на доход от открытых рейсов, а уровень рынка на объём партии товаров. Повреждённому штормом порту нужен ремонт. При состоянии причала ниже 45% рейсы прекращаются.
+Foot and mounted archers draw daggers in melee. A blade icon on the selected unit card shows the weapon change. After leaving melee, archers resume firing at their previous target if it remains available. Even light swordsmen beat archers in a direct fight, so protect them with infantry. Wall archers can fire over the edge until the enemy reaches their station.
 
-В «Отношениях» можно проверить союзы держав, обсудить условия и сделать встречное предложение. Чужие правители ведут переговоры и между собой. Сведения о публичных договорах доступны в хронике.
+The citadel sits inside the innermost wall ring. In cramped waterfront cities, it has a smaller footprint to keep the route from the gates to the square open. The settlement level, wall upgrades, and materials determine fortification height. Log or stone walls replace palisades. In wooded provinces, an outer wooden ring can remain after the inner ring is rebuilt in stone.
 
-## Запуск
+## Cities and Fortifications
 
-Нужны Node.js 22.14+ и pnpm 11.9.0.
+Twenty-five coastal provinces have ports. Upgrade the harbor, market, and local specialty district separately to level III. Port level affects open-voyage revenue, while market level affects shipment size. Storm damage requires repairs. Voyages stop when harbor condition falls below 45%.
+
+Use **Relations** to inspect alliances, discuss terms, and make counteroffers. Foreign rulers negotiate with one another. The journal records public treaties.
+
+## Getting Started
+
+Install Node.js 22.14 or later and pnpm 11.9.0. Run the following commands.
 
 ```sh
 pnpm install
@@ -88,25 +94,25 @@ pnpm test
 pnpm build
 ```
 
-Перейдите по адресу, который покажет Vite. Веб-клиент сохраняет кампанию в IndexedDB. Параметр `?lab` открывает диагностику на 120, 240 и 480 бойцов с повторяемыми сценами и экспортом результатов. Параметр `?scenario=willow` открывает исходный прототип переправы с его отдельным сохранением.
+Open the address printed by Vite. The web client stores campaigns in IndexedDB. Add `?lab` for repeatable diagnostics with 120, 240, or 480 combatants and results export. Add `?scenario=willow` to open the original crossing prototype, which has its own save.
 
-## Мобильные проекты
+## Mobile Projects
 
 ```sh
 pnpm mobile:ios
 pnpm mobile:android
 ```
 
-Команды собирают клиент, копируют его в оболочки Capacitor и открывают Xcode или Android Studio. Проект iOS использует Swift Package Manager. Для Android нужны JDK 21 и Android SDK 35. На телефонах интерфейс открывается горизонтально, игровые ресурсы упакованы локально. Кампания и незавершённый бой сохраняются в каталоге данных приложения.
+These commands build the client, copy it into the Capacitor shells, and open Xcode or Android Studio. The iOS project uses Swift Package Manager. Android requires JDK 21 and Android SDK 35. Phones use landscape orientation and package game assets locally. The campaign and any unfinished battle persist in the app's data directory.
 
-## Монорепозиторий
+## Monorepo Layout
 
-| Путь | Содержимое |
+| Path | Contents |
 | --- | --- |
-| [apps/game](apps/game) | React, Babylon.js и WebGL 2, сенсорный интерфейс, локальные сохранения, оболочки Capacitor |
-| [packages/simulation](packages/simulation) | Кампания, маршруты, дипломатия, командиры, сухопутные и морские бои, повторы и тесты |
-| [docs](docs) | Исходный GDD в Markdown и иллюстрированном PDF |
+| [apps/game](apps/game) | React, Babylon.js and WebGL 2, touch UI, local saves, and Capacitor shells |
+| [packages/simulation](packages/simulation) | Campaign, routes, diplomacy, commanders, land and naval battles, replays, and tests |
+| [docs](docs) | Game design documentation in Markdown and illustrated PDF |
 
-Материки и острова разделены открытым морем. Дороги ведут по побережью, через лесные массивы и горные проходы. Сухопутные переправы соединяют только берега рек. Проходимость, лес и хребты общие для глобальной карты и тактического поля. Целевые замеры GDD на физических устройствах доступны через диагностический режим.
+Open sea separates the continents and islands. Roads follow shores and pass through forests and mountains. Land crossings link river banks. Terrain passability, forests, and ridges are shared by the world map and the tactical battlefield. Use diagnostics to collect GDD performance measurements on physical devices.
 
-[Текст GDD](docs/Crownmere-GDD.md) · [Иллюстрированный GDD](docs/Crownmere-GDD.pdf)
+[Game Design Document](docs/Crownmere-GDD.md) · [Illustrated Game Design Document](docs/Crownmere-GDD.pdf)

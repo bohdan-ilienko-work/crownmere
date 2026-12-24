@@ -169,7 +169,7 @@ describe('land combat', () => {
     expect(deployBattleUnit(state, 'guard', [136, 58])).toBe(true)
   })
 
-  it('waits at a crowded crossing and resumes without replacing the order', () => {
+  it('passes a friendly formation at a crowded crossing without replacing either order', () => {
     const state = createBattle(field([
       { id: 'mover', side: 'attacker', kind: 'L', strength: 100, position: [30, 70] },
       { id: 'front', side: 'attacker', kind: 'L', strength: 100, position: [50, 70] },
@@ -178,11 +178,13 @@ describe('land combat', () => {
     const corridor = { costAt: ([, z]: readonly [number, number]) => z >= 66 && z <= 74 ? 1 : Infinity }
     expect(issueBattleOrder(state, 'mover', { type: 'move', to: [100, 70] }, corridor)).toBe(true)
     advance(state, 75, corridor)
-    expect(state.units[0].blockedTicks).toBeGreaterThanOrEqual(20)
+    expect(state.units[0].position[0]).toBeGreaterThan(50)
     expect(state.units[0].order).toEqual({ type: 'move', to: [100, 70] })
-    expect(issueBattleOrder(state, 'front', { type: 'move', to: [115, 70] }, corridor)).toBe(true)
+    expect(state.units[1].position[1]).not.toBe(70)
+    expect(state.units[1].order).toEqual({ type: 'hold' })
     advance(state, 200, corridor)
     expect(state.units[0]).toMatchObject({ position: [100, 70], blockedTicks: 0, order: { type: 'hold' } })
+    expect(state.logs.filter(({ type }) => type === 'order')).toHaveLength(1)
   })
 
   it('pauses an archer pursuit for compulsory melee, then resumes the original mark', () => {

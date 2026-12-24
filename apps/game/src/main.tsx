@@ -13,7 +13,7 @@ const search = new URLSearchParams(location.search);
 const Lab = lazy(() => import("./realm/PerformanceLab").then(({ PerformanceLab }) => ({ default: PerformanceLab })));
 const Willow = lazy(() => import("./App").then(({ App }) => ({ default: App })));
 createRoot(document.getElementById("root")!).render(
-  <Suspense fallback={<div className="map-banner">Открываем карту…</div>}>
+  <Suspense fallback={<div className="map-banner">Opening the map…</div>}>
     {search.has("lab") ? <Lab /> : search.get("scenario") === "willow" ? <Willow /> : <Root />}
   </Suspense>,
 );

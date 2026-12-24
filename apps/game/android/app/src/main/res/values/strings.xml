@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Коронный плёс</string>
-    <string name="title_activity_main">Коронный плёс</string>
-    <string name="package_name">game.crownmere</string>
-    <string name="custom_url_scheme">game.crownmere</string>
+    <string name="app_name">Crownmere</string>
+    <string name="title_activity_main">Crownmere</string>
+    <string name="package_name" translatable="false">game.crownmere</string>
+    <string name="custom_url_scheme" translatable="false">game.crownmere</string>
 </resources>

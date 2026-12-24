@@ -23,7 +23,7 @@ function siege(cityId: string, tutorial = false) {
   expect(declareWar(state.diplomacy, 1, 4).ok).toBe(true);
   const ledger = state.factions.find(({ id }) => id === 1)!.ledger!;
   const nextSiegeTick = () => finishRealmPreparation(state, ledger);
-  return { state, city, defender, nextSiegeTick };
+  return { state, city, attacker, defender, nextSiegeTick };
 }
 
 it('waits for the inner gate, then exhausts the garrison and the field army before the occupier can enter', () => {
@@ -48,7 +48,7 @@ it('waits for the inner gate, then exhausts the garrison and the field army befo
   expect(city.armyId).toBeNull();
   expect(city.owner).toBe(4);
   expect(realmCityCanEnterWithoutBattle(state, city)).toBe(true);
-  expect(state.log.filter(({ type, provinceId }) => type === 'siege' && provinceId === city.id).at(-1)?.text).toContain('защитники сдались');
+  expect(state.log.filter(({ type, provinceId }) => type === 'siege' && provinceId === city.id).at(-1)?.text).toContain('defenders surrendered');
 });
 
 it('applies extra attrition for a supporting blockade while the tutorial keeps its scripted siege', () => {
@@ -64,4 +64,19 @@ it('applies extra attrition for a supporting blockade while the tutorial keeps i
   lesson.nextSiegeTick();
   expect(lesson.city.garrison[0].strength).toBe(25);
   expect(lesson.defender.units[0].strength).toBe(45);
+});
+
+it('scales strategic bombardment by the strongest artillery crew without stacking batteries', () => {
+  const { city, attacker, nextSiegeTick } = siege(imperialCapitalId);
+  city.gate = 100;
+  nextSiegeTick();
+  const baseline = 100 - city.gate;
+  city.gate = 100;
+  attacker.units.push({ id: 'catapult', kind: 'CAT', strength: 100 }, { id: 'trebuchet', kind: 'TREB', strength: 50 });
+  nextSiegeTick();
+  expect(100 - city.gate).toBe(baseline + 8);
+  city.gate = 100;
+  attacker.units.find(({ id }) => id === 'trebuchet')!.strength = 100;
+  nextSiegeTick();
+  expect(100 - city.gate).toBe(baseline + 14);
 });

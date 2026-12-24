@@ -5,13 +5,13 @@ import type { BattleOrder, BattleSide, BattleState, BattleTerrain, BattleUnit, B
 import type { BoardMarker } from "../view/Board";
 
 const gateNames: Record<BattleWall, string> = {
-  front: "Главные ворота", left: "Левые ворота", right: "Правые ворота", back: "Тыловые ворота",
+  front: "Main gate", left: "Left gate", right: "Right gate", back: "Rear gate",
 };
 const wallNames: Record<BattleWall, string> = {
-  front: "Передняя стена", left: "Левая стена", right: "Правая стена", back: "Тыловая стена",
+  front: "Front wall", left: "Left wall", right: "Right wall", back: "Rear wall",
 };
 const flanks: Record<BattleWall, string> = {
-  front: "центр", left: "левый фланг", right: "правый фланг", back: "тыл",
+  front: "center", left: "left flank", right: "right flank", back: "rear",
 };
 
 export type SiegeSite = {
@@ -52,20 +52,21 @@ export function siegeActionFor(site: SiegeSite, units: readonly BattleUnit[], si
   if (side === "attacker" && !deploying && site.kind === "gate") {
     const enabled = site.strength ? units.some((unit) => !unit.commander && landUnitCanAttackGate(battleUnitCombatKind(unit))) : units.length > 0;
     return { enabled,
-      reason: "Выберите отряд, способный повредить ворота.", order: site.strength ? { type: "gate", gateId: site.id } : { type: "move", to: site.inside } };
+      reason: "Select a unit capable of damaging the gate.", order: site.strength ? { type: "gate", gateId: site.id } : { type: "move", to: site.inside } };
   }
   if (side === "attacker" && !deploying && site.kind === "ladder") {
     return { enabled: units.some((unit) => !unit.commander && landUnitCanClimb(battleUnitCombatKind(unit))),
-      reason: "Выберите пехоту для подъёма.", order: { type: "climb", entryId: site.id } };
+      reason: "Select infantry to climb.", order: { type: "climb", entryId: site.id } };
   }
 }
 
 export function battleUnitWallView(state: BattleState, unit: BattleUnit, terrain: BattleTerrain) {
-  if (!unit.wallStationId && !unit.wallTraversal) return undefined;
+  if (!unit.wallStationId && !unit.wallTraversal && !unit.wallWalk) return undefined;
   const station = state.spec.siege?.wallPositions.find(({ id }) => id === unit.wallStationId);
   const traversal = unit.wallTraversal;
   const elevation = Math.max(0, battleUnitElevation(state, unit, terrain) - (terrain.elevationAt?.(unit.position) ?? 0));
-  return { elevation, wallStationId: unit.wallStationId, climbing: !!traversal, climbingProgress: battleWallClimbProgress(unit),
+  const wallWalk = unit.wallWalk && { wallId: unit.wallWalk.wallId, joiningWallId: unit.wallWalk.legs[0]?.joiningWallId };
+  return { elevation, wallWalk, wallStationId: wallWalk ? undefined : unit.wallStationId, climbing: !!traversal, climbingProgress: battleWallClimbProgress(unit),
     climbingDirection: traversal?.direction, climbingEntryId: traversal?.id,
     climbingContested: traversal?.contestedBy ? true : undefined, climbingContestedBy: traversal?.contestedBy, climbingRepelled: traversal?.repelled,
     wallHeading: station ? Math.atan2(station.position[0] - station.access[0], station.access[1] - station.position[1]) : undefined };
@@ -90,7 +91,7 @@ export function battleWallSectionSites(state: BattleState): SiegeWallSection[] {
       ...section, point,
       inside: [point[0] + wall.inward[0] * 6, point[1] + wall.inward[1] * 6],
       elevation: wall.height,
-      label: wall.layer === "inner" ? "Стена цитадели" : "Внешняя стена",
+      label: wall.layer === "inner" ? "Citadel wall" : "Outer wall",
       strength: battleWallSectionStrength(state, section.id),
       capacity: section.capacity ?? section.strength,
     }];
@@ -118,7 +119,7 @@ export function battleTowerSites(state: BattleState): SiegeDamageSite[] {
   const heights = new Map(settlement?.siege?.towers?.map(({ id, height }) => [id, height]));
   return siege.towers.map((tower) => ({
     id: tower.id, point: tower.position, elevation: heights.get(tower.id) ?? 0,
-    label: tower.layer === "inner" ? "Башня цитадели" : "Башня внешней стены",
+    label: tower.layer === "inner" ? "Citadel tower" : "Outer wall tower",
     strength: battleSiegeTowerStrength(state, tower.id),
     capacity: tower.capacity ?? tower.strength,
   }));
@@ -155,8 +156,8 @@ export function wallRepulseNotice(state: BattleState, side: BattleSide): string 
     const event = state.logs[index];
     if (state.tick - event.tick > 65) break;
     if (event.type !== "ladder-repelled") continue;
-    if (side === "defender" && state.units.some((unit) => unit.id === event.defenderId && unit.side === side)) return "Штурм отбит.";
-    if (side === "attacker" && state.units.some((unit) => unit.id === event.unitId && unit.side === side)) return "Нас отбросили со стены.";
+    if (side === "defender" && state.units.some((unit) => unit.id === event.defenderId && unit.side === side)) return "Assault repelled.";
+    if (side === "attacker" && state.units.some((unit) => unit.id === event.unitId && unit.side === side)) return "We were pushed off the wall.";
   }
 }
 
@@ -164,8 +165,8 @@ export function siegeDamageNotice(state: BattleState): string | undefined {
   for (let index = state.logs.length - 1; index >= 0; index--) {
     const event = state.logs[index];
     if (state.tick - event.tick >= 45) break;
-    if (event.type === "wall-breach") return "В стене открылась брешь.";
-    if (event.type === "tower-destroyed") return "Башня разрушена.";
+    if (event.type === "wall-breach") return "A breach opened in the wall.";
+    if (event.type === "tower-destroyed") return "Tower destroyed.";
   }
 }
 
@@ -175,10 +176,10 @@ export function battleSiegeSites(state: BattleState): SiegeSite[] {
   const inner = (id?: string) => siege.walls?.some((wall) => wall.id === id && wall.layer === "inner");
   const sites = battleSiegeEntries(state).filter((entry) => entry.kind === "gate" || !battleWallSectionOpenAt(state, entry.wallId, entry.position))
     .map((entry): SiegeSite => entry.kind === "gate" ? {
-    id: entry.id, kind: "gate", point: entry.position, label: inner(entry.wallId) ? "Ворота цитадели" : gateNames[entry.wall], inside: entry.inside,
+    id: entry.id, kind: "gate", point: entry.position, label: inner(entry.wallId) ? "Citadel gate" : gateNames[entry.wall], inside: entry.inside,
     strength: battleGateStrength(state, entry.id), capacity: entry.capacity ?? 100,
   } : {
-    id: entry.id, kind: "ladder", point: entry.position, label: `Лестница · ${flanks[entry.wall]}`,
+    id: entry.id, kind: "ladder", point: entry.position, label: `Ladder · ${flanks[entry.wall]}`,
   });
   const active = state.units.filter(battleUnitCanAct);
   const occupied = new Map(active.flatMap((unit) => unit.wallStationId ? [[unit.wallStationId, unit.id] as const] : []));
@@ -190,7 +191,7 @@ export function battleSiegeSites(state: BattleState): SiegeSite[] {
     if (battleWallSectionOpenAt(state, station.wallId, station.position)) continue;
     const peers = siege.wallPositions.filter(({ wall }) => wall === station.wall);
     const positionNumber = peers.length > 1 ? ` · ${siege.wallPositions.slice(0, index + 1).filter(({ wall }) => wall === station.wall).length}` : "";
-    sites.push({ id: station.id, kind: "wall", point: station.position, label: (inner(station.wallId) ? "Стена цитадели" : wallNames[station.wall]) + positionNumber,
+    sites.push({ id: station.id, kind: "wall", point: station.position, label: (inner(station.wallId) ? "Citadel wall" : wallNames[station.wall]) + positionNumber,
       elevation: station.elevation, wallId: station.wallId, occupant: occupied.get(station.id), reservedBy: reserved.get(station.id) });
   }
   return sites;
@@ -201,8 +202,8 @@ export const siegeMarkerId = (id: string) => `siege/${id}`;
 export function siegeSiteMarkers(sites: readonly SiegeSite[], field: BattleWindow, showWallLabels = true): BoardMarker[] {
   return sites.map((site) => ({
     id: siegeMarkerId(site.id), kind: site.kind === "gate" ? "gate" : "landmark", point: tacticalToWorld(site.point, field),
-    label: site.kind === "gate" ? `${site.label} · ${site.strength ? `${site.strength}/${site.capacity}` : "пролом"}`
-      : site.kind === "ladder" ? "Лестница" : showWallLabels ? site.label : undefined,
+    label: site.kind === "gate" ? `${site.label} · ${site.strength ? `${site.strength}/${site.capacity}` : "breach"}`
+      : site.kind === "ladder" ? "Ladder" : showWallLabels ? site.label : undefined,
     color: site.kind === "gate" ? site.strength ? "#F0C777" : "#afcc8b" : site.kind === "ladder" ? "#dcbd83" : site.occupant ? "#96ab9a" : "#b0d7b6",
     ...(site.kind === "gate" ? { gateId: site.id, strength: site.strength } : {}),
     ...(site.kind === "wall" ? { elevation: site.elevation } : {}),

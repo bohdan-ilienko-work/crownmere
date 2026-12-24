@@ -14,16 +14,16 @@ const factionColor = "#BEE477";
 const opponentColor = "#F2A46B";
 const neutralColor = "#DFC895";
 const mapCenter: Point = [398, 110];
-const cityKinds = { capital: "Столица-порт", settlement: "Слобода", marketTown: "Нейтральный торг", hamlet: "Хутор" };
+const cityKinds = { capital: "Capital port", settlement: "Free settlement", marketTown: "Neutral market town", hamlet: "Hamlet" };
 const cause: Record<EncounterReport["reason"], string> = {
-  "attacker-routed": "Наступающие потеряли боеспособность",
-  "defender-routed": "Защитники потеряли боеспособность",
-  courtyard: "Двор удержан 10 секунд подряд",
-  timeout: "Истекло время боя",
-  withdrawal: "Гулка приказала отступить",
+  "attacker-routed": "Attackers are no longer combat-ready",
+  "defender-routed": "Defenders are no longer combat-ready",
+  courtyard: "The courtyard was held for 10 consecutive seconds",
+  timeout: "Battle time expired",
+  withdrawal: "Gulka ordered a retreat.",
 };
 
-const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 1 });
+const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 const fmt = (value: number) => number.format(value);
 function clock(ticks: number) {
   const seconds = Math.max(0, Math.ceil(ticks * BATTLE_TICK_MS / 1000));
@@ -31,7 +31,7 @@ function clock(ticks: number) {
 }
 function unitName(kind: keyof typeof LAND_UNITS, index: number, kinds: readonly string[]) {
   if (kind === "L") return kinds.filter((other) => other === "L").length > 1
-    ? `Мечники ${kinds.slice(0, index + 1).filter((other) => other === "L").length}` : "Мечники";
+    ? `Swordsmen ${kinds.slice(0, index + 1).filter((other) => other === "L").length}` : "Swordsmen";
   return LAND_UNITS[kind].name;
 }
 
@@ -43,7 +43,7 @@ function Action({ children, onClick, emphasis = false, disabled = false, title }
 
 function SummaryModal({ title, children, onClose }: { title: string; children: ReactNode; onClose?: () => void }) {
   return <section className="dialog-card" role="dialog" aria-modal="true" aria-label={title} aria-labelledby="dialog-title">
-    {onClose && <button className="icon-button dialog-close" title="Закрыть" aria-label="Закрыть" onClick={onClose}><Icon name="close" /></button>}
+    {onClose && <button className="icon-button dialog-close" title={"Close"} aria-label={"Close"} onClick={onClose}><Icon name="close" /></button>}
     <h2 id="dialog-title">{title}</h2>
     {children}
   </section>;
@@ -69,8 +69,8 @@ export function App() {
   const plan = target && !encounter && !report ? planMarch(campaign, target.point) : null;
   const townCaptured = campaign.cities.includes(WILLOW_TOWN);
   const missionComplete = townCaptured && campaign.bridgeHeld;
-  const kindLabel = encounter?.type === "assault" ? "Штурм" : "Полевой бой";
-  const battleTitle = encounter?.type === "assault" ? "Ивовый брод" : "Ивовый мост";
+  const kindLabel = encounter?.type === "assault" ? "Assault" : "Field battle";
+  const battleTitle = encounter?.type === "assault" ? "Willow Ford" : "Willow Bridge";
   const attackerUnits = battle?.units.filter(({ side }) => side === "attacker") ?? [];
   const activeSelection = selected.length ? selected : attackerUnits.filter(({ strength, morale }) => strength > 0 && morale > 0).slice(0, 1).map(({ id }) => id);
   const chosenUnit = attackerUnits.find(({ id }) => activeSelection.includes(id));
@@ -85,15 +85,15 @@ export function App() {
   function selectMarch(point: Point, label: string) {
     if (!game.ready || encounter || report) return;
     if (!campaign.units.length) {
-      setNotice("Соберите новую дружину в своём городе.");
+      setNotice("Raise a new army in your town.");
       return;
     }
     if (campaign.movement <= 0) {
-      setNotice("Гулка получит новые очки пути в следующем раунде.");
+      setNotice("Gulka regains movement points next round.");
       return;
     }
     if (!planMarch(campaign, point)) {
-      setNotice("До этой точки нет доступного пути.");
+      setNotice("No route to this destination.");
       return;
     }
     setPickedCity(null);
@@ -126,7 +126,7 @@ export function App() {
       return count > 0;
     });
     if (accepted) setCommand(null);
-    setNotice(accepted ? "Приказ принят." : "Приказ недоступен. Проверьте путь и состояние отряда.");
+    setNotice(accepted ? "Order accepted." : "Cannot issue this order. Check the unit's status and route.");
   }
 
   function selectBoard({ point, markerId }: { point: Point; markerId?: string }) {
@@ -137,7 +137,7 @@ export function App() {
       const destination = worldToTactical(point, encounter.field);
       if (game.phase === "deployment" && command === "deploy" && chosenUnit) {
         const success = game.battleChange((state) => deployBattleUnit(state, chosenUnit.id, destination, terrainFor(encounter)));
-        setNotice(success ? "Отряд перестроен." : "Выберите свободную точку в своей полосе расстановки.");
+        setNotice(success ? "Unit deployed." : "Choose an open spot in your deployment zone.");
         if (success) setCommand(null);
       } else if (command === "attack" && markerId === "assault-gate") {
         order({ type: "gate" });
@@ -148,7 +148,7 @@ export function App() {
       } else if (unit?.side === "attacker") {
         selectUnit(unit.id);
       } else if (command === "attack") {
-        setNotice("Коснитесь вражеского отряда или метки ворот.");
+        setNotice("Tap an enemy unit or the gate marker.");
       }
       return;
     }
@@ -159,11 +159,11 @@ export function App() {
       return;
     }
     if (markerId === "bridge") {
-      selectMarch(bridgePoint, "Ивовый мост");
+      selectMarch(bridgePoint, "Willow Bridge");
       return;
     }
     if (markerId === "ford") {
-      selectMarch(willowFord, "Брод");
+      selectMarch(willowFord, "Ford");
       return;
     }
     const city = atlas.provinces.find(({ id }) => id === markerId);
@@ -173,7 +173,7 @@ export function App() {
       setNotice("");
       return;
     }
-    selectMarch(point, "Точка на карте");
+    selectMarch(point, "Map location");
   }
 
   function afterTurn() {
@@ -210,17 +210,17 @@ export function App() {
   }));
   const campaignMarkers = [
     ...townMarkers,
-    { id: "bridge", point: bridgePoint, label: "Ивовый мост", color: "#FFE39B", kind: "landmark" as const, selected: target?.label === "Ивовый мост" },
-    { id: "ford", point: willowFord, label: "Брод", color: "#ADCFC3", kind: "landmark" as const },
+    { id: "bridge", point: bridgePoint, label: "Willow Bridge", color: "#FFE39B", kind: "landmark" as const, selected: target?.label === "Willow Bridge" },
+    { id: "ford", point: willowFord, label: "Ford", color: "#ADCFC3", kind: "landmark" as const },
     ...(campaign.units.length ? [{
-      id: "army", point: campaign.position, label: "Гулка", color: factionColor, kind: "army" as const, selected: !pickedCity,
+      id: "army", point: campaign.position, label: "Gulka", color: factionColor, kind: "army" as const, selected: !pickedCity,
     }] : []),
   ];
   const battleMarkers = encounter ? [
     ...townMarkers.filter(({ id }) => id !== (encounter.type === "assault" ? WILLOW_TOWN : "")),
-    { id: "bridge", point: bridgePoint, label: "Ивовый мост", color: "#FFE39B", kind: "landmark" as const },
+    { id: "bridge", point: bridgePoint, label: "Willow Bridge", color: "#FFE39B", kind: "landmark" as const },
     ...(encounter.type === "assault" ? [{
-      id: "assault-gate", point: encounter.place, label: "Ворота",
+      id: "assault-gate", point: encounter.place, label: "Gate",
       color: neutralColor, kind: "gate" as const, strength: battle?.gateStrength ?? campaign.willowGate,
     }] : []),
     ...(battle?.units ?? encounter.spec.units).filter(({ strength }) => strength > 0).map((unit) => ({
@@ -240,51 +240,51 @@ export function App() {
 
   return <div className="shell">
     <header className="topbar">
-      <div className="brand"><div className="brand-icon"><Icon name="brand" /></div><div><strong>Коронный плёс</strong><small>ПЕРВЫЙ ПОХОД</small></div></div>
+      <div className="brand"><div className="brand-icon"><Icon name="brand" /></div><div><strong>Crownmere</strong><small>FIRST MARCH</small></div></div>
       <dl className="hud">
-        <div className="round-hud"><dt>Народ</dt><dd><Icon name="flag" /> Жабы <span className="hud-divider" /> Раунд {campaign.round}</dd></div>
-        <div><dt>Казна</dt><dd><button className="stat gold" onClick={showTreasury} aria-label={`Казна: ${campaign.gold} золота`}><Icon name="coin" /> {campaign.gold}</button></dd></div>
-        <div><dt>Резервы</dt><dd className="reserves stat"><Icon name="reserves" /> {campaign.reserves}</dd></div>
-        <div className="domain-hud"><dt>Владения</dt><dd><Icon name="city" /> {campaign.cities.length} <span>города</span></dd></div>
+        <div className="round-hud"><dt>Faction</dt><dd><Icon name="flag" /> Toads <span className="hud-divider" /> Round {campaign.round}</dd></div>
+        <div><dt>Treasury</dt><dd><button className="stat gold" onClick={showTreasury} aria-label={`Treasury: ${campaign.gold} gold`}><Icon name="coin" /> {campaign.gold}</button></dd></div>
+        <div><dt>Reserves</dt><dd className="reserves stat"><Icon name="reserves" /> {campaign.reserves}</dd></div>
+        <div className="domain-hud"><dt>Territories</dt><dd><Icon name="city" /> {campaign.cities.length} <span>cities</span></dd></div>
       </dl>
-      <button className="icon-button top-menu" aria-label="Меню" title="Меню" onClick={() => { if (game.playing) game.togglePlaying(); setOverlay("menu"); }}><Icon name="menu" /></button>
+      <button className="icon-button top-menu" aria-label={"Menu"} title={"Menu"} onClick={() => { if (game.playing) game.togglePlaying(); setOverlay("menu"); }}><Icon name="menu" /></button>
     </header>
 
     <main className={`theater ${encounter ? "theater-battle" : ""}`}>
       <aside className="sidebar">
         <div className="side-heading">
-          <div className="eyebrow"><span />{encounter ? kindLabel : "Северный берег"}</div>
-          <h1>{encounter ? battleTitle : pickedCity?.name ?? "Ивовый мост"}</h1>
+          <div className="eyebrow"><span />{encounter ? kindLabel : "North Shore"}</div>
+          <h1>{encounter ? battleTitle : pickedCity?.name ?? "Willow Bridge"}</h1>
           <p>{encounter
-            ? encounter.type === "assault" ? "Откройте ворота и займите двор." : "Освободите переправу от дозора Карпов."
-            : pickedCity ? (pickedCity.id === WILLOW_TOWN && townCaptured ? "Торг Жаб" : cityKinds[pickedCity.type])
-              : "Проведите дружину Гулки через переправу и возьмите Ивовый брод."}</p>
+            ? encounter.type === "assault" ? "Breach the gate and take the courtyard." : "Drive the Carp patrol from the crossing."
+            : pickedCity ? (pickedCity.id === WILLOW_TOWN && townCaptured ? "Toad market town" : cityKinds[pickedCity.type])
+              : "Lead Gulka's army across the river and capture Willow Ford."}</p>
         </div>
 
         {!encounter && !pickedCity && <div className="side-body">
           <div className="mission-steps">
-            <div className={campaign.bridgeHeld ? "done" : "current"}><Icon name={campaign.bridgeHeld ? "check" : "bridge"} /><span><b>Перейти Ивовый мост</b><small>Дорога из Тинного Двора</small></span></div>
-            <div className={townCaptured ? "done" : campaign.bridgeHeld ? "current" : ""}><Icon name={townCaptured ? "check" : "city"} /><span><b>Взять Ивовый брод</b><small>Торг на дальнем берегу</small></span></div>
+            <div className={campaign.bridgeHeld ? "done" : "current"}><Icon name={campaign.bridgeHeld ? "check" : "bridge"} /><span><b>Cross Willow Bridge</b><small>Road from Silt Court</small></span></div>
+            <div className={townCaptured ? "done" : campaign.bridgeHeld ? "current" : ""}><Icon name={townCaptured ? "check" : "city"} /><span><b>Capture Willow Ford</b><small>Market town on the far bank</small></span></div>
           </div>
           {!!campaign.units.length && <div className="army-card">
             <div className="commander-mark"><Icon name="flag" /></div>
-            <div><strong>Гулка</strong><small>Полководец · {campaign.units.length} отр.</small></div>
-            <div className="army-movement"><b>{fmt(campaign.movement)}</b><small>ОП</small></div>
+            <div><strong>Gulka</strong><small>Commander · {campaign.units.length} units</small></div>
+            <div className="army-movement"><b>{fmt(campaign.movement)}</b><small>MP</small></div>
           </div>}
-          {!!campaign.units.length && <div className="army-strip" aria-label="Дружина Гулки">
+          {!!campaign.units.length && <div className="army-strip" aria-label={"Gulka's army"}>
             {campaign.units.map(({ id, kind, strength }) => <span key={id} title={`${LAND_UNITS[kind].name} · ${strength}/100`}><Icon name={unitIcon(kind)} /><i style={{ width: `${strength}%` }} /></span>)}
           </div>}
         </div>}
 
         {!encounter && pickedCity && <div className="side-body city-details">
-          <div className="army-card"><div className="commander-mark"><Icon name="city" /></div><div><strong>{campaign.cities.includes(pickedCity.id) ? "Жабы" : "Нейтральный город"}</strong><small>{pickedCity.id === WILLOW_TOWN ? `Ворота · ${campaign.willowGate}/100` : cityKinds[pickedCity.type]}</small></div></div>
+          <div className="army-card"><div className="commander-mark"><Icon name="city" /></div><div><strong>{campaign.cities.includes(pickedCity.id) ? "Toads" : "Neutral city"}</strong><small>{pickedCity.id === WILLOW_TOWN ? `Gate · ${campaign.willowGate}/100` : cityKinds[pickedCity.type]}</small></div></div>
           {campaign.cities.includes(pickedCity.id) && <div className="recruits">
-            <span className="eyebrow">Найм в городе</span>
+            <span className="eyebrow">Recruitment</span>
             {(["L", "P"] as const).map((kind) => {
               const price = recruitOptions[kind];
               const problem = recruitProblem(campaign, pickedCity.id, kind);
               return <div key={kind} className="recruit-line">
-                <Action title={problem ?? `Нанять: ${price.name}`} disabled={Boolean(problem)} onClick={() => game.campaignChange(recruit(campaign, pickedCity.id, kind))}><Icon name={unitIcon(kind)} /><span>{price.name}<small>{price.gold} золота · {price.reserves} рез.</small></span></Action>
+                <Action title={problem ?? `Recruit ${price.name}`} disabled={Boolean(problem)} onClick={() => game.campaignChange(recruit(campaign, pickedCity.id, kind))}><Icon name={unitIcon(kind)} /><span>{price.name}<small>{price.gold} gold · {price.reserves} res.</small></span></Action>
                 {problem && <small className="recruit-problem">{problem}</small>}
               </div>;
             })}
@@ -293,84 +293,84 @@ export function App() {
 
         {encounter && <div className="side-body battle-details">
           <div className="versus">
-            <div><span className="side-dot friendly" /><span><b>Дружина Гулки</b><small>{encounter.spec.units.filter(({ side }) => side === "attacker").length} отр.</small></span></div>
-            <div><span className="side-dot enemy" /><span><b>{encounter.type === "bridge" ? "Дозор Карпов" : "Гарнизон торга"}</b><small>{encounter.spec.units.filter(({ side }) => side === "defender").length} отр.</small></span></div>
+            <div><span className="side-dot friendly" /><span><b>Gulka's army</b><small>{encounter.spec.units.filter(({ side }) => side === "attacker").length} units</small></span></div>
+            <div><span className="side-dot enemy" /><span><b>{encounter.type === "bridge" ? "Carp patrol" : "Market town garrison"}</b><small>{encounter.spec.units.filter(({ side }) => side === "defender").length} units</small></span></div>
           </div>
-          {battle && <div className="battle-clock"><span>{game.automated ? "Авторасчёт" : game.phase === "deployment" ? "Расстановка" : game.playing ? "В бою" : "Пауза"}</span><strong>{clock((encounter.type === "assault" ? 4800 : 3600) - battle.tick)}</strong></div>}
+          {battle && <div className="battle-clock"><span>{game.automated ? "Auto-resolve" : game.phase === "deployment" ? "Deployment" : game.playing ? "In battle" : "Pause"}</span><strong>{clock((encounter.type === "assault" ? 4800 : 3600) - battle.tick)}</strong></div>}
           {encounter.type === "assault" && <div className="gate-meter">
-            <div><Icon name="gate" />{(battle?.gateStrength ?? campaign.willowGate) > 0 ? "Прочность ворот" : "Контроль двора"}<b>{(battle?.gateStrength ?? campaign.willowGate) > 0 ? `${battle?.gateStrength ?? campaign.willowGate}/100` : `${fmt((battle?.courtyardTicks ?? 0) / 20)}/10 с`}</b></div>
+            <div><Icon name="gate" />{(battle?.gateStrength ?? campaign.willowGate) > 0 ? "Gate strength" : "Courtyard control"}<b>{(battle?.gateStrength ?? campaign.willowGate) > 0 ? `${battle?.gateStrength ?? campaign.willowGate}/100` : `${fmt((battle?.courtyardTicks ?? 0) / 20)}/10 s`}</b></div>
             <progress max={100} value={(battle?.gateStrength ?? campaign.willowGate) || (battle?.courtyardTicks ?? 0) / 2} />
           </div>}
-          {game.phase === "deployment" && <p className="side-tip">Выберите отряд и укажите свободную точку на своей стороне.</p>}
+          {game.phase === "deployment" && <p className="side-tip">Select a unit and tap an open spot on your side.</p>}
         </div>}
 
         <div className="side-actions">
           {plan && <div className="route-card">
             <span>{target?.label}</span>
-            <strong>{fmt(plan.route.cost)} ОП{plan.encounter ? " + 10 за встречу" : ""}</strong>
-            <small>{plan.explanation ?? `После перехода: ${fmt(plan.movement)} ОП`}</small>
+            <strong>{fmt(plan.route.cost)} MP{plan.encounter ? " +10 for the encounter" : ""}</strong>
+            <small>{plan.explanation ?? `${fmt(plan.movement)} MP remaining after the march`}</small>
           </div>}
           {notice && <p className="notice" role="status">{notice}</p>}
           <div className="action-stack">
             {!encounter && (plan ? <>
-              <Action emphasis disabled={plan.route.cost <= 0} onClick={confirmMarch}>Подтвердить маршрут <Icon name="arrow" /></Action>
-              <Action onClick={() => { setTarget(null); setNotice(""); }}>Отменить маршрут</Action>
+              <Action emphasis disabled={plan.route.cost <= 0} onClick={confirmMarch}>Confirm route <Icon name="arrow" /></Action>
+              <Action onClick={() => { setTarget(null); setNotice(""); }}>Cancel route</Action>
             </> : pickedCity ? <>
-              {!!campaign.units.length && <Action emphasis onClick={() => selectMarch(pickedCity.gate, pickedCity.name)}>Проложить путь <Icon name="arrow" /></Action>}
-              <Action onClick={() => { setPickedCity(null); setNotice(""); }}>К дружине Гулки</Action>
+              {!!campaign.units.length && <Action emphasis onClick={() => selectMarch(pickedCity.gate, pickedCity.name)}>Plot route <Icon name="arrow" /></Action>}
+              <Action onClick={() => { setPickedCity(null); setNotice(""); }}>Back to Gulka's army</Action>
             </> : <>
               {!missionComplete && <Action emphasis disabled={!game.ready} onClick={() => {
                 if (!campaign.units.length) { setPickedCity(homeCity); setNotice(""); return; }
                 if (campaign.bridgeHeld && !townCaptured) selectMarch(willowTown.gate, willowTown.name);
-                else selectMarch(bridgePoint, "Ивовый мост");
-              }}>{!campaign.units.length ? "Собрать дружину" : campaign.bridgeHeld ? "Путь к Ивовому броду" : "Путь к мосту"} <Icon name="arrow" /></Action>}
-              <Action disabled={!game.ready} onClick={() => campaign.units.length && campaign.movement > 0 ? setOverlay("turn") : afterTurn()}>Завершить ход</Action>
+                else selectMarch(bridgePoint, "Willow Bridge");
+              }}>{!campaign.units.length ? "Raise an army" : campaign.bridgeHeld ? "Route to Willow Ford" : "Route to the bridge"} <Icon name="arrow" /></Action>}
+              <Action disabled={!game.ready} onClick={() => campaign.units.length && campaign.movement > 0 ? setOverlay("turn") : afterTurn()}>End turn</Action>
             </>)}
             {encounter && !battle && <>
-              <Action emphasis onClick={() => { game.openBattle(); setNotice(""); }}>Ручной бой <Icon name="sword" /></Action>
-              <Action onClick={() => { game.openBattle(true); setNotice(""); }}>Авторасчёт <Icon name="arrow" /></Action>
+              <Action emphasis onClick={() => { game.openBattle(); setNotice(""); }}>Manual battle <Icon name="sword" /></Action>
+              <Action onClick={() => { game.openBattle(true); setNotice(""); }}>Auto-resolve <Icon name="arrow" /></Action>
             </>}
-            {battle && game.phase === "deployment" && <Action emphasis onClick={() => { setCommand(null); setNotice(""); game.beginBattle(); }}>Начать бой <Icon name="play" /></Action>}
-            {battle && game.phase === "active" && <Action emphasis onClick={game.togglePlaying}><Icon name={game.playing ? "pause" : "play"} /> {game.playing ? "Пауза" : "Продолжить"}</Action>}
+            {battle && game.phase === "deployment" && <Action emphasis onClick={() => { setCommand(null); setNotice(""); game.beginBattle(); }}>Start battle <Icon name="play" /></Action>}
+            {battle && game.phase === "active" && <Action emphasis onClick={game.togglePlaying}><Icon name={game.playing ? "pause" : "play"} /> {game.playing ? "Pause" : "Continue"}</Action>}
           </div>
         </div>
       </aside>
 
-      <section className={`stage ${battle && !game.automated ? "with-tactical-panel" : ""}`} aria-label={encounter ? "Поле сражения" : "Карта Коронного плёса"}>
+      <section className={`stage ${battle && !game.automated ? "with-tactical-panel" : ""}`} aria-label={encounter ? "Battlefield" : "Crownmere map"}>
         <div className="map-surface">
           <Board mode={mapMode} center={encounter?.place ?? (overview ? [360, 270] : mapCenter)} bounds={bounds}
             markers={encounter ? battleMarkers : campaignMarkers} route={encounter ? battleRoute : plan?.route.points}
             cameraKey={cameraKey} overview={!encounter && overview} showZoomControls paused={!game.playing} onSelect={selectBoard} />
         </div>
         <div className="map-toolbar">
-          <div className="map-tag"><Icon name={encounter ? "sword" : "map"} /> {encounter ? kindLabel : overview ? "Атлас Коронного плёса" : "Долина Ивового моста"}</div>
-          {!encounter && <button className="map-button" onClick={toggleAtlas}><Icon name={overview ? "crosshair" : "map"} /> {overview ? "К переправе" : "Весь атлас"}</button>}
-          {battle && !game.automated && game.phase === "active" && <button className="map-button speed" aria-label="Скорость боя" onClick={() => game.setSpeed(game.speed === 1 ? 2 : 1)}>{game.speed}×</button>}
+          <div className="map-tag"><Icon name={encounter ? "sword" : "map"} /> {encounter ? kindLabel : overview ? "Crownmere Atlas" : "Willow Bridge Valley"}</div>
+          {!encounter && <button className="map-button" onClick={toggleAtlas}><Icon name={overview ? "crosshair" : "map"} /> {overview ? "Back to the crossing" : "Full atlas"}</button>}
+          {battle && !game.automated && game.phase === "active" && <button className="map-button speed" aria-label={"Battle speed"} onClick={() => game.setSpeed(game.speed === 1 ? 2 : 1)}>{game.speed}×</button>}
         </div>
-        {!encounter && <div className="map-legend"><span><i className="legend-owned" />Жабы</span><span><i className="legend-neutral" />Нейтральные города</span></div>}
+        {!encounter && <div className="map-legend"><span><i className="legend-owned" />Toads</span><span><i className="legend-neutral" />Neutral cities</span></div>}
         {battle && !game.automated && <div className="tactical-panel">
-          <div className="orders" aria-label="Приказы">
-            {game.phase === "deployment" ? <button className={command === "deploy" ? "active" : ""} onClick={() => { setCommand("deploy"); setNotice("Укажите место в полосе расстановки."); }}><Icon name="crosshair" /> Расставить</button> : <>
-              <button className={command === "move" ? "active" : ""} onClick={() => { setCommand("move"); setNotice("Укажите цель движения."); }}><Icon name="boot" /> Идти</button>
-              <button className={command === "attack" ? "active" : ""} onClick={() => { setCommand("attack"); setNotice("Выберите отряд противника или ворота."); }}><Icon name="sword" /> Атаковать</button>
-              <button onClick={() => order({ type: "hold" })}><Icon name="guard" /> Держать</button>
-              <button onClick={() => order({ type: "back" })}><Icon name="back" /> Назад</button>
+          <div className="orders" aria-label={"Orders"}>
+            {game.phase === "deployment" ? <button className={command === "deploy" ? "active" : ""} onClick={() => { setCommand("deploy"); setNotice("Tap a spot in your deployment zone."); }}><Icon name="crosshair" /> Deploy</button> : <>
+              <button className={command === "move" ? "active" : ""} onClick={() => { setCommand("move"); setNotice("Tap where you want the unit to move."); }}><Icon name="boot" /> Move</button>
+              <button className={command === "attack" ? "active" : ""} onClick={() => { setCommand("attack"); setNotice("Choose an enemy unit or the gate."); }}><Icon name="sword" /> Attack</button>
+              <button onClick={() => order({ type: "hold" })}><Icon name="guard" /> Hold position</button>
+              <button onClick={() => order({ type: "back" })}><Icon name="back" /> Back</button>
             </>}
-            <button aria-pressed={grouping} className={grouping ? "active" : ""} onClick={() => setGrouping(!grouping)}>Группа</button>
+            <button aria-pressed={grouping} className={grouping ? "active" : ""} onClick={() => setGrouping(!grouping)}>Group</button>
           </div>
           <div className="unit-cards">{attackerUnits.map((unit, index) => <UnitCard key={unit.id} unit={unit}
             label={unitName(unit.kind, index, attackerUnits.map(({ kind }) => kind))}
             active={activeSelection.includes(unit.id)} onClick={() => selectUnit(unit.id)} />)}</div>
         </div>}
-        {game.automated && battle && <div className="map-banner" role="status"><Icon name="sword" /> Авторасчёт · {clock(battle.tick)}</div>}
-        {!game.ready && <div className="scrim"><span className="map-banner">Открываем карту…</span></div>}
+        {game.automated && battle && <div className="map-banner" role="status"><Icon name="sword" /> Auto-resolving · {clock(battle.tick)}</div>}
+        {!game.ready && <div className="scrim"><span className="map-banner">Opening the map…</span></div>}
       </section>
     </main>
 
     <footer className="statusbar">
-      <button onClick={() => setOverlay("journal")}><Icon name="book" /> Журнал</button>
+      <button onClick={() => setOverlay("journal")}><Icon name="book" /> Journal</button>
       <span className="last-event">{campaign.journal[0]}</span>
-      <span className={`save-status ${game.saving.error ? "save-error" : ""}`}><i />{game.saving.error ? "Сохранение недоступно" : game.saving.time ? "Сохранено на устройстве" : "Подготовка сохранения"}</span>
+      <span className={`save-status ${game.saving.error ? "save-error" : ""}`}><i />{game.saving.error ? "Unable to save" : game.saving.time ? "Saved on the device" : "Preparing to save"}</span>
     </footer>
 
     {(report || overlay) && <div className="modal-backdrop" onClick={(event) => {
@@ -378,46 +378,46 @@ export function App() {
     }} onKeyDown={(event) => {
       if (event.key === "Escape" && !report) setOverlay(null);
     }}>
-      {report ? <SummaryModal title={report.won ? report.type === "assault" ? "Ивовый брод взят" : "Переправа открыта" : "Гулка отступает"}>
+      {report ? <SummaryModal title={report.won ? report.type === "assault" ? "Willow Ford captured" : "The crossing is open" : "Gulka retreats"}>
         <p>{cause[report.reason]} · {clock(report.ticks)}</p>
         <div className="report-units">
-          <div><strong>Дружина Гулки</strong><span>Состав до и после боя</span></div>
+          <div><strong>Gulka's army</strong><span>Strength before and after the battle</span></div>
           {report.units.map((unit, index) => <div key={unit.id}><span>{unitName(unit.kind, index, report.units.map(({ kind }) => kind))}</span><b>{unit.before} → {unit.remaining}</b></div>)}
-          <div><strong>Защитники</strong><b>{report.defendersBefore} → {report.defendersRemaining}</b></div>
+          <div><strong>Defenders</strong><b>{report.defendersBefore} → {report.defendersRemaining}</b></div>
         </div>
-        <Action emphasis onClick={closeReport}>Вернуться на карту <Icon name="arrow" /></Action>
-      </SummaryModal> : overlay === "journal" ? <SummaryModal title="Журнал похода" onClose={() => setOverlay(null)}>
+        <Action emphasis onClick={closeReport}>Return to map <Icon name="arrow" /></Action>
+      </SummaryModal> : overlay === "journal" ? <SummaryModal title={"Campaign journal"} onClose={() => setOverlay(null)}>
         <ul className="journal-list">{campaign.journal.map((event, index) => <li key={`${index}-${event}`}>{event}</li>)}</ul>
-      </SummaryModal> : overlay === "treasury" ? <SummaryModal title="Ведомость казны" onClose={() => setOverlay(null)}>
-        <p>Прогноз следующего раунда при текущих владениях.</p>
+      </SummaryModal> : overlay === "treasury" ? <SummaryModal title={"Treasury report"} onClose={() => setOverlay(null)}>
+        <p>Projected income and expenses for the next round.</p>
         <div className="report-units">
-          <div><span>Доход городов</span><b>+{turnIncome(campaign).gold}</b></div>
-          <div><span>Торговый рейс</span><b>+{turnIncome(campaign).trade}</b></div>
-          <div><span>Содержание</span><b>−{turnIncome(campaign).maintenance}</b></div>
-          <div><strong>Золото</strong><b>{turnIncome(campaign).net >= 0 ? "+" : ""}{turnIncome(campaign).net}</b></div>
-          <div><strong>Резервы</strong><b>+{turnIncome(campaign).reserves}</b></div>
+          <div><span>City income</span><b>+{turnIncome(campaign).gold}</b></div>
+          <div><span>Trade route income</span><b>+{turnIncome(campaign).trade}</b></div>
+          <div><span>Upkeep</span><b>−{turnIncome(campaign).maintenance}</b></div>
+          <div><strong>Gold</strong><b>{turnIncome(campaign).net >= 0 ? "+" : ""}{turnIncome(campaign).net}</b></div>
+          <div><strong>Reserves</strong><b>+{turnIncome(campaign).reserves}</b></div>
         </div>
-      </SummaryModal> : overlay === "menu" ? <SummaryModal title="Меню похода" onClose={() => setOverlay(null)}>
+      </SummaryModal> : overlay === "menu" ? <SummaryModal title={"Campaign menu"} onClose={() => setOverlay(null)}>
         <div className="action-stack">
-          <Action emphasis onClick={() => setOverlay(null)}>Продолжить</Action>
-          {battle && <Action onClick={() => setOverlay("withdraw")}>Выйти из боя</Action>}
-          <Action onClick={() => setOverlay("restart")}>Начать поход заново</Action>
+          <Action emphasis onClick={() => setOverlay(null)}>Continue</Action>
+          {battle && <Action onClick={() => setOverlay("withdraw")}>Leave battle</Action>}
+          <Action onClick={() => setOverlay("restart")}>Restart campaign</Action>
         </div>
-      </SummaryModal> : overlay === "restart" ? <SummaryModal title="Начать поход заново?" onClose={() => setOverlay(null)}>
-        <p>Текущее сохранение за Жаб будет заменено. Раунд {campaign.round}, городов под вашим флагом {campaign.cities.length}.</p>
+      </SummaryModal> : overlay === "restart" ? <SummaryModal title={"Restart campaign?"} onClose={() => setOverlay(null)}>
+        <p>Your current Toad campaign save will be overwritten. Round {campaign.round}, cities under your flag {campaign.cities.length}.</p>
         <div className="action-stack">
-          <Action emphasis onClick={() => setOverlay(null)}>Продолжить поход</Action>
+          <Action emphasis onClick={() => setOverlay(null)}>Continue campaign</Action>
           <Action onClick={() => {
             game.restart(); setOverlay(null); setPickedCity(null); setTarget(null); setCommand(null);
             setSelected([]); setGrouping(false); setNotice(""); setOverview(false); setCameraKey(cameraKey + 1);
-          }}>Заменить сохранение</Action>
+          }}>Overwrite save</Action>
         </div>
-      </SummaryModal> : overlay === "withdraw" ? <SummaryModal title="Приказать отступить?" onClose={() => setOverlay(null)}>
-        <p>Гулка уступит поле. Уцелевшие отряды вернутся на карту с потерями и без очков пути.</p>
-        <div className="action-stack"><Action emphasis onClick={() => setOverlay(null)}>Остаться на поле</Action><Action onClick={() => { game.withdraw(); setOverlay(null); }}>Отступить</Action></div>
-      </SummaryModal> : overlay === "turn" ? <SummaryModal title="Завершить ход?" onClose={() => setOverlay(null)}>
-        <p>У Гулки осталось {fmt(campaign.movement)} ОП. В следующем раунде армия получит новые очки пути.</p>
-        <div className="action-stack"><Action emphasis onClick={afterTurn}>Передать ход</Action><Action onClick={() => setOverlay(null)}>Вернуться к карте</Action></div>
+      </SummaryModal> : overlay === "withdraw" ? <SummaryModal title={"Order a retreat?"} onClose={() => setOverlay(null)}>
+        <p>Gulka will leave the battlefield. Surviving units return to the campaign map with their losses and no movement points.</p>
+        <div className="action-stack"><Action emphasis onClick={() => setOverlay(null)}>Stay on the battlefield</Action><Action onClick={() => { game.withdraw(); setOverlay(null); }}>Retreat</Action></div>
+      </SummaryModal> : overlay === "turn" ? <SummaryModal title={"End turn?"} onClose={() => setOverlay(null)}>
+        <p>Gulka has {fmt(campaign.movement)} MP left. The army regains movement points next round.</p>
+        <div className="action-stack"><Action emphasis onClick={afterTurn}>End turn</Action><Action onClick={() => setOverlay(null)}>Return to map</Action></div>
       </SummaryModal> : null}
     </div>}
   </div>;
@@ -425,7 +425,7 @@ export function App() {
 
 function UnitCard({ unit, label, active, onClick }: { unit: BattleUnit; label: string; active: boolean; onClick: () => void }) {
   return <button className={`unit-card ${active ? "active" : ""}`} aria-pressed={active} disabled={!unit.strength || !unit.morale}
-    onClick={onClick} title={`${label}: состав ${unit.strength}, мораль ${unit.morale}`}>
-    <Icon name={unitIcon(unit.kind)} /><span><b>{label}</b><progress aria-label="Состав" max={100} value={unit.strength} /><progress aria-label="Мораль" className="morale" max={100} value={unit.morale} /></span>
+    onClick={onClick} title={`${label}: strength ${unit.strength}, morale ${unit.morale}`}>
+    <Icon name={unitIcon(unit.kind)} /><span><b>{label}</b><progress aria-label={"Strength"} max={100} value={unit.strength} /><progress aria-label={"Morale"} className="morale" max={100} value={unit.morale} /></span>
   </button>;
 }

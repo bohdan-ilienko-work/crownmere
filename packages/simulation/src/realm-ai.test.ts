@@ -202,23 +202,43 @@ it('starts the stables before more expensive siege workshops when the capital ca
 });
 
 it.each([
-  ['ENG', { forge: 1 }],
-  ['RS', { stables: 1 }],
-  ['RW', { forge: 1, stables: 1 }],
-  ['RB', { forge: 1, stables: 2 }],
-  ['RAM', { forge: 1, stables: 2, workshop: 1 }],
-  ['BAL', { forge: 1, stables: 2, workshop: 2 }],
-] as const)('recruits %s when a developed wartime capital can support the cost', (kind, districts) => {
+  ['ENG', { forge: 1 }, 1],
+  ['RS', { stables: 1 }, 1],
+  ['RW', { forge: 1, stables: 1 }, 1],
+  ['RB', { forge: 1, stables: 2 }, 1],
+  ['RAM', { forge: 1, stables: 2, workshop: 1 }, 1],
+  ['BAL', { forge: 1, stables: 2, workshop: 2 }, 1],
+  ['CAT', { forge: 1, stables: 2, workshop: 2 }, 10],
+  ['TREB', { forge: 1, stables: 2, workshop: 3 }, 14],
+] as const)('recruits %s when a developed wartime capital can support the cost', (kind, districts, round) => {
   const state = createRealm({ player: 2 });
   const capital = state.cities.find(({ id }) => id === 'P01')!;
   const faction = state.factions.find(({ id }) => id === state.turn)!;
   faction.gold = 800;
   Object.assign(capital.development!.districts, districts);
   capital.development!.level = 6;
+  state.round = round;
   state.firstOrder = true;
   state.botActions = 1;
   expect(declareWar(state.diplomacy, state.turn, 2).ok).toBe(true);
   const action = chooseRealmBotAction(state);
   expect(action).toEqual({ type: 'recruit', cityId: capital.id, kind });
   expect(actRealm(state, action).error).toBeUndefined();
+});
+
+it('uses an affordable siege engine and prefers support when the army already has one', () => {
+  const state = createRealm({ player: 2 });
+  const city = state.cities.find(({ id }) => id === 'P01')!;
+  const army = state.armies.find(({ id }) => id === city.armyId)!;
+  state.factions.find(({ id }) => id === state.turn)!.gold = 245;
+  city.development!.level = 6;
+  Object.assign(city.development!.districts, { forge: 1, workshop: 3 });
+  state.round = 14;
+  state.firstOrder = true;
+  state.botActions = 1;
+  expect(declareWar(state.diplomacy, state.turn, 2).ok).toBe(true);
+  expect(chooseRealmBotAction(state)).toEqual({ type: 'recruit', cityId: city.id, kind: 'CAT' });
+
+  army.units[0].kind = 'CAT';
+  expect(chooseRealmBotAction(state)).toEqual({ type: 'recruit', cityId: city.id, kind: 'ENG' });
 });

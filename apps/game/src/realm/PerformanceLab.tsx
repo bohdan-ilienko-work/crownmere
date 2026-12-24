@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BATTLE_TICK_MS } from '@crownmere/simulation';
+import { currentLanguage } from '../locales/language';
 import { Board } from '../view/Board';
 import { RENDER_PROFILES, percentile, type RenderMetrics, type RenderProfile } from '../view/diagnostics';
 import { STRESS_BOUNDS, STRESS_TICKS, stressBattle, stressFrame, stressStep, type StressFrame, type StressPopulation } from '../view/stressScenario';
 import { Button } from './ui';
 
 type RunMode = 'simulation' | 'render' | 'full';
-const modes: Record<RunMode, string> = { simulation: 'Симуляция', render: 'Готовый повтор', full: 'Бой и графика' };
+const modes: Record<RunMode, string> = { simulation: "Simulation", render: "Recorded replay", full: "Combat and rendering" };
 const profiles: readonly RenderProfile[] = ['basic', 'high'];
 const populations: readonly StressPopulation[] = [120, 240, 480];
 const freshSimulation = { p50: 0, p95: 0, ticks: 0 };
-const format = (value: number) => value.toLocaleString('ru', { maximumFractionDigits: 2 });
+const format = (value: number) => value.toLocaleString(currentLanguage(), { maximumFractionDigits: 2 });
 
 function prepareReplay(population: StressPopulation, seed: number, ready: (frames: StressFrame[]) => void) {
   const battle = stressBattle(population, seed);
@@ -148,47 +149,47 @@ export function PerformanceLab() {
 
   return <main className="perf-lab">
     <style>{labStyles}</style>
-    <header className="perf-header"><div><small>Коронный плёс</small><h1>Профилирование боя</h1></div><a href={location.pathname}>В игру</a></header>
+    <header className="perf-header"><div><small>Crownmere</small><h1>Battle performance lab</h1></div><a href={location.pathname}>Back to game</a></header>
     <div className="perf-layout">
-      <section className="perf-controls" aria-label="Параметры прогона">
-        <label>Нагрузка<select value={population} onChange={(event) => { setPopulation(Number(event.target.value) as StressPopulation); restart(); }}>
-          {populations.map((amount) => <option key={amount} value={amount}>{amount} бойцов</option>)}
+      <section className="perf-controls" aria-label={"Run settings"}>
+        <label>Workload<select value={population} onChange={(event) => { setPopulation(Number(event.target.value) as StressPopulation); restart(); }}>
+          {populations.map((amount) => <option key={amount} value={amount}>{`${amount} troops`}</option>)}
         </select></label>
-        <label>Режим<select value={mode} onChange={(event) => { setMode(event.target.value as RunMode); restart(); }}>
+        <label>Mode<select value={mode} onChange={(event) => { setMode(event.target.value as RunMode); restart(); }}>
           {(Object.keys(modes) as RunMode[]).map((value) => <option key={value} value={value}>{modes[value]}</option>)}
         </select></label>
-        <label>Профиль<select value={profile} onChange={(event) => { setProfile(event.target.value as RenderProfile); restart(); }}>
+        <label>Profile<select value={profile} onChange={(event) => { setProfile(event.target.value as RenderProfile); restart(); }}>
           {profiles.map((value) => <option key={value} value={value}>{RENDER_PROFILES[value].fps} FPS · {Math.round(RENDER_PROFILES[value].scale * 100)}%</option>)}
         </select></label>
-        <label>Зерно<input type="number" min="0" max="4294967295" step="1" value={seed}
+        <label>Seed<input type="number" min="0" max="4294967295" step="1" value={seed}
           onChange={(event) => { setSeed(Math.trunc(Number(event.target.value)) >>> 0); restart(); }} /></label>
         <label className="perf-toggle"><input type="checkbox" checked={adaptive}
-          onChange={(event) => { setAdaptive(event.target.checked); restart(); }} /> Адаптивное разрешение</label>
+          onChange={(event) => { setAdaptive(event.target.checked); restart(); }} /> Adaptive resolution</label>
         <div className="perf-actions">
-          <Button primary disabled={!ready} onClick={() => setPlaying((value) => !value)}>{playing ? 'Пауза' : frame.tick ? 'Продолжить' : 'Запустить'}</Button>
-          <Button onClick={restart}>Сначала</Button>
+          <Button primary disabled={!ready} onClick={() => setPlaying((value) => !value)}>{playing ? "Pause" : frame.tick ? "Continue" : "Run"}</Button>
+          <Button onClick={restart}>Restart</Button>
         </div>
-        <Button onClick={saveReport} disabled={!metrics && !simMetrics.ticks}>Скачать замеры</Button>
+        <Button onClick={saveReport} disabled={!metrics && !simMetrics.ticks}>Download metrics</Button>
       </section>
-      <section className="perf-main" aria-label="Сцена и замеры">
+      <section className="perf-main" aria-label={"Scene and metrics"}>
         <div className="perf-board">
           {mode !== 'simulation' ? <Board mode="battle" bounds={STRESS_BOUNDS} markers={markers} cameraKey={revision}
             paused={!playing} continuousRender={playing} renderProfile={profile} adaptiveQuality={adaptive}
             onMetrics={setMetrics} onSelect={({ markerId }) => setSelected(markerId)} /> :
-            <div className="perf-no-board"><strong>Симуляция без графики</strong><span>20 тактов в секунду, AI 4 раза в секунду</span></div>}
-          {!ready && <div className="perf-no-board" role="status">Готовим запись боя…</div>}
-          <div className="perf-badge">{frame.figures} бойцов · Такт {frame.tick} · Повторы {cycle}</div>
+            <div className="perf-no-board"><strong>Simulation without rendering</strong><span>20 ticks per second, AI updates 4 times per second</span></div>}
+          {!ready && <div className="perf-no-board" role="status">Preparing the battle recording…</div>}
+          <div className="perf-badge">{`${frame.figures} troops · Tick ${frame.tick} · Replays ${cycle}`}</div>
         </div>
         <dl className="perf-stats">
-          <div><dt>Кадры в секунду</dt><dd>{metrics ? format(metrics.fps) : '—'}</dd></div>
-          <div><dt>Интервал p50 / p95</dt><dd>{metrics ? `${format(metrics.p50)} / ${format(metrics.p95)} мс` : '—'}</dd><small>Цель p95 ≤ {goal.p95} мс</small></div>
-          <div><dt>Паузы &gt; 100 мс</dt><dd>{metrics?.pauses ?? '—'}</dd></div>
-          <div><dt>Такт p50 / p95</dt><dd>{simMetrics.ticks ? `${format(simMetrics.p50)} / ${format(simMetrics.p95)} мс` : '—'}</dd></div>
-          <div><dt>Отрисовка / GPU p95</dt><dd>{metrics ? `${format(metrics.renderCpuP95)} / ${metrics.gpuP95 === null ? '—' : format(metrics.gpuP95)} мс` : '—'}</dd>
-            <small>{metrics ? `${metrics.drawCalls} команд · матрицы ${format(metrics.matrixCpuP95)} мс` : 'Время CPU и GPU измеряется отдельно'}</small></div>
-          <div><dt>Буфер / масштаб</dt><dd>{metrics ? `${metrics.width} × ${metrics.height}` : '—'}</dd><small>{metrics ? `${Math.round(metrics.scale * 100)}%` : 'Размер в пикселях'}</small></div>
-          <div><dt>Загрузка / касание</dt><dd>{metrics ? `${format(metrics.firstFrameMs ?? 0)} / ${metrics.inputMs === null ? '—' : format(metrics.inputMs)} мс` : '—'}</dd></div>
-          <div><dt>Отпечаток прогона</dt><dd className="perf-fingerprint">{signature || frame.signature}</dd><small>{signature ? 'Последний завершённый повтор' : 'Текущий такт'}</small></div>
+          <div><dt>Frames per second</dt><dd>{metrics ? format(metrics.fps) : '—'}</dd></div>
+          <div><dt>Frame interval p50 / p95</dt><dd>{metrics ? `${format(metrics.p50)} / ${format(metrics.p95)} ms` : '—'}</dd><small>{`Target p95 ≤ ${goal.p95} ms`}</small></div>
+          <div><dt>Pauses &gt; 100 ms</dt><dd>{metrics?.pauses ?? '—'}</dd></div>
+          <div><dt>Tick p50 / p95</dt><dd>{simMetrics.ticks ? `${format(simMetrics.p50)} / ${format(simMetrics.p95)} ms` : '—'}</dd></div>
+          <div><dt>Rendering / GPU p95</dt><dd>{metrics ? `${format(metrics.renderCpuP95)} / ${metrics.gpuP95 === null ? '—' : format(metrics.gpuP95)} ms` : '—'}</dd>
+            <small>{metrics ? `${metrics.drawCalls} draw calls · matrices ${format(metrics.matrixCpuP95)} ms` : "CPU and GPU times are measured separately"}</small></div>
+          <div><dt>Buffer / scale</dt><dd>{metrics ? `${metrics.width} × ${metrics.height}` : '—'}</dd><small>{metrics ? `${Math.round(metrics.scale * 100)}%` : "Size in pixels"}</small></div>
+          <div><dt>Load / touch response</dt><dd>{metrics ? `${format(metrics.firstFrameMs ?? 0)} / ${metrics.inputMs === null ? '—' : format(metrics.inputMs)} ms` : '—'}</dd></div>
+          <div><dt>Run fingerprint</dt><dd className="perf-fingerprint">{signature || frame.signature}</dd><small>{signature ? "Last completed replay" : "Current tick"}</small></div>
         </dl>
       </section>
     </div>

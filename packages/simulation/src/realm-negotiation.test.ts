@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { atlas } from './atlas';
-import { advanceDiplomacy, canEnterLand, declareWar, getDiplomaticPair, relationship, treatyPartner, warAvailability } from './diplomacy';
+import { advanceDiplomacy, canEnterLand, declareWar, getDiplomaticPair, hasTreaty, relationship, treatyPartner, warAvailability } from './diplomacy';
+import { realmDiplomaticIntel } from './realm-diplomatic-intel';
 import { initializeRealmDynasties, realmHostageCandidates, realmHostages, realmRulerProfile } from './realm-dynasty';
 import type { RealmState } from './realm-model';
 import {
   advanceRealmNegotiations, MAX_NEGOTIATION_COUNTERS, payRealmTributes, proposeRealmNegotiation, realmNegotiationPressure,
-  realmNegotiationQuote, resolveRealmBotNegotiation, respondRealmNegotiation,
+  realmForeignActionOptions, realmMilitaryAidOptions, realmNegotiationQuote, resolveRealmBotNegotiation, respondRealmNegotiation,
 } from './realm-negotiation';
 import type { NegotiationOffer, NegotiationTerm } from './realm-negotiation';
 import { actRealm, realmDiplomacyActor } from './realm';
@@ -25,6 +26,122 @@ function round(state: RealmState, next: number) {
   advanceDiplomacy(state.diplomacy, next);
   advanceRealmNegotiations(state);
 }
+
+function learn(state: RealmState, viewer: number, a: number, b: number) {
+  const source = structuredClone(realmDiplomaticIntel(state, a, a, b)!);
+  const observers = (state.diplomaticIntel ??= { meetings: [], observers: {} }).observers;
+  const observer = (observers[viewer] ??= { reports: {}, leads: [], results: [] });
+  observer.reports[`${Math.min(a, b)}/${Math.max(a, b)}`] = { order: state.diplomacy.sequence, intel: { ...source, source: 'report' } };
+}
+
+describe('third-party package clauses', () => {
+  it('starts a ratified war via the normal call and keeps an ultimatum idle until the recipient accepts', () => {
+    const state = initializeRealm({ player: 1, opponents: [3, 4, 5] });
+    getDiplomaticPair(state.diplomacy, 3, 5)!.treaties.push({ kind: 'alliance', signedRound: 1 });
+    learn(state, 1, 4, 3);
+    const clause = { kind: 'foreign-action', actor: 4, target: 3, action: 'declare-war' } as const;
+    const refusal = propose(state, [clause], 'demand');
+    expect(getDiplomaticPair(state.diplomacy, 4, 3)?.status).toBe('peace');
+    expect(state.diplomacy.pending).toBeNull();
+    expect(respondRealmNegotiation(state, 4, refusal.id, { kind: 'reject' }).outcome).toBe('rejected');
+    expect(getDiplomaticPair(state.diplomacy, 4, 3)?.status).toBe('peace');
+
+    round(state, 2);
+    const accepted = propose(state, [clause], 'demand');
+    expect(respondRealmNegotiation(state, 4, accepted.id, { kind: 'accept' })).toMatchObject({
+      outcome: 'accepted', foreignActions: [{ war: { from: 4, to: 3 }, alliance: 'available' }],
+    });
+    expect(state.diplomacy.pending).toMatchObject({ kind: 'call', aggressor: 4, defender: 3, ally: 5 });
+  });
+
+  it.each([['end-trade', 'trade'], ['revoke-passage', 'passage'], ['break-alliance', 'alliance']] as const)
+    ('schedules %s using the existing notice period', (action, treaty) => {
+      const state = realm();
+      getDiplomaticPair(state.diplomacy, 1, 3)!.treaties.push({ kind: treaty, signedRound: 1,
+        ...(treaty === 'passage' ? { grantor: 1 } : {}) });
+      const gold = faction(state, 1).gold;
+      const offer = propose(state, [{ kind: 'foreign-action', actor: 1, target: 3, action },
+        { kind: 'tribute', from: 4, to: 1, gold: 25, turns: 1 }]);
+      expect(faction(state, 1).gold).toBe(gold);
+      expect(respondRealmNegotiation(state, 4, offer.id, { kind: 'accept' })).toMatchObject({
+        outcome: 'accepted', foreignActions: [{ termination: { from: 1, to: 3, treaty, effectiveRound: 3 } }],
+      });
+      expect(faction(state, 1).gold).toBe(gold + 25);
+      round(state, 2);
+      expect(hasTreaty(state.diplomacy, 1, 3, treaty, 2)).toBe(true);
+      round(state, 3);
+      expect(hasTreaty(state.diplomacy, 1, 3, treaty, 3)).toBe(false);
+    });
+
+  it('does not expose foreign treaties without intelligence or let the beneficiary revoke another ruler’s rights', () => {
+    const state = realm();
+    const pair = getDiplomaticPair(state.diplomacy, 4, 3)!;
+    pair.treaties.push({ kind: 'trade', signedRound: 1 }, { kind: 'passage', signedRound: 1, grantor: 3 });
+    expect(realmForeignActionOptions(state, 1, 4, 4, 'end-trade')).toEqual([]);
+    learn(state, 1, 4, 3);
+    expect(realmForeignActionOptions(state, 1, 4, 4, 'end-trade')).toEqual([3]);
+    expect(realmForeignActionOptions(state, 1, 4, 4, 'revoke-passage')).toEqual([]);
+    expect(realmForeignActionOptions(state, 1, 4, 4, 'declare-war')).toEqual([]);
+  });
+
+  it('rolls back payment and treaty if a promised third-party action becomes stale', () => {
+    const state = realm();
+    const third = getDiplomaticPair(state.diplomacy, 1, 3)!;
+    third.treaties.push({ kind: 'trade', signedRound: 1 });
+    const offer = propose(state, [
+      { kind: 'foreign-action', actor: 1, target: 3, action: 'end-trade' },
+      { kind: 'tribute', from: 4, to: 1, gold: 25, turns: 2 },
+      { kind: 'treaty', treaty: 'trade', duration: 3 },
+    ]);
+    third.treaties = [];
+    const before = structuredClone(state);
+    expect(respondRealmNegotiation(state, 4, offer.id, { kind: 'accept' })).toMatchObject({ ok: false });
+    expect(state).toEqual(before);
+  });
+
+  it('lets a bot counter by pricing the same third-party concession', () => {
+    const state = realm();
+    getDiplomaticPair(state.diplomacy, 4, 3)!.treaties.push({ kind: 'trade', signedRound: 1 });
+    learn(state, 1, 4, 3);
+    const term = { kind: 'foreign-action', actor: 4, target: 3, action: 'end-trade' } as const;
+    propose(state, [term]);
+    expect(resolveRealmBotNegotiation(state, 4)).toMatchObject({ outcome: 'countered' });
+    expect(pending(state).terms).toEqual(expect.arrayContaining([term, expect.objectContaining({ kind: 'tribute', from: 1, to: 4 })]));
+  });
+
+  it('announces an accepted third-party declaration via the ordinary campaign effects', () => {
+    const state = realm();
+    const result = actRealm(state, { type: 'negotiate', target: 4, terms: [
+      { kind: 'foreign-action', actor: 1, target: 3, action: 'declare-war' },
+      { kind: 'tribute', from: 1, to: 4, gold: 70, turns: 1 },
+    ] });
+    expect(result.error).toBeUndefined();
+    expect(getDiplomaticPair(result.state.diplomacy, 1, 3)?.status).toBe('war');
+    expect(result.state.log).toContainEqual(expect.objectContaining({ type: 'diplomacy', faction: 1, visibleTo: [1, 3, 4],
+      text: expect.stringContaining('declared war'), details: expect.stringContaining('under a negotiated agreement') }));
+  });
+
+  it('records a non-allied relief pledge, including when a package creates the common enemy', () => {
+    const state = realm();
+    expect(declareWar(state.diplomacy, 1, 3).ok).toBe(true);
+    learn(state, 1, 4, 3);
+    const cityId = state.cities.find(({ owner }) => owner === 1)!.id;
+    const aid = { kind: 'military-aid', from: 4, to: 1, enemy: 3, cityId } as const;
+    const war = { kind: 'foreign-action', actor: 4, target: 3, action: 'declare-war' } as const;
+    expect(realmMilitaryAidOptions(state, 1, 4, 4)).toEqual([]);
+    expect(realmMilitaryAidOptions(state, 1, 4, 4, [war])).toContainEqual({ enemy: 3, cityId });
+    const offer = propose(state, [aid, war, { kind: 'tribute', from: 1, to: 4, gold: 50, turns: 1 }]);
+    expect(state.landAidPledges).toBeUndefined();
+    expect(respondRealmNegotiation(state, 4, offer.id, { kind: 'accept' })).toMatchObject({ outcome: 'accepted' });
+    expect(treatyPartner(state.diplomacy, 4, 'alliance')).toBeUndefined();
+    expect(state.landAidPledges).toMatchObject([{ donor: 4, beneficiary: 1, enemy: 3, cityId, expiresRound: 5 }]);
+    const restored = JSON.parse(JSON.stringify(state)) as RealmState;
+    expect(restored.diplomacy.compacts?.at(-1)?.status).toBe('active');
+    round(restored, 6);
+    expect(restored.landAidPledges).toEqual([]);
+    expect(restored.diplomacy.compacts?.at(-1)?.status).toBe('fulfilled');
+  });
+});
 
 describe('negotiated packages', () => {
   it('ratifies a conditional treaty, exchange and installments together, then restores and expires each term', () => {

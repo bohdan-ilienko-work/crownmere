@@ -1,0 +1,49 @@
+.weather-report { display: grid; gap: 5px; font-size: .9em; line-height: 1.35; color: #f0e2c6; }
+.weather-report strong { display: flex; align-items: center; gap: 7px; color: #f3cb7c; font-size: 1.05em; }
+.weather-report dl { display: grid; gap: 3px; margin: 0; }
+.weather-report dl div { display: flex; gap: 12px; justify-content: space-between; border-top: 1px solid #bc9a6533; padding-top: 3px; }
+.weather-report dd { margin: 0; font-weight: 750; font-variant-numeric: tabular-nums; }
+.weather-report > span { color: #dfd6bf; }
+.weather-picker { display: grid; gap: 5px; min-width: 0; }
+.weather-picker > [role=group] { display: grid; grid-template-columns: repeat(8, minmax(27px, 1fr)); gap: 3px; overflow-x: auto; }
+.weather-picker button, .combat-weather button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  min-height: 44px;
+  background: #31291f;
+  border: 1px solid #846d4c;
+  border-radius: 3px;
+  color: #e6cc98;
+}
+.weather-picker button[aria-pressed=true] { background: #e4bf79; color: #2c2012; border-color: #ffe4a6; }
+.weather-picker .weather-report { padding: 4px 5px 5px; }
+.weather-picker .weather-report strong { display: none; }
+.weather-picker summary { cursor: pointer; color: #eaca8d; line-height: 1.25; padding: 5px 3px; }
+.weather-picker summary span { color: #d3c3a7; font-size: .86em; margin-left: .65em; }
+.weather-picker details[open] { background: #2b261f; }
+.combat-weather { pointer-events: auto; }
+.combat-weather button {
+  color: #f3cf86;
+  border-radius: 8px;
+  min-width: 44px;
+  background: #142e2bee;
+  border-color: #648268;
+}
+.combat-weather button[aria-expanded=true] { color: #142e2b; background: #f3cf86; }
+.combat-weather .weather-report {
+  position: absolute;
+  top: 50px;
+  left: 0;
+  z-index: 4;
+  width: min(292px, 72vw);
+  max-height: 52dvh;
+  overflow-y: auto;
+  border: 1px solid #859674;
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: #102a27f7;
+  box-shadow: 0 4px 18px #131c1b66;
+  font-size: max(12px, var(--realm-label));
+}

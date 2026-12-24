@@ -89,9 +89,41 @@ function plantedAt(field: Cultivation, point: Point) {
   return Math.abs(across - center) <= width + 0.2;
 }
 
+function plantRow(surface: Surface, field: Cultivation, slice: FieldSlice, across: number, green: boolean, noise: () => number) {
+  const root = fieldPoint(field, slice, across);
+  const height = green ? .27 : .39;
+  for (let i = 0; i < 4; i++) {
+    const point = offset(root, (i - 1.5) * .32, (noise() - .5) * .14, field.angle);
+    const sprout = (x: number, y: number, h: number) => vertex(offset(point, x, y, field.angle), groundClearance + h);
+    const h = height * (.72 + noise() * .54);
+    surface.triangle(sprout(-.13, 0, -.07), sprout(.16, 0, -.07), sprout(.14, .09, h), green ? '#70853F' : '#BD993F');
+    surface.triangle(sprout(0, -.08, -.04), sprout(.11, .13, -.04), sprout(-.08, -.17, h * 1.18), green ? '#A6B64F' : '#E5C36B');
+  }
+}
+
+function haystack(surface: Surface, point: Point, angle: number, scale: number) {
+  surface.tower(point, .091, .63 * scale, .61 * scale, .42 * scale, '#BB8A48', 7);
+  surface.tower(point, .63 * scale, 1.11 * scale, .46 * scale, .09 * scale, '#D6AF63', 7);
+  surface.tower(point, 1.09 * scale, 1.22 * scale, .054 * scale, .05 * scale, '#856141', 4);
+  for (let i = 0; i < 5; i++) {
+    const turn = angle + Math.PI * .4 * i;
+    surface.triangle(vertex(offset(point, scale * .58, .08, turn), .14),
+      vertex(offset(point, scale * .64, -.11, turn), .16),
+      vertex(offset(point, scale * .43, .06, turn), .61 * scale), '#D5AA5C');
+  }
+}
+
 function drawCultivation(surface: Surface, field: Cultivation, noise: () => number) {
   const palette = fieldPalettes[Math.floor(noise() * fieldPalettes.length)];
   const cropRows = noise() > 0.25;
+  const details = rng(Math.round(field.center[0] * 76103 + field.center[1] * 27487));
+  const green = details() < .39;
+  const harvested = !cropRows || (!green && details() < .44);
+  const middle = Math.floor(field.slices.length * .5);
+  if (harvested) {
+    haystack(surface, fieldPoint(field, field.slices[middle], -.44), field.angle, 1);
+    if (details() < .69) haystack(surface, fieldPoint(field, field.slices[middle + 1], -.35), field.angle + .81, .78);
+  }
   for (let index = 1; index < field.slices.length; index += 1) {
     const from = field.slices[index - 1];
     const to = field.slices[index];
@@ -108,6 +140,9 @@ function drawCultivation(surface: Surface, field: Cultivation, noise: () => numb
       const furrow = start + width * (0.26 + noise() * 0.11);
       band(start, furrow, groundClearance, palette.furrow, exposure + noise() * 0.03);
       band(furrow, start + width, groundClearance, cropRows ? palette.crop : palette.soil, exposure + noise() * 0.07);
+      if (cropRows && (!harvested || start > 0) && details() < .83) {
+        plantRow(surface, field, middleSlice(from, to), furrow + width * .23, green, details);
+      }
     }
   }
 }
@@ -190,21 +225,49 @@ export function drawTacticalStreamDetails(surface: Surface, bounds: BoardBounds,
     const length = distance(from, to);
     if (length < 0.5) continue;
     const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
-    const noise = rng(Math.round(from[0] * 8791 + from[1] * 4003));
+    const seed = Math.round(from[0] * 8791 + from[1] * 4003);
+    const noise = rng(seed);
+    // Break the uniform shore into a scoured lip, exposed silt and banks of turf.
+    // Fade back into the atlas ribbon before bends and under crossings.
+    const steps = Math.ceil(length / 1.86);
+    for (const side of [-1, 1]) {
+      const shape = rng(seed ^ Math.imul(side, 76439));
+      const height = .101 + elevation + shape() * .004;
+      const half = width * .5;
+      let previous: { slice: Vertex[]; fade: number } | undefined;
+      for (let i = 0; i <= steps; i++) {
+        const d = (i === 0 || i === steps ? i : i + (shape() - .5) * .68) * length / steps;
+        const center = offset(from, d, 0, angle);
+        const clear = Math.min(d, length - d, ...approaches.map(({ center: c, radius }) => distance(c, center) + 2.2 - radius));
+        if (!isWithin(center, bounds, 7)) { previous = undefined; continue; }
+        const fade = Math.max(0, Math.min(1, (clear - .4) * .54));
+        const bend = (.54 * Math.sin(d * .69 + seed * .01) + shape() - .46) * fade;
+        const lip = half + bend * Math.min(.38, half * .22);
+        const turf = Math.max(lip + .12, half + .46 - bend * .44 + (shape() - .45) * .56 * fade);
+        const edge = turf + .26 + shape() * .31;
+        const slice = [half * (.70 - shape() * .21 * fade), lip, turf, edge, Math.max(edge + .2, half + 1.6 + shape() * .63 * fade)]
+          .map(lateral => vertex(offset(center, 0, lateral * side, angle), height));
+        if (previous && (fade || previous.fade)) {
+          const tone = .96 + shape() * .08;
+          const colors = ['#729587', '#AC9B72', '#87905F', '#78855F'];
+          for (let j = 0; j < colors.length; j++) {
+            surface.quad(previous.slice[j], slice[j], slice[j + 1], previous.slice[j + 1], tint(colors[j], tone));
+          }
+        }
+        previous = { slice, fade };
+      }
+    }
     for (let along = 0.6; along < length - 0.5; along += 1.4 + noise() * 1.95) {
       const center = offset(from, along, 0, angle);
       if (!isWithin(center, bounds, 3) || approaches.some(({ center: approach, radius }) => distance(center, approach) < radius)) continue;
       const side = noise() < 0.5 ? -1 : 1;
       const end = Math.min(1.9 + noise() * 0.8, length - along);
-      const inset = width * (0.32 + noise() * 0.11);
       const at = (forward: number, lateral: number, height: number) =>
         vertex(offset(center, forward, lateral * side, angle), height + elevation);
-      const silt = noise() < 0.63 ? '#8C9B7A' : '#9FA283';
-      surface.triangle(at(0, width * 0.49, 0.099), at(end, width * 0.47, 0.099), at(end * 0.44, inset, 0.099), silt);
       if (noise() < 0.48) {
-        const stream = (noise() - 0.37) * width * 0.49;
-        surface.triangle(at(-0.49, stream, 0.101), at(end * 0.33, stream + 0.085, 0.101),
-          at(end * 0.65, stream - 0.03, 0.101), width >= 3 ? '#83AAA1' : '#8DB0A3');
+        const stream = (noise() - 0.45) * width * 0.49;
+        surface.triangle(at(-0.49, stream, 0.108), at(end * 0.33, stream + 0.085, 0.108),
+          at(end * 0.65, stream - 0.03, 0.108), width >= 3 ? '#83AAA1' : '#8DB0A3');
       }
     }
   }

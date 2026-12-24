@@ -250,6 +250,7 @@
 }
 .diplomacy-actions h3 svg, .diplomacy-war-report h3 svg, .diplomacy-message h3 svg { width: 17px; height: 17px; flex: 0 0 17px; color: var(--diplomacy-gold); }
 .diplomacy-treaties, .diplomacy-primary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.diplomacy-aid-shortcut { grid-column: 1 / -1; }
 .diplomacy-room .diplomacy-treaties .action { justify-content: flex-start; text-align: left; min-height: 40px; padding: 5px 7px; }
 .diplomacy-treaties .action svg { color: #d7b777; }
 .diplomacy-room .diplomacy-demand { border-color: #9d7e55; color: #f3d09f; }
@@ -262,6 +263,8 @@
 .realm-root .realm-dialog:has(.diplomacy-room) .diplomacy-danger.action:hover:enabled { background: #603629; border-color: #d38f73; }
 .diplomacy-actions-heading { display: flex; align-items: start; justify-content: space-between; gap: 5px 8px; }
 .diplomacy-actions-heading h3 { align-self: center; }
+.diplomacy-actions .diplomacy-other-treaties { padding-top: 7px; border-top: 1px solid #75644694; }
+.diplomacy-pressure p + p { margin-top: 5px; }
 .diplomacy-war-entry { display: grid; justify-items: end; gap: 3px; text-align: right; }
 .diplomacy-room .diplomacy-war-entry .action { width: auto; min-height: 39px; }
 .diplomacy-war-entry small { color: #efb69a; font-size: 11px; }
@@ -299,6 +302,15 @@
 .diplomacy-notice[data-warning] { color: #f8c5a5; background: #3a2a21; border-color: #b58265; }
 .diplomacy-exchange { padding: 2px 4px; }
 
+@media (min-width: 581px) and (max-height: 500px) {
+  .diplomacy-brief .diplomacy-envoy[data-compact=true] {
+    --portrait-size: clamp(42px, 6vw, 56px);
+    grid-template-columns: var(--portrait-size) minmax(0, 1fr);
+    gap: 7px;
+    padding: 6px;
+  }
+  .diplomacy-brief .diplomacy-envoy-details h3 { font-size: 17px; overflow-wrap: anywhere; }
+}
 @media (max-width: 580px) {
   .diplomacy-overview, .diplomacy-workspace { grid-template-columns: minmax(0, 1fr); }
   .diplomacy-envoy[data-compact=true] { grid-template-columns: var(--portrait-size) minmax(0, 1fr); }
@@ -311,3 +323,4 @@
 }
 .diplomacy-levy-select { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding-block: 4px; }
 .diplomacy-vassal-actions > small { display: block; }
+.diplomacy-room .diplomacy-vassal-seal { color: #e4c487; }

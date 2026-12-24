@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { tacticalToWorld } from './atlas';
 import { createBattle, withdrawBattleSide } from './battle';
 import { assignHero, heroForGroup, realmFoundingCommanders } from './heroes';
 import { declareWar } from './diplomacy';
@@ -39,7 +40,7 @@ it('derives deterministic public rulers for legacy saves without exposing privat
   delete legacy.dynasties;
   const before = JSON.stringify(legacy);
   const preview = realmRulerProfile(legacy, 4);
-  expect(preview).toMatchObject({ name: 'Сизокрыл', temperament: 'deceitful', honor: 44, regent: false });
+  expect(preview).toMatchObject({ name: 'Greywing', temperament: 'deceitful', honor: 44, regent: false });
   expect(preview).toEqual(realmFoundingRuler(4));
   expect(realmDynastyView(legacy, 1, 4)).toMatchObject({ ruler: preview, heir: { age: 12 } });
   expect(realmDynastyView(legacy, 1, 4)?.members).toBeUndefined();
@@ -64,9 +65,9 @@ it('ages only on a new own turn, records natural succession, and keeps public ho
   prepareRealmDynastyTurn(state, 1);
   expect(king.age).toBe(king.lifespan - 1);
   expect(king.death).toBeUndefined();
-  expect(changeRealmHonor(state, 1, 200, 'Выполнено обещание')).toBe(100);
+  expect(changeRealmHonor(state, 1, 200, 'The promise was fulfilled')).toBe(100);
   expect(realmRulerProfile(state, 1)?.honor).toBe(100);
-  expect(state.log.at(-1)).toMatchObject({ faction: 1, text: expect.stringContaining('честь +24') });
+  expect(state.log.at(-1)).toMatchObject({ faction: 1, text: expect.stringContaining('Honor +24') });
   expect(changeRealmHonor(state, 1, -500)).toBe(0);
   nextYear(state, 1);
   expect(king.death).toEqual({ cause: 'age', round: state.round });
@@ -113,10 +114,15 @@ it('treats a routed ruling escort differently from a destroyed one through the r
     withdrawBattleSide(tactical, 'attacker');
     return play(state, { type: 'apply-land-battle', battle: tactical });
   };
-  expect(realmRulerProfile(simulateEscort(1), 1)).toEqual(original);
+  const routed = simulateEscort(1);
+  expect(realmRulerProfile(routed, 1)).toEqual(original);
+  expect(routed.log.filter(({ type }) => type === 'battle').at(-1)?.battleReport?.rulerFallen).toBeUndefined();
   const defeated = simulateEscort(0);
   expect(realmRulerProfile(defeated, 1)?.id).not.toBe(original?.id);
   expect(family(defeated, 1).members.find(({ id }) => id === original?.id)?.death?.battleId).toBe(pending.id);
+  expect(defeated.log.filter(({ type }) => type === 'battle').at(-1)?.battleReport).toMatchObject({
+    id: pending.id, kind: 'land', rulerFallen: true, point: pending.point, cityId: target.id,
+  });
 });
 
 it('appoints the spouse as regent for a younger son and passes rule on adulthood after restore', () => {
@@ -124,7 +130,7 @@ it('appoints the spouse as regent for a younger son and passes rule on adulthood
   const child = realmDynastyView(state, 2, 2)!.heir!;
   expect(child.age).toBe(14);
   expect(recordRulerBattleDeath(state, { factionId: 2, heroId: army(state, 2).commanderId, battleId: 'field-1', remaining: 0 })).toBe(true);
-  expect(realmRulerProfile(state, 2)).toMatchObject({ name: 'Золотинка', regent: true });
+  expect(realmRulerProfile(state, 2)).toMatchObject({ name: 'Goldspeck', regent: true });
   expect(realmDynastyView(state, 2, 2)?.heir?.id).toBe(child.id);
   expect(state.heroes.heroes.find(({ id }) => id === army(state, 2).commanderId)?.groupId).toBe(army(state, 2).id);
   state = JSON.parse(JSON.stringify(state)) as RealmState;
@@ -215,13 +221,19 @@ it('allows a reigning shogun to lead a fleet and succeeds him if his ships are l
   state = play(state, { type: 'engage-fleet', fleetId, targetId: enemy.id });
   state = play(state, { type: 'answer-battle', choice: 'auto' });
   if (state.pending?.kind !== 'naval') throw new Error('Expected the shogun’s sea battle');
-  const { id } = state.pending;
+  const { id, spec } = state.pending;
   const result = play(state, { type: 'apply-naval-battle', result: { id, winner: 'defender', reason: 'destroyed', tick: 20,
     ships: Object.fromEntries([...fleet.ships.map(({ id }) => [id, 0]), ...enemy.ships.map(({ id }) => [id, 80])]),
   } });
   expect(family(result, 1).members.find((member) => member.id === shogun.id)?.death).toMatchObject({ cause: 'battle', battleId: id });
   expect(realmRulerProfile(result, 1)?.id).not.toBe(shogun.id);
   expect(result.heroes.heroes.some(({ id: heroId }) => heroId === fleet.commanderId)).toBe(false);
+  const entry = result.log.filter(({ type }) => type === 'battle').at(-1);
+  expect(entry).toMatchObject({ visibleTo: [1, 4], battleReport: {
+    id, kind: 'naval', rulerFallen: true, winner: 'defender', attacker: 1, defender: 4, point: tacticalToWorld(spec.meeting, spec.field),
+  } });
+  expect(entry?.battleReport?.units.find(({ id }) => id === fleet.ships[0].id)).toMatchObject({ status: 'sunk', lost: 1, remaining: 0 });
+  expect(entry?.battleReport?.units.every(({ kills }) => kills === undefined)).toBe(true);
 });
 
 it('guards hostage transfers, shows custody only to the involved factions, and releases on expiry', () => {

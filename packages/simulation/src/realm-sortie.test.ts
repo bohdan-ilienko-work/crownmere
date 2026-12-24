@@ -82,7 +82,7 @@ it('keeps the siege if the entire city sortie force is destroyed', () => {
   expect(settled.error).toBeUndefined();
   expect(settled.state.armies.some(({ id }) => id === defender.id)).toBe(false);
   expect(settled.state.cities.find(({ id }) => id === city.id)).toMatchObject({ armyId: null, siegeArmyId: besieger.id, gate: city.gate });
-  expect(realmSortieProblem(settled.state, city.id)).toMatch(/полевая армия/);
+  expect(realmSortieProblem(settled.state, city.id)).toMatch(/field army/);
 });
 
 it('denies a sortie without action points, a field army or a current siege', () => {
@@ -90,12 +90,12 @@ it('denies a sortie without action points, a field army or a current siege', () 
   defender.movement = CONTACT_COST - 1;
   const exhausted = actRealm(state, action);
   expect(exhausted.state).toBe(state);
-  expect(exhausted.error).toContain(`${CONTACT_COST} ОП`);
+  expect(exhausted.error).toContain(`${CONTACT_COST} AP`);
   defender.movement = CONTACT_COST;
   defender.units[0].kind = 'RAM';
-  expect(realmSortieProblem(state, city.id)).toMatch(/полевая армия/);
+  expect(realmSortieProblem(state, city.id)).toMatch(/field army/);
   besieger.siegeCityId = null;
-  expect(realmSortieProblem(state, city.id)).toMatch(/город под осадой/);
+  expect(realmSortieProblem(state, city.id)).toContain('requires a besieged city');
 });
 
 it('allows a defending bot to sortie against the player on the same rules', () => {

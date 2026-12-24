@@ -1,6 +1,8 @@
 import { atlas, imperialCapitalId, landCost, provinceSpecialty, settlementLaneAt, settlementObstructs, type Point, type SettlementPlan } from '@crownmere/simulation';
 import { Surface, distance, offset, rng, tint } from './geometry';
 import { drawBeetle, drawIndustry, isTrainingWard, trainingWardColors, type WardIndustry, type WardPlot } from './settlement-wards';
+import { greatHall, tileRoof, townhouse } from './settlement-architecture';
+import { orchardEdge, yardDetails } from './settlement-courtyards';
 import { settlementPaving } from './settlement-paving';
 
 type Building = SettlementPlan['buildings'][number];
@@ -71,19 +73,6 @@ function gable(surface: Surface, plot: Plot, eaves: number, peak: number, shade:
   }
 }
 
-function hippedRoof(surface: Surface, { vertex }: Plot, eaves: number, peak: number, shade: string) {
-  const a = vertex(-0.49, -0.5, eaves);
-  const b = vertex(0.49, -0.5, eaves);
-  const c = vertex(0.49, 0.5, eaves);
-  const d = vertex(-0.49, 0.5, eaves);
-  const west = vertex(-0.23, -0.03, peak);
-  const east = vertex(0.23, -0.03, peak);
-  surface.quad(a, b, east, west, shade);
-  surface.quad(d, c, east, west, tint(shade, 1.08));
-  surface.triangle(a, d, west, tint(shade, 0.81));
-  surface.triangle(b, c, east, tint(shade, 0.89));
-}
-
 function architecture(surface: Surface, building: Building, plan: SettlementPlan, heightAt: (point: Point) => number,
   ward: WardStyle = { index: 0, rank: 1 }) {
   const { footprint, height, kind, role, trim } = building;
@@ -94,17 +83,9 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
   const { at, width, depth, angle, center } = plot;
   const base = 0.125 + Math.min(heightAt(center), ...footprint.map(heightAt));
   const low = Math.min(width, depth);
-  const parcel = (x: number, y: number, w: number, d: number) => [at(x - w / 2, y - d / 2), at(x + w / 2, y - d / 2),
-    at(x + w / 2, y + d / 2), at(x - w / 2, y + d / 2)];
   const box = (u: number, v: number, w: number, d: number, floor: number, top: number, shade: Parameters<Surface['box']>[5]) => {
     surface.box(at(u, v), width * w, depth * d, base + height * floor, base + height * top, shade, angle);
   };
-  const chimney = (u: number, v: number, start: number, top: number, color: string) => {
-    const point = at(u, v);
-    surface.tower(point, base + height * start, base + height * top, low * 0.12, low * 0.096, color, 5);
-    surface.disc(point, low * 0.061, base + height * top + 0.006, '#443831', 5);
-  };
-
   const longRoof = depth > width ? plotFor(footprint, [facing[1], -facing[0]]) : plot;
 
   const craft = kind === 'industry' ? uniqueIndustries[plan.unique?.kind ?? role ?? '']
@@ -116,82 +97,7 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
   }
 
   if (kind === 'house') {
-    const shop = role === 'street-shop';
-    const terraceHouse = role === 'court-house';
-    const longhouse = role === 'longhouse';
-    const roofTones = [roof, '#8C644F', '#A27449', '#6E7170', roof, '#995D4D'];
-    const form = (trim + positionInQuarter * 2) % roofTones.length;
-    const roofTone = roofTones[form];
-    const hip = !shop && (terraceHouse && form % 3 !== 2 || form === 3);
-    const eaves = hip ? 0.75 : terraceHouse ? 0.63 : 0.66 + form % 3 * 0.035;
-    const stucco = [wall, keep, '#B89F81', '#CFAD84', '#D6BA99', '#AB8C6F'][form];
-    const wing = !shop && !longhouse && (role === 'annex' || form % 3 === 2);
-    const upperX = wing ? 0.12 : 0;
-    const upperWidth = wing ? 0.73 : 0.97;
-    const upperDepth = shop ? 0.73 : wing ? 0.92 : 0.97;
-    surface.prism(footprint, base, base + height * 0.12, stone);
-    box(upperX, shop ? 0.135 : 0, upperWidth, upperDepth, 0.12, eaves, stucco);
-    box(upperX, shop ? 0.135 : 0, upperWidth + 0.02, upperDepth, eaves - 0.10, eaves - 0.05, '#A78C65');
-    const roofPlot = wing || shop ? plotFor(parcel(upperX, shop ? 0.135 : 0, upperWidth + 0.024, upperDepth + 0.016), facing)
-      : terraceHouse || trim % 2 ? plot : longRoof;
-    if (hip) hippedRoof(surface, roofPlot, base + height * eaves, base + height, roofTone);
-    else gable(surface, roofPlot, base + height * eaves, base + height, roofTone);
-    if (wing) {
-      box(-0.35, 0.17, 0.28, 0.61, 0.12, 0.51, tint(stucco, 0.89));
-      gable(surface, plotFor(parcel(-0.344, 0.17, 0.30, 0.66), facing), base + height * 0.49, base + height * 0.65, '#7C6A53');
-    }
-    const facade = shop ? -0.236 : wing ? -0.459 : -0.481;
-    const trimColor = terraceHouse ? '#AD9169' : '#73553B';
-    box(trim % 2 ? -0.18 : 0.18, facade, shop ? 0.38 : 0.21, 0.028, 0.09, 0.51, '#5C4938');
-    for (const u of [upperX - upperWidth * 0.37, upperX + upperWidth * 0.37]) {
-      box(u, facade, 0.064, 0.027, 0.12, eaves - 0.06, trimColor);
-      box(u * 0.63, facade, 0.108, 0.027, 0.49, eaves - 0.063, '#625045');
-    }
-    if (shop) {
-      const { vertex } = plot;
-      const lower = base + height * 0.42;
-      const upper = base + height * 0.59;
-      for (let part = 0; part < 6; part += 1) {
-        const x = -0.46 + part * 0.154;
-        const next = x + 0.154;
-        surface.quad(vertex(x, -0.49, lower), vertex(next, -0.49, lower), vertex(next, -0.192, upper),
-          vertex(x, -0.192, upper), part % 2 ? '#E6C59D' : roofTone);
-      }
-      box(-0.23, -0.378, 0.30, 0.18, 0.12, 0.32, '#956D49');
-      box(0.24, -0.378, 0.26, 0.17, 0.12, 0.27, '#AC9263');
-    } else if (terraceHouse) {
-      box(0, facade, 0.82, 0.040, 0.29, 0.35, '#8B6B4E');
-      box(0, -0.497, 0.59, 0.020, 0.34, 0.37, '#C1A071');
-      for (const side of [-1, 1]) box(side * 0.29, -0.49, 0.14, 0.018, 0.35, 0.43, '#7F8B5C');
-    } else if (form === 0 || form === 4) {
-      box(0, -0.49, 0.78, 0.02, 0.39, 0.43, '#7D5B42');
-      for (const side of [-1, 1]) {
-        surface.quad(plot.vertex(side * 0.28, -0.496, base + height * 0.42),
-          plot.vertex(side * 0.33, -0.496, base + height * 0.43),
-          plot.vertex(side * 0.12, -0.496, base + height * 0.65),
-          plot.vertex(side * 0.07, -0.496, base + height * 0.64), '#806047');
-      }
-    }
-    if (longhouse) {
-      box(0, -0.49, 0.94, 0.033, 0.39, 0.45, '#76523C');
-      for (const u of [-0.36, -0.12, 0.12, 0.36]) box(u, -0.494, 0.09, 0.024, 0.48, 0.60, '#74604A');
-    }
-    // The isometric camera sees the sides and backs as often as the shopfronts.
-    for (const side of [-1, 1]) {
-      const along = (side * Math.cos(angle) > 0) ? 0.19 : -0.07;
-      box(side * 0.49, along, 0.024, 0.17, 0.32, 0.52, '#645143');
-      box(side * 0.50, along, 0.044, 0.24, 0.30, 0.33, '#E0C18C');
-      box(side * 0.20, 0.49, 0.14, 0.028, 0.32, 0.51, '#675140');
-    }
-    if (form === 1 || form === 5) {
-      // Timber loft cantilevered above a shop or a rear courtyard.
-      box(0.06, 0.51, 0.72, 0.16, 0.38, 0.44, '#714B33');
-      for (const u of [-0.27, -0.05, 0.17, 0.39]) box(u, 0.57, 0.04, 0.04, 0.42, 0.57, '#8C6448');
-      box(0.06, 0.57, 0.74, 0.044, 0.55, 0.58, '#A8764D');
-      surface.quad(plot.vertex(-0.33, 0.62, base + height * 0.57), plot.vertex(0.45, 0.62, base + height * 0.57),
-        plot.vertex(0.45, 0.47, base + height * 0.66), plot.vertex(-0.33, 0.47, base + height * 0.66), tint(roofTone, 0.9));
-    }
-    if (trim % 3 !== 0) chimney(trim % 2 ? 0.27 : -0.25, 0.20, eaves + 0.02, 0.99, '#AB8665');
+    townhouse(surface, plot, building, masonry[plan.profile], base, positionInQuarter);
     return;
   }
 
@@ -199,11 +105,17 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
     surface.prism(footprint, base, base + height * 0.17, '#A28260');
     box(0, 0.176, 0.91, 0.62, 0.16, 0.69, keep);
     box(0, 0.07, 0.95, 0.85, 0.65, 0.72, '#9F7750');
-    gable(surface, plot, base + height * 0.70, base + height, '#557D77');
+    tileRoof(surface, plot, base + height * 0.70, base + height, '#557D77');
     for (const u of [-0.38, -0.13, 0.13, 0.38]) box(u, -0.43, 0.078, 0.10, 0.16, 0.68, '#DAB989');
     for (const u of [-0.25, 0, 0.25]) {
       box(u, -0.14, 0.16, 0.035, 0.19, 0.56, '#5F5144');
       box(u, -0.31, 0.16, 0.22, 0.17, 0.34, '#A77C52');
+      surface.tower(at(u, -0.31), base + height * 0.34, base + height * 0.43, low * 0.074, low * 0.047,
+        u < 0 ? '#BB4F36' : u > 0 ? '#819342' : '#E5B752', 5);
+    }
+    for (const u of [-0.30, 0, 0.30]) {
+      box(u, 0.49, 0.13, 0.023, 0.34, 0.56, '#5D5242');
+      box(u, 0.495, 0.17, 0.034, 0.30, 0.34, '#B87945');
     }
     box(0, -0.477, 0.84, 0.045, 0.07, 0.16, '#BD9B6F');
     if (rank >= 2) for (const sign of [-1, 1]) {
@@ -218,7 +130,7 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
     surface.prism(footprint, base, base + height * 0.14, '#A3855D');
     box(0, 0.19, 0.89, 0.58, 0.14, 0.63, '#A07C54');
     const storeOutline = [at(-0.49, -0.13), at(0.49, -0.13), at(0.49, 0.49), at(-0.49, 0.49)];
-    gable(surface, plotFor(storeOutline, facing), base + height * 0.63, base + height * 0.93, '#8B6B50');
+    tileRoof(surface, plotFor(storeOutline, facing), base + height * 0.63, base + height * 0.93, '#8B6B50');
     for (const u of [-0.28, 0.0, 0.28]) {
       box(u, -0.30, 0.21, 0.28, 0.14, u ? 0.32 : 0.43, role === 'stable-storage' ? '#D1AD64' : '#9B6A43');
       box(u, -0.30, 0.23, 0.07, 0.14, u ? 0.33 : 0.44, '#6C5038');
@@ -230,7 +142,11 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
     const form = (trim + positionInQuarter * 3) % 4;
     const eaves = base + height * (form === 0 ? 0.70 : 0.61);
     surface.prism(footprint, base, base + 0.13, '#AD8F61');
-    for (const u of [-0.44, 0.44]) for (const v of [-0.40, 0.40]) box(u, v, 0.064, 0.071, 0.02, form === 0 ? 0.74 : 0.65, '#6F4A35');
+    const canopy = form === 1 || role === 'market-canopy';
+    for (const u of [-0.44, 0.44]) for (const v of [-0.40, 0.40]) {
+      const top = canopy ? (v > 0 ? 0.9 : 0.66) : form === 0 ? 0.74 : 0.65;
+      box(u, v, 0.064, 0.071, 0.02, top, '#6F4A35');
+    }
     const display = role === 'market-canopy' ? [-0.30, 0, 0.30] : [-0.26, 0.27];
     const goods = [['#74895A', '#A47747'], ['#B85E45', '#D6B678'], ['#92A5A3', '#B08E71'], ['#855E74', '#BE9D54']][form];
     for (const [index, u] of display.entries()) {
@@ -245,7 +161,7 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
     }
     const awning = ['#AF6149', '#568989', '#BA913F', '#916980'][form];
     const linen = ['#EAD0A0', '#DDE0B6', '#EBD8A3', '#DEBA9C'][form];
-    if (form === 1 || role === 'market-canopy') {
+    if (canopy) {
       for (let stripe = 0; stripe < 7; stripe++) {
         const x = stripe / 7 - 0.5;
         const right = x + 1 / 7;
@@ -269,7 +185,12 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
       box(u, -0.27, 0.085, 0.11, 0.13, 0.68, '#6F4A33');
       box(u, 0.028, 0.075, 0.53, 0.13, 0.41, '#B18A53');
     }
-    gable(surface, plotFor(shelter, facing), base + height * 0.65, base + height * 0.97, '#AC8452');
+    for (const side of [-1, 1]) {
+      box(side * 0.21, -0.24, 0.32, 0.045, 0.26, 0.33, '#995B35');
+      box(side * 0.21, -0.36, 0.28, 0.18, 0.15, 0.29, '#9F764A');
+      box(side * 0.21, -0.36, 0.22, 0.14, 0.29, 0.35, side < 0 ? '#D0AD4C' : '#73A397');
+    }
+    tileRoof(surface, plotFor(shelter, facing), base + height * 0.65, base + height * 0.97, '#AC8452');
     return;
   }
 
@@ -308,48 +229,12 @@ function architecture(surface: Surface, building: Building, plan: SettlementPlan
   }
 
   if (kind === 'hall') {
-    const capital = plan.cityId === imperialCapitalId;
-    const highKeep = capital || plan.citadel.tier >= 3;
-    surface.prism(footprint, base, base + height * 0.13, stone);
-    box(0, 0, 0.92, 0.92, 0.12, 0.55, keep);
-    box(0, 0, 0.98, 0.98, 0.53, 0.61, '#DDC198');
-    const widthOfKeep = highKeep ? 0.63 : 0.73;
-    const roofHalf = widthOfKeep / 2 + 0.02;
-    box(0, 0.046, widthOfKeep, 0.75, 0.58, 0.79, keep);
-    const upperRoof = [at(-roofHalf, -0.362), at(roofHalf, -0.362), at(roofHalf, 0.448), at(-roofHalf, 0.448)];
-    gable(surface, plotFor(upperRoof, facing), base + height * 0.79, base + height, '#99513E');
-    box(0, -0.468, 0.19, 0.018, 0.12, 0.42, '#574539');
-    for (const u of [-0.40, -0.25, 0.25, 0.40]) {
-      box(u, -0.462, 0.062, 0.032, 0.12, 0.54, '#ECDAAF');
-      box(u, 0.462, 0.063, 0.016, 0.34, 0.51, '#645847');
-    }
-    for (const u of [-0.429, 0.429]) for (const v of [-0.42, 0.42]) {
-      const top = highKeep ? 0.92 : 0.82;
-      box(u, v, 0.13, 0.15, 0.20, top - 0.05, keep);
-      box(u, v, 0.125, 0.142, top - 0.08, top, '#A98662');
-      if (highKeep) {
-        surface.tower(at(u, v), base + height * (top - 0.012), base + height * (top + 0.10),
-          low * 0.065, low * 0.005, '#A4593D', 4);
-      }
-    }
-    for (const u of [-0.16, 0, 0.16]) box(u, -0.333, 0.055, 0.014, 0.65, 0.755, '#645141');
-    if (highKeep) {
-      for (const side of [-1, 1]) for (const v of [-0.25, 0, 0.25]) {
-        box(side * 0.431, v, 0.125, 0.12, 0.60, 0.69, keep);
-      }
-      for (const u of [-0.30, -0.20, 0.20, 0.30]) box(u, -0.465, 0.05, 0.020, 0.33, 0.47, '#645141');
-    }
-    surface.ribbon([at(-roofHalf * 0.96, 0.043), at(roofHalf * 0.96, 0.043)], Math.min(0.20, low * 0.08),
-      base + height + 0.018, '#E2B268');
-    if (capital) {
-      surface.tower(at(0, 0.043), base + height, base + height * 1.15, low * 0.05, low * 0.018, '#BB874F', 5);
-      surface.tower(at(0, 0.043), base + height * 1.15, base + height * 1.19, low * 0.026, 0.005, '#F0CC86', 5);
-    }
+    greatHall(surface, plot, building, masonry[plan.profile], base, plan.cityId === imperialCapitalId, plan.citadel.tier);
     return;
   }
 
   surface.prism(footprint, base, base + height * 0.62, tint(wall, 0.93));
-  gable(surface, plot, base + height * 0.62, base + height * 0.91, kind === 'stables' ? '#9B7949' : roof);
+  tileRoof(surface, plot, base + height * 0.62, base + height * 0.91, kind === 'stables' ? '#9B7949' : roof);
   for (const u of [-0.31, 0.0, 0.31]) box(u, -0.494, 0.19, 0.014, 0.02, 0.43, '#69543F');
 }
 
@@ -394,7 +279,9 @@ const courtWardPaving = {
 function drawCourtWard(terrain: Surface, plan: SettlementPlan, ward: NonNullable<SettlementPlan['wards']>[number]) {
   const { purpose, outline, yard } = ward;
   const paving = courtWardPaving[purpose];
-  const { at, width, depth, angle } = plotFor(yard, frontage(yard, plan.facing));
+  const plot = plotFor(yard, frontage(yard, plan.facing));
+  const { at, width, depth, angle } = plot;
+  yardDetails(terrain, plot, purpose);
   pavedYard(terrain, outline, plan.facing, 0.078, tint(paving, 0.96), 1.35);
   terrain.polygon(yard, 0.083, paving);
   terrain.ribbon([at(-0.43, -0.46), at(-0.43, 0.33), at(0.41, 0.33), at(0.41, -0.39)], 0.095, 0.088, tint(paving, 0.83));
@@ -441,7 +328,9 @@ function drawNeighborhood(terrain: Surface, plan: SettlementPlan, neighborhood: 
   pavedYard(terrain, yard, plan.facing, 0.077, shops ? '#C4A384' : common ? '#B19B79' : stone.stone, shops ? 0.60 : 1.14);
   terrain.ribbon([...yard, yard[0]], 0.11, 0.080, common ? '#867956' : '#A18868');
 
-  const { at, width, depth, angle, vertex } = plotFor(yard, frontage(yard, plan.facing));
+  const plot = plotFor(yard, frontage(yard, plan.facing));
+  const { at, width, depth, angle, vertex } = plot;
+  yardDetails(terrain, plot, style);
   const radius = Math.min(width * 0.16, 0.42);
   if (shops) {
     for (const side of [-1, 1]) {
@@ -539,6 +428,10 @@ function drawGardens(terrain: Surface, plan: SettlementPlan) {
       const trunk = offset(a, length * (0.25 + 0.5 * random()), dir * (0.86 + random() * 0.68), angle);
       if (![trunk, offset(trunk, 0.68, 0, angle), offset(trunk, -0.68, 0, angle),
         offset(trunk, 0, dir * 0.65, angle)].every(clear)) continue;
+      if (count === 0 && [offset(trunk, -0.67, -dir * 0.50, angle), offset(trunk, 0.66, -dir * 0.50, angle),
+        offset(trunk, 0, -dir * 0.50, angle)].every(clear)) {
+        orchardEdge(terrain, trunk, angle, dir, i % 2 === 0);
+      }
       occupied.push(trunk);
       count++;
       const h = 1.6 + random() * 1.2;
@@ -595,6 +488,7 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
     }
     const training = isTrainingWard(district.kind) ? trainingWardColors[district.kind] : undefined;
     if (yard) {
+      yardDetails(terrain, yard, district.kind);
       markQuarter(terrain, yard, training?.roof ?? (district.kind === 'forge' ? '#9D624B' : '#987F50'), district.rank);
       if (training && yard.width >= 1.4 && yard.depth >= 1.6) {
         const offsets = district.rank > 1 ? [-0.29, 0, 0.29] : [-0.20, 0.20];
@@ -628,7 +522,10 @@ export function drawSettlement(surface: Surface, terrain: Surface, plan: Settlem
       pavedYard(terrain, market.yard, plan.facing, 0.080, '#C7AB80');
       terrain.ribbon([...market.yard, market.yard[0]], 0.11, 0.084, '#9E805F');
     }
-    if (yard) markQuarter(terrain, yard, '#5F8E83', marketRank);
+    if (yard) {
+      markQuarter(terrain, yard, '#5F8E83', marketRank);
+      yardDetails(terrain, yard, 'market');
+    }
     for (const [index, section] of (market.sections ?? []).entries()) {
       pavedYard(terrain, section, plan.facing, 0.085, index % 2 ? '#AD987D' : '#BA9977', 0.74);
       terrain.ribbon([...section, section[0]], 0.10, 0.087, '#8D775C');

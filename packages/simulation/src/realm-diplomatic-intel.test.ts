@@ -82,7 +82,7 @@ it.each(['ninja', 'lawyer', 'monk'] as const)('quotes and resolves %s diplomatic
   const actor = state.agents!.find(({ id }) => id === action.agentId)!;
   const quote = () => realmAgentMissionQuote(state, action.agentId, action.mission, id);
   const basic = quote();
-  expect(basic).toMatchObject({ error: null, factors: expect.arrayContaining([{ label: 'Местная сеть', value: 9 }]) });
+  expect(basic).toMatchObject({ error: null, factors: expect.arrayContaining([{ label: 'Local network', value: 9 }]) });
   expect(basic.factors!.reduce((sum, { value }) => sum + value, 0)).toBe(basic.chance);
   expect(basic.fullChance).toBeLessThan(basic.chance!);
   const reserve = actor.position;

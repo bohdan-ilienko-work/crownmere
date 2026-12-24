@@ -1,9 +1,11 @@
+import { realmBattleWeather } from './realm-weather';
 import { recognizeRealmCommunity } from './realm-rebellion';
 import { realmFactionIdentity } from './realm-faction-identity';
 import { realmCaptureHeadline } from './realm-chronicle';
-import { atlas, type Point } from './atlas';
+import { atlas, tacticalToWorld, type Point } from './atlas';
 import { autoResolveBattle, landUnitCanFight } from './battle';
 import type { BattleState } from './battle';
+import { battleLandReport, battleNavalReport } from './battle-report-record';
 import { BATTLE_FRONT_GATE } from './battle-navigation';
 import { advanceDiplomacy, recordCapture } from './diplomacy';
 import { awardBattleExperience, heroBattleEffects, heroForGroup } from './heroes';
@@ -16,7 +18,8 @@ import { atWar, cityCount, CONTACT_COST, distance, landRetreatOptions, prepareRe
 import { clearRealmSiege, evictRealmGuests, fleetAtPort, leaveRealmCity, makeGarrison, noteRealm, noteRealmBlockade, realmCityCanEnterWithoutBattle,
   realmPorts, relocateRealmPortFleet, removeRealmArmy, removeRealmFleet } from './realm-turn';
 import { clearRealmLandPortBlockade } from './realm-port-blockades';
-import { synchronizeRealmCargo } from './realm-transport';
+import { realmFleetTransportLoad, synchronizeRealmCargo } from './realm-transport';
+import { navalEscape, navalStrength, navalTemperament } from './realm-ai-fleet';
 import { BOT_NAVAL_RETRY_TURNS, realmArmyOnLand } from './realm-model';
 import type { RealmAction, RealmArmy, RealmBattleReport, RealmCaptureCause, RealmCity, RealmLandEncounter, RealmNavalEncounter, RealmState, RealmUnit } from './realm-model';
 import { holdsRealmObjective } from './realm-objective';
@@ -102,7 +105,7 @@ export function transferRealmCity(state: RealmState, city: RealmCity, faction: n
     state.passages = state.passages?.filter(({ visitor, owner }) => visitor !== previous && owner !== previous);
     advanceDiplomacy(state.diplomacy, state.round, state.factions.filter(({ eliminated }) => !eliminated).map(({ id }) => id));
     advanceRealmNegotiations(state);
-    noteRealm(state, 'elimination', 'Последний город потерян.', previous);
+    noteRealm(state, 'elimination', 'The last city was lost.', previous);
     if (previous === state.player) state.phase = 'finished';
     return;
   }
@@ -124,10 +127,11 @@ function retreatAfterBattle(state: RealmState, army: RealmArmy, opponent: Point,
   return true;
 }
 
-const combatFaction = (id: number | null) => realmFactionIdentity(id)?.name ?? 'Нейтралы';
+const combatFaction = (id: number | null) => realmFactionIdentity(id)?.name ?? 'Neutral';
 
 function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, battle: BattleState): void {
   const result = battle.result!;
+  let rulerFallen = false;
   const attacker = state.armies.find(({ id }) => id === pending.attackerId);
   const defender = state.armies.find(({ id }) => id === pending.defenderId);
   // Determine eligibility before casualties or a change of ruler can leave a command vacant.
@@ -224,9 +228,9 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
       sides: attacking ? { attacker: own, defender: enemy } : { attacker: enemy, defender: own },
     });
     for (const { id, commander } of arrived) {
-      if (commander && result.units[id] === 0) recordRulerBattleDeath(state, {
+      if (commander && result.units[id] === 0 && recordRulerBattleDeath(state, {
         battleId: pending.id, factionId: army.faction, heroId: commander.id, remaining: 0,
-      });
+      })) rulerFallen = true;
     }
   }
   const attackerSurvives = Boolean(attacker && state.armies.some(({ id }) => id === attacker.id));
@@ -243,10 +247,10 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
     },
   });
   for (const { id, side, commander } of pending.battle.units) {
-    if (commander && result.units[id] === 0) recordRulerBattleDeath(state, {
+    if (commander && result.units[id] === 0 && recordRulerBattleDeath(state, {
       battleId: pending.id, factionId: side === 'attacker' ? pending.attackerFaction : pending.defenderFaction,
       heroId: commander.id, remaining: 0,
-    });
+    })) rulerFallen = true;
   }
   if (pending.mode === 'assault' && city && won) {
     const takeover = attackerSurvives ? attacker : reinforcements.find(({ army, side }) => side === 'attacker'
@@ -298,7 +302,6 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
   if (pending.defenderFaction !== null) helpers.delete(pending.defenderFaction);
   const witnesses = realmEventWitnesses(state, pending.point, pending.attackerFaction, pending.defenderFaction, ...helpers);
   const support = [...helpers].map((id) => realmFactionIdentity(id)?.name);
-  const summary = support.length ? ` Подкрепления союзников — ${support.join(', ')}.` : '';
   const deployedUnits = [...formations, ...reinforcements.flatMap(r => r.arrived.filter(u => !u.commander))];
   const count = (side: 'attacker' | 'defender') => {
     const units = deployedUnits.filter(u => u.side === side);
@@ -306,9 +309,9 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
       strength: units.reduce((sum, u) => sum + u.strength, 0) };
   };
   const attack = count('attacker'), defence = count('defender');
-  const label = pending.mode === 'assault' ? 'Штурм' : pending.mode === 'sortie' ? 'Вылазка' : 'Полевой бой';
-  const reason = { 'attacker-routed': 'Атакующие разбиты', 'defender-routed': 'Защитники разбиты',
-    courtyard: 'Двор захвачен', timeout: 'Оборона выстояла', withdrawal: 'Отступление' }[result.reason];
+  const label = pending.mode === 'assault' ? 'Assault' : pending.mode === 'sortie' ? 'Sortie' : 'Field battle';
+  const reason = { 'attacker-routed': 'Attackers defeated', 'defender-routed': 'Defenders defeated',
+    courtyard: 'Courtyard captured', timeout: 'Defense held', withdrawal: 'Retreat' }[result.reason];
   const losses = (side: 'attacker' | 'defender') => deployedUnits.reduce((sum, u) =>
     u.side === side ? sum + u.strength - after(u) : sum, 0);
   // A bloodless retreat or an empty gate cannot be farmed for officers.
@@ -321,16 +324,26 @@ function finishRealmLandResult(state: RealmState, pending: RealmLandEncounter, b
       nominateFighter(state, army, pending.id, survivors, !won, outnumbered, costly, city?.id);
     }
   }
-  noteRealm(state, 'battle', label + (city ? ' · ' + province(city.id).name : '') + ' · победа державы «' + combatFaction(winner) + '».' + summary,
-    winner, witnesses, reason + '. Уцелевшие отряды · '
-      + combatFaction(pending.attackerFaction) + ' (атака) ' + attack.survived + ' из ' + attack.total + ', '
-      + combatFaction(pending.defenderFaction) + ' (оборона) ' + defence.survived + ' из ' + defence.total + '.');
+  const sides = { attacker: pending.attackerFaction, defender: pending.defenderFaction };
+  const report = battleLandReport(battle, sides);
+  const place = city ? label + ' · ' + province(city.id).name : label;
+  const victor = combatFaction(winner);
+  const attackerName = combatFaction(pending.attackerFaction);
+  const defenderName = combatFaction(pending.defenderFaction);
+  const headline = support.length
+    ? `${place} · victory for ${victor}. Allied reinforcements came from ${support.join(', ')}.`
+    : `${place} · victory for ${victor}.`;
+  noteRealm(state, 'battle', headline, winner, witnesses,
+    `${reason}. Surviving units · ${attackerName} (attack) ${attack.survived} of ${attack.total}, ${defenderName} (defense) ${defence.survived} of ${defence.total}.`,
+    report ? { battleReport: { ...report, ...sides, kind: 'land', id: pending.id, point: pending.point,
+      cityId: pending.cityId, reliefPortId: pending.reliefPortId, playerReliefSide: pending.playerReliefSide,
+      ...(rulerFallen ? { rulerFallen: true } : {}) } } : undefined);
 }
 
 export function applyRealmLandResult(state: RealmState, battle: BattleState): string | undefined {
   const pending = state.pending;
   if (state.applied.includes(battle.id)) return;
-  if (pending?.kind !== 'land' || pending.id !== battle.id || !battle.result || pending.phase === 'choice') return 'Итог не относится к открытой встрече.';
+  if (pending?.kind !== 'land' || pending.id !== battle.id || !battle.result || pending.phase === 'choice') return 'This result does not belong to an open encounter.';
   finishRealmLandResult(state, pending, battle);
 }
 
@@ -355,7 +368,7 @@ function botRetreats(state: RealmState, pending: RealmLandEncounter): boolean {
   army.position = pending.canRetreat[0];
   army.retreated = true;
   clearRealmSiege(state, army);
-  noteRealm(state, 'battle', 'Защитник отошёл до боя.', army.faction, [pending.attackerFaction, army.faction]);
+  noteRealm(state, 'battle', 'The defender withdrew before battle.', army.faction, [pending.attackerFaction, army.faction]);
   return true;
 }
 
@@ -374,7 +387,7 @@ export function enterRealmLandBattle(state: RealmState, attacker: RealmArmy, mod
     return;
   }
   const pending = prepareRealmLandBattle(state, id, attacker, mode, defender, city);
-  if (!pending) return 'На этом участке не удалось разместить отряды.';
+  if (!pending) return 'Units could not be deployed in this area.';
   for (const army of [attacker, defender]) {
     if (!army) continue;
     delete army.marchOrder;
@@ -394,17 +407,17 @@ export function enterRealmLandBattle(state: RealmState, attacker: RealmArmy, mod
 }
 
 function sortieAt(state: RealmState, cityId: string) {
-  if (state.phase !== 'orders' || state.pending) return { error: 'Дождитесь своего хода и окончания встречи.' } as const;
+  if (state.phase !== 'orders' || state.pending) return { error: 'Wait for your turn and for the encounter to end.' } as const;
   const city = state.cities.find(({ id, owner }) => id === cityId && owner === state.turn);
   const besieger = state.armies.find(({ id }) => id === city?.siegeArmyId);
   if (!city || !besieger || besieger.siegeCityId !== city.id || !realmArmyOnLand(besieger) || !atWar(state, state.turn, besieger.faction)) {
-    return { error: 'Для вылазки нужен собственный город под осадой.' } as const;
+    return { error: 'A sortie requires a besieged city you own.' } as const;
   }
   const army = state.armies.find(({ id, faction, cityId }) => id === city.armyId && faction === city.owner && cityId === city.id);
   if (!army || !realmArmyOnLand(army) || !army.units.some(({ kind, strength }) => strength > 0 && landUnitCanFight(kind))) {
-    return { error: 'Для вылазки нужна боеспособная полевая армия в городе.' } as const;
+    return { error: 'A sortie requires a capable field army in the city.' } as const;
   }
-  if (army.movement + 0.00001 < CONTACT_COST) return { error: `Для вылазки нужно ${CONTACT_COST} ОП.` } as const;
+  if (army.movement + 0.00001 < CONTACT_COST) return { error: `A sortie requires ${CONTACT_COST} AP.` } as const;
   return { city, army, besieger } as const;
 }
 
@@ -421,9 +434,9 @@ export function beginRealmSortie(state: RealmState, cityId: string): string | un
 export function finishRealmNavalResult(state: RealmState, result: NavalBattleResult, stayAtPort = false): string | undefined {
   const pending = state.pending;
   if (state.applied.includes(result.id)) return;
-  if (pending?.kind !== 'naval' || pending.spec.id !== result.id || pending.phase === 'choice') return 'Итог не относится к открытой встрече.';
+  if (pending?.kind !== 'naval' || pending.spec.id !== result.id || pending.phase === 'choice') return 'This result does not belong to an open encounter.';
   const updated = applyNavalResult(pending, result, state.fleets, state.blockades, (a, b) => atWar(state, a, b), realmPorts(state), stayAtPort);
-  if (!updated) return 'Не удалось назначить последствия морского боя.';
+  if (!updated) return 'Could not apply naval battle results.';
   const makeSide = (factionId: number, groupId: string) => {
     const before = state.fleets.find(({ id }) => id === groupId)?.ships ?? [];
     return { factionId, groupId, heroId: heroForGroup(state.heroes, groupId)?.id, ownTurn: realmFaction(state, factionId)?.turns ?? 0,
@@ -438,8 +451,9 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
     sides: { attacker, defender },
   });
   state.fleets = updated.fleets;
+  let rulerFallen = false;
   for (const { factionId, heroId, groupSurvived } of [attacker, defender]) {
-    if (heroId && !groupSurvived) recordRulerBattleDeath(state, { battleId: result.id, factionId, heroId, remaining: 0 });
+    if (heroId && !groupSurvived && recordRulerBattleDeath(state, { battleId: result.id, factionId, heroId, remaining: 0 })) rulerFallen = true;
   }
   for (const blockade of updated.blockades) {
     if (!state.blockades.some(({ portId, fleetId }) => portId === blockade.portId && fleetId === blockade.fleetId)) {
@@ -457,10 +471,16 @@ export function finishRealmNavalResult(state: RealmState, result: NavalBattleRes
   }
   state.applied.push(result.id);
   const ships = Object.values(result.ships);
-  noteRealm(state, 'battle', winner === null ? 'Оба флота потеряны.' : 'Морской бой · победа державы «' + combatFaction(winner) + '».',
-    winner, [pending.attackerFaction, pending.defenderFaction], combatFaction(pending.attackerFaction) + ' против '
-      + combatFaction(pending.defenderFaction) + (pending.portId ? ' · ' + province(pending.portId).name : '')
-      + '. На плаву осталось кораблей ' + ships.filter(hp => hp > 0).length + ' из ' + ships.length + '.');
+  const sides = { attacker: pending.attackerFaction, defender: pending.defenderFaction };
+  const report = battleNavalReport(pending.spec, result, sides);
+  const attackers = combatFaction(pending.attackerFaction);
+  const defenders = combatFaction(pending.defenderFaction) + (pending.portId ? ' · ' + province(pending.portId).name : '');
+  const afloat = ships.filter(hp => hp > 0).length;
+  noteRealm(state, 'battle', winner === null ? 'Both fleets lost.' : `Naval battle · victory for ${combatFaction(winner)}.`,
+    winner, [pending.attackerFaction, pending.defenderFaction], `${attackers} against ${defenders}. ${afloat} of ${ships.length} ships remained afloat.`,
+    report ? { battleReport: { ...report, ...sides, kind: 'naval', id: pending.id,
+      point: tacticalToWorld(pending.spec.meeting, pending.spec.field), cityId: pending.portId, reliefPortId: pending.reliefPortId,
+      ...(rulerFallen ? { rulerFallen: true } : {}) } } : undefined);
 }
 
 function rememberNavalTimeout(state: RealmState, pending: RealmNavalEncounter): void {
@@ -483,7 +503,7 @@ function rememberNavalTimeout(state: RealmState, pending: RealmNavalEncounter): 
 }
 
 export function enterRealmNavalBattle(state: RealmState, attacker: Fleet, defender: Fleet, portId?: string): string | undefined {
-  if (attacker.held || defender.held) return 'Нет законного контакта на воде.';
+  if (attacker.held || defender.held) return 'No valid naval encounter.';
   const ownedDock = Boolean(portId && state.cities.some(({ id, owner }) => id === portId && owner === defender.faction)
     && fleetAtPort(state, portId, defender.faction)?.id === defender.id);
   const shipShield = (fleet: Fleet) => (ship: Ship) => heroBattleEffects(heroForGroup(state.heroes, fleet.id), {
@@ -492,7 +512,10 @@ export function enterRealmNavalBattle(state: RealmState, attacker: Fleet, defend
   const encounter = prepareNavalEncounter(`naval-${state.serial}`, attacker, defender, (a, b) => atWar(state, a, b), {
     portId, attackerShield: shipShield(attacker), defenderShield: shipShield(defender),
   });
-  if (!encounter) return 'Флоты ещё не готовы к встрече.';
+  if (!encounter) return 'Fleets are not ready to engage yet.';
+  encounter.spec.weather = realmBattleWeather(state, tacticalToWorld(encounter.spec.meeting, encounter.spec.field), portId);
+  const stance = navalTemperament(state, defender);
+  encounter.spec.aiTemperaments = { attacker: navalTemperament(state, attacker), defender: stance };
   delete attacker.marchOrder;
   delete defender.marchOrder;
   state.serial++;
@@ -504,9 +527,11 @@ export function enterRealmNavalBattle(state: RealmState, attacker: Fleet, defend
     forbiddenDocks: realmPorts(state).filter(({ owner }) => owner !== defender.faction).map(({ dock }) => dock),
   };
   const canRetreat = !defender.retreated && defender.faction === state.player ? fleetRetreatOptions(defender, attacker.position, retreatRestrictions) : [];
-  const retreat = !defender.retreated && defender.faction !== state.player ? fleetRetreat(defender, attacker.position, retreatRestrictions) : null;
-  const ships = (fleet: Fleet) => fleet.ships.reduce((sum, ship) => sum + ship.condition, 0);
-  if (retreat && defender.faction !== state.player && ships(defender) < 0.75 * ships(attacker)) {
+  const threshold = realmFleetTransportLoad(state, defender.id) ? 1.1 : stance === 'aggressive' ? 0.65 : stance === 'cautious' ? 0.85 : 0.75;
+  const retreat = !defender.retreated && defender.faction !== state.player && navalStrength(defender) < threshold * navalStrength(attacker)
+    ? navalEscape(state, defender, attacker, realmPorts(state, defender.faction, true), fleetRetreatOptions(defender, attacker.position, retreatRestrictions))
+    : undefined;
+  if (retreat) {
     defender.position = retreat;
     defender.retreated = true;
     state.blockades = state.blockades.filter(({ fleetId }) => fleetId !== defender.id);
@@ -541,9 +566,9 @@ function freePortAfterRetreat(state: RealmState, attackerId: string, portId?: st
 
 export function answerRealmBattle(state: RealmState, choice: Extract<RealmAction, { type: 'answer-battle' }>['choice'], target?: Point): string | undefined {
   const pending = state.pending;
-  if (!pending || pending.phase !== 'choice') return 'Нет встречи, ожидающей решения.';
+  if (!pending || pending.phase !== 'choice') return 'No encounter awaits a decision.';
   if (choice === 'decline-relief') {
-    if (pending.kind !== 'land' || !pending.playerReliefSide) return 'Нет запроса о помощи.';
+    if (pending.kind !== 'land' || !pending.playerReliefSide) return 'No request for aid.';
     delete pending.playerReliefSide;
     pending.battle.reinforcements = pending.battle.reinforcements?.filter(({ faction }) => faction !== state.player);
     state.pending = null;
@@ -554,11 +579,11 @@ export function answerRealmBattle(state: RealmState, choice: Extract<RealmAction
     }
     return;
   }
-  if (pending.kind === 'land' && pending.playerReliefSide && choice !== 'auto') return 'Помощью союзнику командует ИИ.';
+  if (pending.kind === 'land' && pending.playerReliefSide && choice !== 'auto') return 'AI commands the allied relief force.';
   if (choice === 'retreat' && pending.reliefPortId && pending.attackerFaction === state.player) {
     if (pending.kind === 'land') {
       const army = state.armies.find(({ id }) => id === pending.attackerId);
-      if (!army) return 'Вашей армии больше нет.';
+      if (!army) return 'Your army no longer exists.';
       if (!army.cityId && !army.retreated) {
         const exit = landRetreatOptions(state, army, pending.defenderPosition)[0];
         if (exit) {
@@ -570,7 +595,7 @@ export function answerRealmBattle(state: RealmState, choice: Extract<RealmAction
       army.retreated = true;
     } else {
       const fleet = state.fleets.find(({ id }) => id === pending.attackerId);
-      if (!fleet) return 'Вашего флота больше нет.';
+      if (!fleet) return 'Your fleet no longer exists.';
       if (!fleet.retreated) {
         const others = state.fleets.filter(({ id, held }) => !held && id !== fleet.id);
         const exit = fleetRetreat(fleet, pending.defenderPosition, {
@@ -585,14 +610,14 @@ export function answerRealmBattle(state: RealmState, choice: Extract<RealmAction
     }
     state.pending = null;
     state.phase = 'orders';
-    noteRealm(state, 'battle', `Войска отказались от деблокады · ${province(pending.reliefPortId).name}.`, state.player, [state.player]);
+    noteRealm(state, 'battle', `Troops declined to lift the siege · ${province(pending.reliefPortId).name}.`, state.player, [state.player]);
     return;
   }
   const defender = pending.kind === 'land' ? state.armies.find(({ id }) => id === pending.defenderId)
     : state.fleets.find(({ id }) => id === pending.defenderId);
   if (choice === 'retreat') {
     const exit = target ? pending.canRetreat.find((point) => distance(point, target) < 0.1) : pending.canRetreat[0];
-    if (!defender || !exit || pending.defenderFaction !== state.player || defender.retreated) return 'Допустимого отхода нет.';
+    if (!defender || !exit || pending.defenderFaction !== state.player || defender.retreated) return 'No valid retreat.';
     defender.position = exit;
     defender.retreated = true;
     if ('units' in defender) clearRealmSiege(state, defender);
@@ -602,7 +627,7 @@ export function answerRealmBattle(state: RealmState, choice: Extract<RealmAction
     }
     state.pending = null;
     state.phase = 'orders';
-    noteRealm(state, 'battle', 'Защитник отошёл до боя.', defender.faction, [pending.attackerFaction, defender.faction]);
+    noteRealm(state, 'battle', 'The defender withdrew before battle.', defender.faction, [pending.attackerFaction, defender.faction]);
     return;
   }
   pending.phase = choice;

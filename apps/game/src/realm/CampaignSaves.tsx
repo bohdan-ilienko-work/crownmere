@@ -20,7 +20,7 @@ function saveDate(language: Language, precise: boolean) {
 export function SaveDate({ time, precise = false }: { time: number; precise?: boolean }) {
   const language = useLanguage();
   const date = new Date(time);
-  if (!Number.isFinite(date.getTime())) return <span>Дата неизвестна</span>;
+  if (!Number.isFinite(date.getTime())) return <span>Date unknown</span>;
   return <time dateTime={date.toISOString()}>{saveDate(language, precise).format(date)}</time>;
 }
 
@@ -42,7 +42,7 @@ export function CampaignSaves({ saves, loading, issue, load, close }: {
   load: (saveId: string) => void;
   close: () => void;
 }) {
-  return <Dialog title="Сохранения" onClose={close} wide>
+  return <Dialog title={"Saved Games"} onClose={close} wide>
     <div className="campaign-save-library" aria-busy={loading !== null}>
       {issue && <p className="campaign-save-message" role="status">{issue}</p>}
       {saves.length ? groupByCampaign(saves).map(([campaign, ...otherSaves], index) => (
@@ -52,7 +52,7 @@ export function CampaignSaves({ saves, loading, issue, load, close }: {
             <EnvoyPortrait id={campaign.player} className="campaign-save-portrait" />
             <span className="campaign-save-group-title">
               <strong>{campaign.name}</strong>
-              <small>{factionName(campaign.player)} · Начало <SaveDate time={campaign.startedAt} /></small>
+              <small>{factionName(campaign.player)} · Started <SaveDate time={campaign.startedAt} /></small>
             </span>
             <Icon name="arrow" className="campaign-save-expander" />
           </summary>
@@ -61,8 +61,8 @@ export function CampaignSaves({ saves, loading, issue, load, close }: {
               <Button className="campaign-save-record" disabled={loading !== null} onClick={() => load(save.id)}>
                 <Icon name={save.kind === "auto" ? "flag" : "book"} />
                 <span>
-                  <strong>{loading === save.id ? "Загрузка…" : save.label ?? (save.kind === "auto" ? "Автосохранение" : "Ручное сохранение")}</strong>
-                  <small>{save.label && "Ручное сохранение · "}Раунд {save.round} · Провинций {save.cities}</small>
+                  <strong>{loading === save.id ? "Loading…" : save.label ?? (save.kind === "auto" ? "Autosave" : "Manual save")}</strong>
+                  <small>{save.label && "Manual save · "}Round {save.round} · Provinces held {save.cities}</small>
                 </span>
                 <SaveDate time={save.time} precise />
                 <Icon name="arrow" className="campaign-save-record-arrow" />
@@ -70,7 +70,7 @@ export function CampaignSaves({ saves, loading, issue, load, close }: {
             </li>)}
           </ul>
         </details>
-      )) : <p className="campaign-save-empty">Сохранений пока нет. Здесь появятся автосохранения и записи, сделанные вручную в меню паузы.</p>}
+      )) : <p className="campaign-save-empty">No saved games yet. Autosaves and manual saves made from the pause menu will appear here.</p>}
     </div>
   </Dialog>;
 }

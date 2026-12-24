@@ -12,9 +12,9 @@ export const NAVAL_RETREAT_DISTANCE = 24;
 const EPSILON = 1e-8;
 
 export const NAVAL_SHIPS = {
-  boat: { name: 'Лодка', gold: 65, reserves: 6, upkeep: 4, transport: 2, speed: 14, weight: 1, pressure: 5 },
-  barge: { name: 'Баржа', gold: 100, reserves: 10, upkeep: 7, transport: 4, speed: 10, weight: 2, pressure: 4 },
-  swift: { name: 'Стриж', gold: 85, reserves: 8, upkeep: 6, transport: 1, speed: 22, weight: 1, pressure: 3 },
+  boat: { name: 'Boat', gold: 65, reserves: 6, upkeep: 4, transport: 2, speed: 14, weight: 1, pressure: 5 },
+  barge: { name: 'Barge', gold: 100, reserves: 10, upkeep: 7, transport: 4, speed: 10, weight: 2, pressure: 4 },
+  swift: { name: 'Swift', gold: 85, reserves: 8, upkeep: 6, transport: 1, speed: 22, weight: 1, pressure: 3 },
 } as const;
 
 export type ShipKind = keyof typeof NAVAL_SHIPS;
@@ -227,15 +227,15 @@ export function canBlockade(
   fleet: Fleet, port: NavalPort, owner: number | null, atWar: NavalRelationship,
   fleets: readonly Fleet[], blockades: readonly Blockade[] = [], freeAfterBattle = false,
 ): string | null {
-  if (owner === fleet.faction || (owner !== null && !atWar(fleet.faction, owner))) return 'Блокада доступна только против нейтралов или противника.';
-  if (fleet.held || !fleet.ships.some(({ condition }) => condition > 0)) return 'Для блокады нужен действующий флот.';
-  if (!freeAfterBattle && fleet.movement < FLEET_CONTACT_COST) return 'Для блокады нужно 10 ОП.';
+  if (owner === fleet.faction || (owner !== null && !atWar(fleet.faction, owner))) return 'A blockade is only allowed against neutral or enemy ports.';
+  if (fleet.held || !fleet.ships.some(({ condition }) => condition > 0)) return 'An active fleet is required for a blockade.';
+  if (!freeAfterBattle && fleet.movement < FLEET_CONTACT_COST) return 'A blockade requires 10 MP.';
   if (distance(fleet.position, port.dock) > FLEET_CONTACT_RANGE + EPSILON || !Number.isFinite(waterLineCost(fleet.position, port.dock))) {
-    return 'Подойдите по воде на расстояние до 8 шагов от причала.';
+    return 'Approach to within 8 steps of the pier by water.';
   }
-  if (blockades.some(({ portId, fleetId }) => portId === port.id || fleetId === fleet.id)) return 'Место блокады уже занято.';
+  if (blockades.some(({ portId, fleetId }) => portId === port.id || fleetId === fleet.id)) return 'The blockade position is already occupied.';
   if (fleets.some((other) => other.id !== fleet.id && other.ships.some(({ condition }) => condition > 0) && fleetDockedAt(other, port.dock))) {
-    return 'Сначала освободите причал.';
+    return 'Clear the pier first.';
   }
   return null;
 }

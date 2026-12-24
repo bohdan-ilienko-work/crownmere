@@ -43,10 +43,10 @@ function act(state: RealmState, action: RealmAction) {
 it('holds a hostile port without city siege, persists after reload, and leaves after lift, march, siege or peace', () => {
   const { state, city, blockader, farther } = fixture();
   const order = { type: 'blockade-land', armyId: blockader.id, portId } as const;
-  expect(realmLandPortBlockadeAvailability(state, blockader.id, portId)).toMatch(/противника/);
+  expect(realmLandPortBlockadeAvailability(state, blockader.id, portId)).toMatch(/enemy/);
   expect(declareWar(state.diplomacy, 1, 2).ok).toBe(true);
   blockader.movement = 9;
-  expect(actRealm(state, order).error).toMatch(/10 ОП/);
+  expect(actRealm(state, order).error).toMatch(/10 MP/);
   blockader.movement = 100;
   const closed = act(state, order);
   const cityAt = (realm: RealmState) => realm.cities.find(({ id }) => id === portId)!;
@@ -56,7 +56,7 @@ it('holds a hostile port without city siege, persists after reload, and leaves a
   expect(armyAt(closed)).toMatchObject({ portBlockadeId: portId, movement: 90, siegeCityId: null });
   expect(realmPortBlockaders(closed, portId)).toEqual([{ kind: 'land', groupId: blockader.id, faction: 1, policy: 'closed' }]);
   expect(voyage(closed)).toMatchObject({ income: 0, reason: 'blockade' });
-  expect(actRealm(closed, order).error).toMatch(/уже действует/);
+  expect(actRealm(closed, order).error).toMatch(/already/);
 
   const restored = JSON.parse(JSON.stringify(closed)) as RealmState;
   const toll = act(restored, { type: 'port-blockade-policy', portId, groupId: blockader.id, policy: 'tribute' });

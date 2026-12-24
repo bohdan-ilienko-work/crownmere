@@ -1,5 +1,6 @@
-import { realmFactionIdentity, realmHostages, realmWarHeadline } from "@crownmere/simulation";
+import { commodityNames, realmFactionIdentity, realmHostages, realmWarHeadline, tributeAmount } from "@crownmere/simulation";
 import type { Agreement, DiplomaticCompact, DiplomaticStatus, PeaceTreaty, RealmDiplomaticIntel, RealmState, Treaty } from "@crownmere/simulation";
+import { translate } from "../locales/messages";
 
 export interface ForeignRelationTerm {
   id: string;
@@ -17,55 +18,68 @@ export interface ForeignRelationDetails {
 }
 
 const treatyNames: Record<PeaceTreaty, string> = {
-  trade: "Торговый договор", nonaggression: "Ненападение", passage: "Право прохода", alliance: "Оборонительный союз",
+  trade: "Trade agreement", nonaggression: "Non-aggression", passage: "Military access", alliance: "Defensive alliance",
 };
 
 const treatyDescriptions: Record<Exclude<PeaceTreaty, "passage">, string> = {
-  trade: "Державы могут торговать друг с другом и получать доход от работающих портов.",
-  nonaggression: "Стороны обязуются не объявлять друг другу войну.",
-  alliance: "В случае нападения сторона может призвать союзника на помощь.",
+  trade: "The realms may trade with each other and earn income from operating ports.",
+  nonaggression: "Both sides pledge to refrain from declaring war on each other.",
+  alliance: "Either side can call on its ally for help if attacked.",
 };
 
-const russianPlural = new Intl.PluralRules("ru");
 const factionName = (id: number) => realmFactionIdentity(id)?.name ?? String(id);
 
-function amount(value: number, forms: [string, string, string]) {
-  const form = russianPlural.select(value);
-  return `${value} ${forms[form === "one" ? 0 : form === "few" ? 1 : 2]}`;
+function amount(value: number, unit: "round" | "payment") {
+  return `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
 function remainingRounds(round: number, expires: number) {
-  return Number.isFinite(expires) ? amount(expires - round, ["раунд", "раунда", "раундов"]) : "Бессрочно";
+  return Number.isFinite(expires) ? amount(expires - round, "round") : "Indefinite";
 }
 
 function samePair(from: number, to: number, a: number, b: number) {
   return (from === a && to === b) || (from === b && to === a);
 }
 
-function warSummary({ vassalage: relation, history, historyQuality }: RealmDiplomaticIntel, a: number, b: number) {
+export function independenceWar({ pair, vassalage: relation, history, historyQuality, quality }: RealmDiplomaticIntel) {
+  if (pair.status !== "war" || quality !== "full") return;
+  // Old saves held the dependency until peace. New wars release it immediately.
   if (relation?.independenceSince !== undefined) {
-    const { suzerain, vassal, independenceSince } = relation;
-    return `Вассал «${factionName(vassal)}» начал войну за независимость от державы «${factionName(suzerain)}» в раунде ${independenceSince}.`;
+    return { from: relation.vassal, to: relation.suzerain, round: relation.independenceSince };
   }
+  for (let index = history.length - 1; index >= 0; index--) {
+    const active = history[index];
+    if (active.kind === "uprising" || active.kind === "founding-war") return;
+    if (active.kind !== "war") continue;
+    if (historyQuality?.[active.id] === "partial") return;
+    return history.find(({ kind, round, from, to, id }) => kind === "independence-war" && round === active.round
+      && from === active.from && to === active.to && historyQuality?.[id] !== "partial");
+  }
+}
+
+function warSummary(intel: RealmDiplomaticIntel, a: number, b: number) {
+  const independence = independenceWar(intel);
+  if (independence) return `The ${factionName(independence.from)} declared war on the ${factionName(independence.to)} for independence in round ${independence.round}.`;
+  const { history, historyQuality } = intel;
   for (let index = history.length - 1; index >= 0; index--) {
     const { id, kind, from, to, round } = history[index];
     if (historyQuality?.[id] === "partial") continue;
     if (!samePair(from, to, a, b)) continue;
-    if (kind === "founding-war") return "Державы воюют с начала кампании.";
-    if (kind === "uprising") return `Война началась с восстания в раунде ${round}.`;
-    if (kind === "war") return `${realmWarHeadline(from, to)} Раунд ${round}.`;
+    if (kind === "founding-war") return "The realms have been at war since the start of the campaign.";
+    if (kind === "uprising") return `The war began with an uprising in round ${round}.`;
+    if (kind === "war") return `${translate(realmWarHeadline(from, to))} Round ${round}.`;
   }
 }
 
 function terminationNote(effectiveRound: number, by?: number) {
-  return by === undefined ? `Прекращается с начала раунда ${effectiveRound}.`
-    : `Держава «${factionName(by)}» расторгает соглашение с начала раунда ${effectiveRound}.`;
+  return by === undefined ? `Ends at the beginning of round ${effectiveRound}.`
+    : `${factionName(by)} is ending the agreement at the beginning of round ${effectiveRound}.`;
 }
 
 function termNote(expires: number, compact?: DiplomaticCompact) {
   const termination = compact?.termination;
   if (termination && termination.effectiveRound <= expires) return terminationNote(termination.effectiveRound, termination.by);
-  return Number.isFinite(expires) ? `Действует по раунд ${expires - 1} включительно.` : undefined;
+  return Number.isFinite(expires) ? `In force through round ${expires - 1}.` : undefined;
 }
 
 function peaceTreatyTerm(round: number, treaty: Treaty, a: number, b: number, compact?: DiplomaticCompact): ForeignRelationTerm | undefined {
@@ -75,8 +89,8 @@ function peaceTreatyTerm(round: number, treaty: Treaty, a: number, b: number, co
   const { kind, grantor } = treaty;
   const other = grantor === a ? b : a;
   const description = kind !== "passage" ? treatyDescriptions[kind] : grantor === undefined
-    ? "Обе державы пропускают войска друг друга через свои земли."
-    : `Держава «${factionName(grantor)}» пропускает войска державы «${factionName(other)}» через свои земли.`;
+    ? "Both realms grant each other's troops passage through their territory."
+    : `${factionName(grantor)} grants the troops of ${factionName(other)} passage through its territory.`;
   return { id: `${compact?.id ?? treaty.signedRound}/${kind}`, kind, title: treatyNames[kind], description,
     remaining: remainingRounds(round, ends),
     note: treaty.noticeBy !== undefined && Number.isFinite(expires) ? terminationNote(ends, treaty.noticeBy) : termNote(expires, compact) };
@@ -101,14 +115,17 @@ function tributeTerms(realm: RealmState, intel: RealmDiplomaticIntel, compact: D
     const untilTermination = nextRound === undefined ? Infinity : (compact.termination?.effectiveRound ?? Infinity) - nextRound;
     const payments = Math.min(remaining, untilTermination);
     if (payments < 1) return [];
-    const next = nextRound === undefined ? undefined : `Следующая выплата в начале хода плательщика в раунде ${nextRound}.`;
-    const note = [next, compact.termination && terminationNote(compact.termination.effectiveRound, compact.termination.by)]
-      .filter(Boolean).join(" ");
-    const food = term.resource === "food";
-    const delivery = food ? `поставляет ${term.gold} ед. продовольствия` : `платит ${term.gold} золота`;
-    return [{ id: `${compact.id}/tribute/${index}`, kind: "tribute", title: food ? "Продовольственная дань" : "Денежная дань",
-      description: `Держава «${factionName(term.from)}» ${delivery} державе «${factionName(term.to)}» в начале каждого своего хода.`,
-      remaining: amount(payments, ["платёж", "платежа", "платежей"]), note }];
+    const next = nextRound === undefined ? undefined : `Next payment at the start of the payer’s turn in round ${nextRound}.`;
+    const termination = compact.termination && terminationNote(compact.termination.effectiveRound, compact.termination.by);
+    const note = [next, termination].flatMap((sentence) => sentence ? [translate(sentence)] : []).join(" ");
+    const payment = translate(tributeAmount(term.gold, term.resource));
+    const from = factionName(term.from);
+    const to = factionName(term.to);
+    const description = term.resource ? `${from} delivers ${payment} to ${to} at the start of each of its turns.`
+      : `${from} pays ${payment} to ${to} at the start of each of its turns.`;
+    return [{ id: `${compact.id}/tribute/${index}`, kind: "tribute", title: term.resource ? `Deliveries · ${commodityNames[term.resource]}` : "Gold tribute",
+      description,
+      remaining: amount(payments, "payment"), note }];
   });
 }
 
@@ -126,10 +143,10 @@ function hostageTerms(realm: RealmState, intel: RealmDiplomaticIntel, compact: D
     const ends = Math.min(custody?.releaseRound ?? compact.signedRound + term.turns, compact.termination?.effectiveRound ?? Infinity);
     if (ends <= round) return [];
     const name = custody?.name;
-    return [{ id: `${compact.id}/hostage/${index}`, kind: "hostage", title: name ? `Заложник · ${name}` : "Династический заложник",
-      description: `Держава «${factionName(term.from)}» передала члена своей династии державе «${factionName(term.to)}».`,
+    return [{ id: `${compact.id}/hostage/${index}`, kind: "hostage", title: name ? `Hostage · ${name}` : "Dynastic hostage",
+      description: `${factionName(term.from)} handed over a member of its dynasty to ${factionName(term.to)}.`,
       remaining: remainingRounds(round, ends),
-      note: `Возвращение в начале раунда ${ends}.` }];
+      note: `Returns at the start of round ${ends}.` }];
   });
 }
 
@@ -147,22 +164,24 @@ export function foreignRelationDetails(realm: RealmState, from: number, to: numb
   const truceEnds = Math.min(truceExpires, truce?.termination?.effectiveRound ?? Infinity);
   const status = pair.status === "truce" && truceEnds > round ? "truce" : "peace";
   if (status === "truce") {
-    terms.push({ id: "truce", kind: "truce", title: "Перемирие", description: "Ни одна из сторон не может объявить войну до окончания перемирия.",
+    terms.push({ id: "truce", kind: "truce", title: "Truce", description: vassalage
+      ? "A vassal may break the truce to fight for independence." : "Both sides are barred from declaring war until the truce ends.",
       remaining: remainingRounds(round, truceEnds), note: termNote(truceExpires, truce) });
   } else if (pair.warAllowedRound !== undefined) {
     const peace = cessationCompact(compacts, "peace", pair.warAllowedRound);
     const ends = Math.min(pair.warAllowedRound, peace?.termination?.effectiveRound ?? Infinity);
-    if (ends > round) terms.push({ id: "peace-protection", kind: "peace-protection", title: "Защита мира",
-      description: "Стороны не могут объявлять войну до окончания срока защиты. После этого сохраняется мир.",
+    if (ends > round) terms.push({ id: "peace-protection", kind: "peace-protection", title: "Peace protection",
+      description: vassalage ? "A vassal may break the peace to fight for independence."
+        : "Both sides must wait for protection to expire before declaring war. Peace continues after protection ends.",
       remaining: remainingRounds(round, ends), note: termNote(pair.warAllowedRound, peace) });
   }
 
   if (vassalage && vassalage.independenceSince === undefined) {
     const { suzerain, vassal, tradeLevy, sinceRound } = vassalage;
-    const levy = intel.source === "direct" && tradeLevy ? ` Вассал перечисляет сюзерену ${tradeLevy}% торговой выручки.` : "";
-    terms.push({ id: "vassalage", kind: "vassalage", title: "Вассалитет",
-      description: `Сюзерен — «${factionName(suzerain)}». Вассал — «${factionName(vassal)}».${levy}`,
-      remaining: "Бессрочно", note: `Действует с раунда ${sinceRound}.` });
+    const levy = intel.source === "direct" && tradeLevy ? ` The vassal pays its suzerain ${tradeLevy}% of its trade revenue.` : "";
+    terms.push({ id: "vassalage", kind: "vassalage", title: "Vassalage",
+      description: `Suzerain: ${factionName(suzerain)}. Vassal: ${factionName(vassal)}.${levy}`,
+      remaining: "Indefinite", note: `In effect since round ${sinceRound}.` });
   }
 
   for (const treaty of pair.treaties) {

@@ -58,7 +58,7 @@ it('blocks ending a human turn until a master is decided, preserves the offer in
   const gold = player(state).gold;
   expect(canAccept).toBe(true);
   expect(realmProvinceEventChoices(state, 5)).toHaveLength(0);
-  expect(actRealm(state, { type: 'end-turn' }).error).toContain('городском предложении');
+  expect(actRealm(state, { type: 'end-turn' }).error).toContain("city's proposal");
   state = act(state, { type: 'answer-province-event', eventId: id, choice: 'accept' });
   expect(player(state).gold).toBe(gold - cost);
   expect(state.firstOrder).toBe(false);

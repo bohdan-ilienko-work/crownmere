@@ -19,7 +19,7 @@ const sections = Object.entries(codexSections) as [CodexSection, string][];
 type Province = Atlas["provinces"][number];
 
 function searchForm(value: string) {
-  return value.toLocaleLowerCase("ru").replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return value.toLocaleLowerCase("ru").replaceAll("\u0451", "\u0435").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 function searchText(article: CodexArticle, language: Language) {
@@ -29,7 +29,7 @@ function searchText(article: CodexArticle, language: Language) {
     ...(article.facts ?? []).flatMap(({ label, value }) => [label, value]),
     ...(article.choices ?? []).flatMap(({ title, text }) => [title, text]),
   ];
-  return searchForm([...fragments, ...fragments.map((text) => translate(text, language))].join(" "));
+  return searchForm([...fragments, ...fragments.flatMap((text) => [translate(text, language), translate(text, "ru")])].join(" "));
 }
 
 function CodexIllustration({ article, player, province }: { article: CodexArticle; player: number; province?: Province }) {
@@ -39,17 +39,17 @@ function CodexIllustration({ article, player, province }: { article: CodexArticl
   const illustration = codexIllustration(article);
   const picture = province ? <CodexProvinceArt province={province} />
     : art && "unit" in art ? <span className="codex-unit-art">
-      <UnitPortrait kind={art.unit} faction={faction} commander={art.unit === "guard" ? "Охрана" : undefined} />
+      <UnitPortrait kind={art.unit} faction={faction} commander={art.unit === "guard" ? "Guard" : undefined} />
     </span>
     : "src" in illustration ? <img className="campaign-artwork campaign-artwork-full" src={illustration.src} alt="" decoding="async" draggable={false} />
     : <CampaignArtwork scene={illustration.scene} faction={faction} variant="full" />;
   return <>
     <button type="button" className="codex-illustration" data-codex-art={article.id}
-      aria-label="Увеличить иллюстрацию" onClick={() => setExpanded(true)}>
+      aria-label={"Enlarge illustration"} onClick={() => setExpanded(true)}>
       {picture}
       <span className="codex-art-zoom" aria-hidden="true"><Icon name="inspect" /></span>
     </button>
-    {expanded && <Dialog title={`Иллюстрация · ${article.title}`} wide onClose={() => setExpanded(false)}>
+    {expanded && <Dialog title={`Illustration · ${article.title}`} wide onClose={() => setExpanded(false)}>
       <div className="codex-art-expanded">{picture}</div>
     </Dialog>}
   </>;
@@ -77,15 +77,15 @@ function CodexEntry({ article, articles, player, province, open }: {
     {paragraphs?.map((text, i) => <p key={i}>{text}</p>)}
     {choices && choices.length > 0 && <dl className="codex-choices">{choices.map(({ title, text }, i) =>
       <div key={i}><dt>{title}</dt><dd>{text}</dd></div>)}</dl>}
-    {links.length > 0 && <nav className="codex-related" aria-label="Связанные статьи">
+    {links.length > 0 && <nav className="codex-related" aria-label={"Related articles"}>
       {links.map((item) => <Button key={item.id} onClick={() => open(item.id)}>{item.title}<Icon name="arrow" /></Button>)}
     </nav>}
   </article>;
 }
 
-export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close, initialArticle, startTutorial }: {
+export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close, initialArticle, openTraining }: {
   atlas: Atlas; realm?: Pick<RealmState, "factions" | "player">; player?: number; close: () => void;
-  initialArticle?: string; startTutorial?: () => void;
+  initialArticle?: string; openTraining?: () => void;
 }) {
   const language = useLanguage();
   const [query, setQuery] = useState("");
@@ -147,7 +147,7 @@ export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close
     }
   }
 
-  return <Dialog title="Справочник кампании" onClose={close} wide>
+  return <Dialog title={"Campaign Codex"} onClose={close} wide>
     <div className="campaign-codex" data-reading={current !== undefined || undefined}>
       <div className="codex-index" ref={indexPanel} tabIndex={-1}>
         <form className="codex-search" data-has-query={query !== "" || undefined} onSubmit={(event) => {
@@ -155,16 +155,16 @@ export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close
           submitSearch();
         }}>
           <label><Icon name="inspect" /><input ref={searchInput} value={query} type="search" autoComplete="off" enterKeyHint="search"
-            aria-label="Поиск по справочнику" aria-controls={contentsId} placeholder="Поиск по справочнику"
+            aria-label={"Search the codex"} aria-controls={contentsId} placeholder={"Search the codex"}
             onChange={(event) => setQuery(event.target.value)} /></label>
-          {query && <Button aria-label="Очистить поиск" onClick={() => setQuery("")}><Icon name="close" /></Button>}
-          <button type="submit" className="action realm-button codex-find">Найти</button>
+          {query && <Button aria-label={"Clear search"} onClick={() => setQuery("")}><Icon name="close" /></Button>}
+          <button type="submit" className="action realm-button codex-find">Find</button>
         </form>
-        <nav className="codex-sections" id={contentsId} aria-label="Статьи справочника">
-          {startTutorial && !terms.length && <Button className="codex-training" onClick={startTutorial}>
-            <Icon name="guard" /> Обучение
+        <nav className="codex-sections" id={contentsId} aria-label={"Codex articles"}>
+          {openTraining && !terms.length && <Button className="codex-training" onClick={openTraining}>
+            <Icon name="guard" /> Training
           </Button>}
-          {terms.length > 0 && <p className="codex-results" role="status">Совпадений {matching.length}</p>}
+          {terms.length > 0 && <p className="codex-results" role="status">Matches {matching.length}</p>}
           {sections.map(([key, title]) => {
             const items = matching.filter(({ section }) => section === key);
             const expanded = terms.length > 0 || visibleSection === key;
@@ -187,8 +187,8 @@ export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close
       <div className="codex-reading-pane" ref={articlePanel} tabIndex={-1}>
         {current ? <>
           <div className="codex-article-nav">
-            <Button onClick={back}><Icon name="back" />{trail.length ? "Назад" : "К оглавлению"}</Button>
-            {trail.length > 0 && <Button onClick={showIndex}>Оглавление</Button>}
+            <Button onClick={back}><Icon name="back" />{trail.length ? "Back" : "Back to contents"}</Button>
+            {trail.length > 0 && <Button onClick={showIndex}>Contents</Button>}
           </div>
           <CodexEntry key={current.id} article={current} articles={byId} player={player} province={province} open={(id) => {
             setTrail([...trail, current.id]);
@@ -196,8 +196,8 @@ export function CampaignCodex({ atlas, realm, player = realm?.player ?? 1, close
           }} />
         </> : <div className="codex-intro">
           <CampaignArtwork scene="kingdom" faction={player} variant="full" />
-          <h3>Содержание</h3>
-          <p>Откройте статью в оглавлении. Поиск ищет по названиям и описаниям всех разделов.</p>
+          <h3>Contents</h3>
+          <p>Open an article from the contents. Search covers titles and descriptions in every section.</p>
         </div>}
       </div>
     </div>

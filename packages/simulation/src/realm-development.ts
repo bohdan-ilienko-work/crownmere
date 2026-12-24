@@ -13,15 +13,15 @@ export type ProvinceCommodity = typeof provinceCommodities[number];
 export type ProvinceStock = Record<ProvinceCommodity, number>;
 
 export const commodityNames: Record<ProvinceCommodity, string> = {
-  food: 'Продовольствие', timber: 'Древесина', stone: 'Камень', iron: 'Железо',
+  food: 'Food', timber: 'Timber', stone: 'Stone', iron: 'Iron',
 };
 
 export const districtTypes = ['works', 'barracks', 'sword-school', 'spear-school', 'forge', 'stables', 'workshop', 'walls'] as const;
 export type DistrictType = typeof districtTypes[number];
 
 export const districtNames: Record<DistrictType, string> = {
-  works: 'Производство', barracks: 'Стрельбище', 'sword-school': 'Школа мечников', 'spear-school': 'Школа копейщиков',
-  forge: 'Оружейная', stables: 'Конюшни', workshop: 'Осадная мастерская', walls: 'Фортификации',
+  works: 'Production', barracks: 'Archery range', 'sword-school': 'Sword school', 'spear-school': 'Spear school',
+  forge: 'Armory', stables: 'Stables', workshop: 'Siege workshop', walls: 'Fortifications',
 };
 
 export type CityDemolitionDistrict = DistrictType | 'market' | 'unique';
@@ -80,10 +80,10 @@ export interface ProvinceSpecialty {
 }
 
 const production: Record<ProvinceCommodity, Omit<ProvinceSpecialty, 'commodity'>> = {
-  food: { landmark: 'Заливные угодья', districtName: 'Каналы и амбары', base: 6 },
-  timber: { landmark: 'Лесной промысел', districtName: 'Лесопильня', base: 5 },
-  stone: { landmark: 'Каменоломни', districtName: 'Каменный двор', base: 4 },
-  iron: { landmark: 'Железная руда', districtName: 'Рудный двор', base: 3 },
+  food: { landmark: 'Floodplain fields', districtName: 'Canals and granaries', base: 6 },
+  timber: { landmark: 'Timber industry', districtName: 'Sawmill', base: 5 },
+  stone: { landmark: 'Quarries', districtName: 'Stoneworks', base: 4 },
+  iron: { landmark: 'Iron ore', districtName: 'Ore yard', base: 3 },
 };
 
 const specialties: Record<string, ProvinceCommodity> = {
@@ -101,24 +101,24 @@ const provinces = new Map(atlas.provinces.map((province) => [province.id, provin
 export type UniqueDistrictKind = 'shipyard' | 'saltworks' | 'granary' | 'foundry' | 'stoneworks' | 'forestry';
 
 export const uniqueDistricts: Record<UniqueDistrictKind, { name: string; detail: string; output: Partial<ProvinceStock>; supplies: Partial<ProvinceStock> }> = {
-  shipyard: { name: 'Корабельная верфь', detail: 'За уровень: +2 древесины и +3 золота от действующего порта.',
+  shipyard: { name: 'Shipyard', detail: 'Each level adds 2 timber and 3 gold from an operating port.',
     output: { timber: 2 }, supplies: { timber: 12, iron: 4 } },
-  saltworks: { name: 'Соляные дворы', detail: 'За уровень: +2 продовольствия и +3 золота.',
+  saltworks: { name: 'Saltworks', detail: 'Each level adds 2 food and 3 gold.',
     output: { food: 2 }, supplies: { timber: 8, stone: 8 } },
-  granary: { name: 'Общинные амбары', detail: 'За уровень: +4 продовольствия из запасов даже при засухе.',
+  granary: { name: 'Communal granaries', detail: 'Each level adds 4 food from stockpiles, even during droughts.',
     output: { food: 4 }, supplies: { timber: 9, stone: 5 } },
-  foundry: { name: 'Литейный двор', detail: 'За уровень: +2 железа и скидка 4% на тяжёлых мечников и набор войск Оружейной и Осадной мастерской.',
+  foundry: { name: 'Foundry', detail: 'Each level adds 2 iron and a 4% discount on heavy swordsmen and recruitment from the Armory and Siege Workshop.',
     output: { iron: 2 }, supplies: { stone: 8, iron: 5 } },
-  stoneworks: { name: 'Каменный двор', detail: 'За уровень: +3 камня и +5 к ремонту ворот.',
+  stoneworks: { name: 'Stoneworks', detail: 'Each level adds 3 stone and 5 gate repair points.',
     output: { stone: 3 }, supplies: { stone: 11, timber: 6 } },
-  forestry: { name: 'Лесной двор', detail: 'За уровень: +4 древесины и экономия 2 древесины на городских проектах.',
+  forestry: { name: 'Timber yard', detail: 'Each level adds 4 timber and saves 2 timber on city projects.',
     output: { timber: 4 }, supplies: { timber: 9, food: 5 } },
 };
 
 const inlandDistrict: Record<ProvinceCommodity, UniqueDistrictKind> = { food: 'granary', timber: 'forestry', stone: 'stoneworks', iron: 'foundry' };
 const districtNamesByPlace: Record<string, Partial<Record<UniqueDistrictKind, string>>> = {
-  P01: { saltworks: 'Тинная солеварня' }, P05: { shipyard: 'Багряная верфь' }, P11: { foundry: 'Венечный литейный двор' },
-  P25: { shipyard: 'Кедровая верфь' }, P27: { saltworks: 'Янтарные соляные дворы' },
+  P01: { saltworks: 'Silt Court saltworks' }, P05: { shipyard: 'Crimson shipyard' }, P11: { foundry: 'Crown Court foundry' },
+  P25: { shipyard: 'Cedar shipyard' }, P27: { saltworks: 'Amber saltworks' },
 };
 
 type CityDevelopmentRef = Pick<RealmCity, 'id' | 'development'>;
@@ -312,7 +312,7 @@ export function syncCityGarrison(city: RealmCity, armySize: number, strength = 2
 export const recruitDistricts: Partial<Record<LandUnitKind, readonly (readonly [DistrictType, number])[]>> = {
   L: [['sword-school', 1]], H: [['sword-school', 2]], P: [['spear-school', 1]], B: [['barracks', 1]], R: [['stables', 1]], S: [['workshop', 1]],
   RS: [['stables', 1]], RW: [['stables', 1], ['forge', 1]], RB: [['stables', 2]],
-  ENG: [['forge', 1]], RAM: [['workshop', 1]], BAL: [['workshop', 2]],
+  ENG: [['forge', 1]], RAM: [['workshop', 1]], BAL: [['workshop', 2]], CAT: [['workshop', 2]], TREB: [['workshop', 3]],
 };
 
 export const trainingDistrictTypes = ['barracks', 'sword-school', 'spear-school', 'forge', 'stables', 'workshop'] as const;
@@ -330,7 +330,7 @@ export function cityRecruitmentLock(city: CityDevelopmentRef, kind: LandUnitKind
 export function cityRecruitmentRequirement(city: Pick<RealmCity, 'id' | 'development'>, kind: LandUnitKind, tutorial = false) {
   if (tutorial) return undefined;
   const lock = cityRecruitmentLock(city, kind);
-  return lock ? `${districtNames[lock.district]} ур. ${lock.level}` : undefined;
+  return lock ? `${districtNames[lock.district]} lvl. ${lock.level}` : undefined;
 }
 
 export function cityRecruitQuote(city: Pick<RealmCity, 'id' | 'development'>, kind: LandUnitKind, tutorial = false) {
@@ -382,20 +382,20 @@ const marketCosts: Record<number, ProjectCost & { cityLevel: number }> = {
 };
 
 export function cityProjectName(cityId: string, request: CityProjectRequest): string {
-  if (request.kind === 'level') return 'Развитие города';
-  if (request.kind === 'irrigation') return 'Орошение';
-  if (request.kind === 'repair-irrigation') return 'Ремонт орошения';
-  if (request.kind === 'repair-port') return 'Ремонт причала';
-  if (request.kind === 'port') return 'Морской порт';
-  if (request.kind === 'market') return 'Рыночный район';
+  if (request.kind === 'level') return 'City development';
+  if (request.kind === 'irrigation') return 'Irrigation';
+  if (request.kind === 'repair-irrigation') return 'Repair irrigation';
+  if (request.kind === 'repair-port') return 'Pier repairs';
+  if (request.kind === 'port') return 'Seaport';
+  if (request.kind === 'market') return 'Market district';
   if (request.kind === 'unique') return cityUniqueDistrict({ id: cityId }).name;
-  if (request.kind === 'demolish') return `Снос · ${cityProjectName(cityId, request.district === 'unique' || request.district === 'market'
+  if (request.kind === 'demolish') return `Demolition · ${cityProjectName(cityId, request.district === 'unique' || request.district === 'market'
     ? { kind: request.district } : { kind: 'district', district: request.district })}`;
   return request.district === 'works' ? provinceSpecialty(cityId).districtName : districtNames[request.district];
 }
 
 export function cityProjectResultLabel(request: CityProjectRequest, target: number): string {
-  return request.kind === 'repair-port' || request.kind === 'repair-irrigation' ? `${target}%` : request.kind === 'demolish' ? 'снос завершён' : `ур. ${target}`;
+  return request.kind === 'repair-port' || request.kind === 'repair-irrigation' ? `${target}%` : request.kind === 'demolish' ? 'demolition complete' : `lv. ${target}`;
 }
 
 export function cityProjectRank(city: CityDevelopmentRef, request: CityProjectRequest): number {
@@ -420,7 +420,7 @@ function quoteCityProject(city: CityDevelopmentRef, request: CityProjectRequest)
     if (rank <= 0) return undefined;
     const dependent = districtTypes.find((kind) => districtCosts[kind].requires?.[0] === district && (districts[kind] ?? 0) > 0);
     return { target: 0, gold: 0, supplies: {}, turns: rank >= 2 ? 2 : 1,
-      reason: dependent ? `Сначала снесите зависимый район «${districtNames[dependent]}».` : undefined };
+      reason: dependent ? `Demolish the dependent district “${districtNames[dependent]}” first.` : undefined };
   }
   if (request.kind === 'level') {
     const cost = levelCosts[level + 1];
@@ -431,8 +431,8 @@ function quoteCityProject(city: CityDevelopmentRef, request: CityProjectRequest)
     if (target > 2) return undefined;
     return {
       target, gold: target === 1 ? 60 : 100, supplies: { timber: 5 + target * 4, stone: 3 + target * 4 },
-      turns: target, reason: target > 1 && cityIrrigationCondition(city) < 100 ? 'Сначала восстановите каналы.'
-        : target === 2 && level < 2 ? 'Нужен уровень города 2.' : undefined,
+      turns: target, reason: target > 1 && cityIrrigationCondition(city) < 100 ? 'Restore the canals first.'
+        : target === 2 && level < 2 ? 'Requires city level 2.' : undefined,
     };
   }
   if (request.kind === 'repair-irrigation') {
@@ -457,7 +457,7 @@ function quoteCityProject(city: CityDevelopmentRef, request: CityProjectRequest)
     const cost = (port ? harborCosts : marketCosts)[target];
     if (!cost) return undefined;
     const { cityLevel, ...price } = cost;
-    return { ...price, target, reason: level < cityLevel ? `Нужен уровень города ${cityLevel}.` : undefined };
+    return { ...price, target, reason: level < cityLevel ? `Requires city level ${cityLevel}.` : undefined };
   }
   if (request.kind === 'unique') {
     const { kind, level: rank } = cityUniqueDistrict(city);
@@ -466,15 +466,15 @@ function quoteCityProject(city: CityDevelopmentRef, request: CityProjectRequest)
     const cityLevel = 1 + rank * 2;
     const supplies = Object.fromEntries(Object.entries(uniqueDistricts[kind].supplies).map(([item, amount]) =>
       [item, Math.ceil(amount * (1 + rank * 0.6))])) as Partial<ProvinceStock>;
-    return { target, gold: 70 + rank * 45, supplies, turns: target + 1, reason: level < cityLevel ? `Нужен уровень города ${cityLevel}.` : undefined };
+    return { target, gold: 70 + rank * 45, supplies, turns: target + 1, reason: level < cityLevel ? `Requires city level ${cityLevel}.` : undefined };
   }
   const district = districtCosts[request.district];
   const tier = (districts[request.district] ?? 0) + 1;
   if (tier > 3) return undefined;
   const minLevel = Math.min(6, district.cityLevel + tier - 1);
   const requirement = district.requires;
-  const reason = level < minLevel ? `Нужен уровень города ${minLevel}.` : requirement && (districts[requirement[0]] ?? 0) < requirement[1]
-    ? `Нужен квартал «${districtNames[requirement[0]]}» ур. ${requirement[1]}.` : undefined;
+  const reason = level < minLevel ? `Requires city level ${minLevel}.` : requirement && (districts[requirement[0]] ?? 0) < requirement[1]
+    ? `Requires a level ${requirement[1]} “${districtNames[requirement[0]]}” district.` : undefined;
   const multiplier = 1 + (tier - 1) * 0.65;
   const supplies = Object.fromEntries(provinceCommodities.flatMap((commodity) => {
     const amount = district.supplies[commodity];
@@ -514,16 +514,16 @@ export function beginCityProject(state: RealmState, cityId: string, request: Cit
   const city = state.cities.find(({ id, owner }) => id === cityId && owner === state.turn);
   const faction = state.factions.find(({ id }) => id === state.turn);
   if (state.tutorial || !city || !faction || city.servicesBlocked || city.siegeArmyId || city.servicesTurn !== state.turnSerial) {
-    return 'Строительство пока недоступно.';
+    return 'Construction is currently unavailable.';
   }
   const development = city.development ??= initialCityDevelopment(city.id);
-  if (development.project) return 'В городе уже идёт строительство.';
-  if ((request.kind === 'port' || request.kind === 'repair-port') && !cityPortLevel(city)) return 'У города нет морского порта.';
-  if (request.kind === 'repair-port' && state.blockades.some(({ portId }) => portId === cityId)) return 'Ремонт приостановлен морской блокадой.';
+  if (development.project) return 'Construction is already underway in the city.';
+  if ((request.kind === 'port' || request.kind === 'repair-port') && !cityPortLevel(city)) return 'The city has no seaport.';
+  if (request.kind === 'repair-port' && state.blockades.some(({ portId }) => portId === cityId)) return 'Repairs are suspended by the naval blockade.';
   const quote = priced ?? cityProjectQuote(city, request);
-  if (!quote) return 'Достигнут максимальный уровень.';
+  if (!quote) return 'Maximum level reached.';
   if (quote.reason) return quote.reason;
-  if (!canAffordCityProject(faction, quote)) return 'Недостаточно золота или материалов.';
+  if (!canAffordCityProject(faction, quote)) return 'Insufficient gold or materials.';
   faction.gold -= quote.gold;
   const stock = faction.stock ??= emptyProvinceStock();
   for (const item of provinceCommodities) stock[item] -= quote.supplies[item] ?? 0;

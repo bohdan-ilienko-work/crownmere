@@ -2,21 +2,21 @@ import type { RealmCityIntel } from "@crownmere/simulation";
 import { Crest, factionName } from "./ui";
 
 const sourceNames = {
-  own: "Ваше владение",
-  vision: "В поле зрения",
-  alliance: "Сведения союзника",
-  trade: "Сведения из торгового договора",
-  spy: "Агентурная сеть",
-  capture: "Сведения о захвате",
+  own: "Your territory",
+  vision: "In sight",
+  alliance: "Ally intelligence",
+  trade: "Trade agreement intelligence",
+  spy: "Intelligence network",
+  capture: "Capture intelligence",
 };
 
 export function intelOwnerName(intel?: RealmCityIntel) {
-  return intel && intel.status !== "unknown" ? factionName(intel.owner) : "Владелец неизвестен";
+  return intel && intel.status !== "unknown" ? factionName(intel.owner) : "Owner unknown";
 }
 
 export function intelSourceName(intel?: RealmCityIntel) {
-  if (!intel || intel.status === "unknown") return "Нет сведений";
-  if (intel.status === "remembered") return `Последние сведения · раунд ${intel.round}`;
+  if (!intel || intel.status === "unknown") return "No intelligence";
+  if (intel.status === "remembered") return `Last intelligence · round ${intel.round}`;
   return sourceNames[intel.source];
 }
 

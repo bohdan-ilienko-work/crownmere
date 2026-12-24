@@ -45,7 +45,7 @@ it('keeps acceptance and same-payer mixed installments atomic when food is unava
   const supplier = side(state, 4);
   supplier.stock!.food = 3;
   const terms = [moneyTerm(4, 1, 14), foodTerm(4, 1, 12)];
-  expect(realmNegotiationQuote(state, 4, 1, terms).error).toMatch(/продовольствия/);
+  expect(realmNegotiationQuote(state, 4, 1, terms).error).toMatch(/food/);
   const id = offer(state, 1, 4, terms);
   expect(respondRealmNegotiation(state, 4, id, { kind: 'accept' }).ok).toBe(false);
   expect(state.diplomacy.compacts).toBeUndefined();
@@ -80,7 +80,7 @@ it('pays food drawn from harvest before paying for the cities’ rations, withou
   expect(side(next.state, 4).ledger).toMatchObject({ foodTributePaid: quantity, tributePaid: 0, net: baselineLedger.net });
   expect(side(next.state, 1).stock!.food).toBe(incomingBefore + quantity);
   expect(side(next.state, 4).stock!.food).toBe(0);
-  expect(next.state.log).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/продовольствия/), visibleTo: [4, 1] }));
+  expect(next.state.log).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/food/), visibleTo: [4, 1] }));
 });
 
 it('has a hungry bot demand supplies when it sees superior strength and values incoming food more than a full storehouse would', () => {

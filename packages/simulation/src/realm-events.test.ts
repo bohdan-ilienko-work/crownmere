@@ -55,7 +55,7 @@ describe('province food and growth', () => {
     faction.stock!.food = 0;
     const guard = capital.garrison[0];
     const strength = guard.strength;
-    expect(applyRealmFoodAndGrowth(state, 1).some(({ cityId, text }) => cityId === capital.id && text.includes('Голод'))).toBe(true);
+    expect(applyRealmFoodAndGrowth(state, 1).some(({ cityId, text }) => cityId === capital.id && text.includes('Famine'))).toBe(true);
     expect(cityProvision(capital)).toMatchObject({ hunger: 1, growth: 63 });
     expect(applyRealmFoodAndGrowth(state, 1)).toEqual([]);
     expect(faction.stock!.food).toBe(0);
@@ -66,7 +66,7 @@ describe('province food and growth', () => {
     state.round += 1;
     faction.stock!.food = 200;
     const upkeep = developmentIncome(state, 1).foodUse;
-    expect(applyRealmFoodAndGrowth(state, 1).some(({ text }) => text.includes('Голод отступил'))).toBe(true);
+    expect(applyRealmFoodAndGrowth(state, 1).some(({ text }) => text.includes('Famine has ended'))).toBe(true);
     expect(faction.stock!.food).toBe(200 - upkeep);
     expect(cityProvision(capital).hunger).toBe(0);
   });
@@ -78,7 +78,7 @@ describe('province food and growth', () => {
     state.factions.find(({ id }) => id === 1)!.stock!.food = 200;
     ensureCityProvision(capital).growth = 97;
     const level = cityDevelopment(capital).level;
-    expect(applyRealmFoodAndGrowth(state, 1).some(({ cityId, text }) => cityId === capital.id && text.includes('Город вырос'))).toBe(true);
+    expect(applyRealmFoodAndGrowth(state, 1).some(({ cityId, text }) => cityId === capital.id && text.includes('The city grew'))).toBe(true);
     expect(cityDevelopment(capital).level).toBe(level + 1);
     expect(cityProvision(capital).growth).toBe(0);
 
@@ -99,7 +99,7 @@ it('retains storm damage and permits repair even with no working port capacity',
   const normalHarvest = cityHarvest(town);
   expect(cityPortCapacity(town)).toBe(0.5);
   state.round = droughtOrStorm(town.id, 'storm');
-  expect(advanceRealmProvinceEvents(state, 1).find(({ cityId }) => cityId === town.id)?.text).toContain('порт закрыт');
+  expect(advanceRealmProvinceEvents(state, 1).find(({ cityId }) => cityId === town.id)?.details).toContain('port closed');
   expect(cityHarvest(town)).toBe(normalHarvest + 2);
   const damage = cityPortCondition(town);
   expect(cityPortCapacity(town)).toBe(0);
@@ -143,5 +143,5 @@ it('reduces actual trade and reopens the port after a repair ordered in the camp
     if (state.turn === 1 && state.factions.find(({ id }) => id === 1)!.turns === turns + 2) break;
   }
   expect(voyage()).toMatchObject({ income: 25, reason: 'open' });
-  expect(state.log.some(({ text, visibleTo }) => text.includes('Ремонт причала 100%') && visibleTo?.length === 1 && visibleTo[0] === 1)).toBe(true);
+  expect(state.log.some(({ text, visibleTo }) => text.includes('Pier repairs 100%') && visibleTo?.length === 1 && visibleTo[0] === 1)).toBe(true);
 });

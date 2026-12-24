@@ -1,0 +1,250 @@
+.realm-root .realm-dialog.battle-report-dialog {
+  max-width: min(940px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.realm-root .battle-report-dialog .realm-dialog-card {
+  --report-gutter: clamp(12px, 2.8vw, 26px);
+  --report-muted: #c3ae91;
+  --report-rule: #b999633d;
+  height: min(660px, calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  border-color: #9c8057;
+  border-radius: 6px;
+  background: #211e19;
+}
+
+.realm-root .battle-report-dialog .realm-dialog-header {
+  position: relative;
+  display: block;
+  padding: 0;
+  margin: 0;
+  border-color: var(--report-rule);
+}
+
+.battle-report-dialog .realm-dialog-header > .icon-button {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 6px;
+  background-color: #211e19e6;
+}
+
+.battle-report-hero {
+  --report-accent: #ead193;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: end;
+  min-height: clamp(90px, 24dvh, 174px);
+  background: #211c14;
+}
+
+.battle-report-hero[data-theme="defeat"] { --report-accent: #ecc0a5; background: #211c1a; }
+.battle-report-hero[data-theme="draw"] { --report-accent: #dfd9be; background: #1a2021; }
+
+.battle-report-hero img {
+  position: absolute;
+  z-index: -2;
+  inset: 0 0 0 auto;
+  width: 58%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 43%;
+}
+
+.battle-report-hero::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(90deg, #211c1a 30%, #211c1ae8 47%, #211c1a32 80%),
+    linear-gradient(0deg, #211c1aa6, transparent 53%);
+}
+
+.battle-report-hero-copy {
+  min-width: 0;
+  width: min(100%, 650px);
+  padding: clamp(10px, 2.4dvh, 22px) max(46px, 7%) clamp(10px, 2.4dvh, 22px) var(--report-gutter);
+}
+
+.realm-root .battle-report-dialog .battle-report-hero h2 {
+  margin: 3px 0 4px;
+  color: #fbedd5;
+  font: 680 clamp(22px, 4.65vw, 41px)/1.07 Literata, Georgia, serif;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+
+.battle-report-place,
+.battle-report-reason { margin: 0; font-size: clamp(11px, 1.65vw, 14px); }
+.battle-report-place { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: .55em; color: var(--report-accent); font-weight: 700; }
+.battle-report-place time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.battle-report-reason { max-width: 48ch; color: #e1d3bb; line-height: 1.3; }
+
+.realm-root .battle-report-dialog .realm-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  padding: clamp(7px, 1.7dvh, 14px) var(--report-gutter) 0;
+  overflow: hidden;
+}
+
+.battle-report-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(5px, 1.4vw, 12px);
+}
+
+.battle-report-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 5px 9px;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  padding: clamp(6px, 1.35vw, 12px);
+  border: 1px solid var(--report-rule);
+  border-radius: 4px;
+  background: #2a2520;
+  color: #f1e4ce;
+  text-align: left;
+  cursor: pointer;
+}
+
+.battle-report-side[aria-pressed="true"] {
+  border-color: #d3b075;
+  background: linear-gradient(120deg, #3b3020, #2e2820);
+  box-shadow: inset 0 -2px #c59759;
+}
+.battle-report-side:focus-visible { outline-offset: 1px; }
+
+.battle-report-side-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.battle-report-side-name > span:not(.crest) { min-width: 0; }
+.battle-report-side-name .crest { color: var(--report-faction); flex: 0 0 auto; }
+.battle-report-side-name strong { display: block; overflow-wrap: anywhere; font-size: clamp(12px, 1.65vw, 16px); line-height: 1.1; }
+.battle-report-side-arrow { display: none; }
+.battle-report-side small { display: block; margin-bottom: 3px; color: var(--report-muted); font-size: clamp(9px, 1.25vw, 11px); line-height: 1.15; }
+.battle-report-side-stats { display: grid; grid-template-columns: minmax(max-content, 1.45fr) repeat(2, minmax(0, 1fr)); gap: 8px; }
+.battle-report-side-stats > span { min-width: 0; }
+.battle-report-side-stats strong { font-size: clamp(11px, 1.7vw, 16px); white-space: nowrap; }
+.battle-report-side-stats i, .battle-report-denominator { color: var(--report-muted); font-size: .85em; font-weight: 500; font-style: normal; }
+.battle-report-side-stats, .battle-report-numeric { font-variant-numeric: tabular-nums; }
+.battle-report-loss { color: #efa78c; }
+
+.battle-report-roster-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 37px;
+  padding: 4px 1px;
+}
+
+.realm-root .battle-report-dialog .battle-report-roster-heading h3 { margin: 0; font-size: var(--realm-label); }
+.battle-report-roster-heading h3 span { color: var(--report-muted); white-space: nowrap; }
+.realm-root .battle-report-dialog .battle-report-roster-heading .realm-button {
+  width: auto;
+  flex: 0 0 auto;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.battle-report-roster-heading svg { width: 14px; height: 14px; }
+
+.battle-report-roster {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--report-rule);
+  border-bottom: 0;
+  background: #24211b;
+}
+
+.battle-report-roster table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: var(--realm-label); }
+.battle-report-roster th, .battle-report-roster td { padding: 5px 8px; border-bottom: 1px solid #b9996326; text-align: right; }
+.battle-report-roster th:first-child { width: 47%; text-align: left; }
+.battle-report-roster th:last-child, .battle-report-roster td:last-child { width: 21%; padding-right: 12px; }
+.battle-report-roster thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 7px;
+  background: #342d24;
+  color: #e1c99f;
+  font-weight: 650;
+  font-size: .92em;
+  overflow-wrap: anywhere;
+}
+.battle-report-roster tbody tr:nth-child(even) { background: #d8c6a006; }
+.battle-report-unit { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.battle-report-unit-name { min-width: 0; }
+.battle-report-unit-name > strong { display: block; font-weight: 650; overflow-wrap: anywhere; }
+.battle-report-unit-name small { color: var(--report-muted); font-size: .85em; }
+.battle-report-unit-index { margin-inline-start: .55em; font-weight: 500; white-space: nowrap; }
+.battle-report-portrait {
+  display: grid;
+  place-items: center;
+  width: clamp(23px, 3.2vw, 34px);
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+  border: 1px solid #bea17147;
+  border-radius: 3px;
+  background: #191914;
+  color: #d2b37e;
+  overflow: hidden;
+}
+.realm-root .realm-dialog.battle-report-dialog .battle-report-portrait .tactical-unit-avatar { width: 100%; height: 100%; }
+.battle-report-portrait > svg { width: 65%; }
+.battle-report-engines { display: inline-flex; gap: 2px; margin-inline-start: 4px; color: #d0af79; white-space: nowrap; }
+.battle-report-engines svg { width: 11px; height: 11px; align-self: center; }
+.battle-report-status { color: #b8c8a9; }
+.battle-report-status[data-status="routed"] { color: #e6c287; }
+.battle-report-status:is([data-status="destroyed"], [data-status="sunk"]) { color: #e9a991; }
+.battle-report-status:not([data-status]) { color: var(--report-muted); }
+.battle-report-faction th { background: #30291f; text-align: left; color: #dbc39c; }
+.battle-report-faction .crest { display: inline-grid; width: 18px; height: 18px; min-height: 0; vertical-align: middle; margin-inline-end: 4px; }
+.battle-report-empty { padding-inline: 8px; color: var(--report-muted); }
+
+.realm-root .battle-report-dialog .realm-dialog-footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 7px var(--report-gutter);
+  background: #28231b;
+  border-top-color: var(--report-rule);
+}
+.realm-root .battle-report-dialog .realm-dialog-footer > .realm-button { flex: 0 1 auto; width: auto; min-width: 112px; padding-inline: 13px; }
+
+@media (max-width: 760px) {
+  .battle-report-side { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .battle-report-side-name { gap: 5px; }
+  .battle-report-side-name .crest { width: 23px; height: 23px; }
+  .battle-report-side-name strong, .battle-report-side-name small { display: inline; }
+  .battle-report-side-name small { margin-inline-end: .5em; }
+  .battle-report-side-arrow { display: block; flex: 0 0 13px; width: 13px; height: 13px; margin-inline-start: auto; opacity: .7; }
+  .battle-report-side-stats { margin-inline: 2px; }
+  .battle-report-roster th, .battle-report-roster td { padding-inline: 5px; }
+}
+
+@media (max-width: 465px) {
+  .battle-report-side-name strong, .battle-report-side-name small { display: block; }
+  .battle-report-unit { gap: 4px; }
+  .battle-report-unit-index, .battle-report-denominator, .battle-report-side-stats i { display: block; }
+  .battle-report-side-stats { gap: 4px; }
+  .battle-report-roster th:first-child { width: 39%; }
+  .battle-report-roster th:last-child, .battle-report-roster td:last-child { width: 22%; padding-right: 5px; }
+  .realm-root .battle-report-dialog .realm-dialog-footer > .realm-button { flex: 1 1 auto; min-width: 100px; }
+}
+
+@media (max-height: 440px) and (orientation: landscape) {
+  .battle-report-hero { min-height: 0; }
+  .battle-report-hero-copy { padding-block: 7px; }
+  .realm-root .battle-report-dialog .battle-report-hero h2 { font-size: 24px; }
+  .battle-report-side { grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr); padding: 5px 8px; }
+  .battle-report-side-name small { display: block; }
+  .battle-report-side-arrow { display: none; }
+  .battle-report-roster-heading { min-height: 29px; padding-block: 2px; }
+  .realm-root .battle-report-dialog .battle-report-roster-heading .realm-button { min-height: 28px; }
+  .realm-root .battle-report-dialog .realm-dialog-footer { padding-block: 4px; }
+}

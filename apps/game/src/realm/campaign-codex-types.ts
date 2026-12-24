@@ -1,13 +1,13 @@
 export const codexSections = {
-  campaign: 'Кампания',
-  economy: 'Провинции и хозяйство',
-  diplomacy: 'Дипломатия и агенты',
-  battle: 'Наземные и морские бои',
-  units: 'Отряды и корабли',
-  buildings: 'Постройки и развитие',
-  factions: 'Державы',
-  provinces: 'Провинции карты',
-  events: 'События',
+  campaign: 'Campaign',
+  economy: 'Provinces and economy',
+  diplomacy: 'Diplomacy and agents',
+  battle: 'Land and naval battles',
+  units: 'Units and ships',
+  buildings: 'Buildings and development',
+  factions: 'Realms',
+  provinces: 'Map provinces',
+  events: 'Events',
 } as const
 
 export type CodexSection = keyof typeof codexSections

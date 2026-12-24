@@ -14,7 +14,7 @@ export function cityCommodityPackage(city: Pick<RealmCity, 'id' | 'development'>
   return commodityPackage + 2 * (cityMarketLevel(city) - 1);
 }
 
-const prices: Record<ProvinceCommodity, number> = { food: 3, timber: 4, stone: 5, iron: 7 };
+export const commodityPrices: Readonly<Record<ProvinceCommodity, number>> = { food: 3, timber: 4, stone: 5, iron: 7 };
 const ports = new Set(atlas.provinces.filter(({ dock }) => dock).map(({ id }) => id));
 
 export interface CommodityOrder {
@@ -58,19 +58,19 @@ function quoteWithPair(state: RealmState, order: CommodityOrder, voyage: NonNull
   const source = order.direction === 'buy' ? voyage.partnerPortId : voyage.portId;
   const localSupply = provinceSpecialty(source).commodity === order.commodity;
   const amount = cityCommodityPackage(city);
-  const payment = amount * (prices[order.commodity] - Number(localSupply));
+  const payment = amount * (commodityPrices[order.commodity] - Number(localSupply));
   const shipping = voyage.market === 'overseas' ? 5 : 2;
   const requiresTreaty = voyage.market === 'overseas' && !hasTreaty(state.diplomacy, faction.id, partner.id, 'trade', state.round);
   const tradeBlockade = portTradeBlockade(state, city.id, faction.id);
   const siegeAllowsTrade = city.siegeArmyId && tradeBlockade?.closed === false;
   const ready = state.turn === faction.id && state.phase === 'orders' && city.servicesTurn === state.turnSerial &&
     !tradeBlockade?.closed && ((!city.servicesBlocked && !city.siegeArmyId) || siegeAllowsTrade);
-  const reason = requiresTreaty ? 'Для заморской сделки нужен торговый договор.' : !ready ? 'Торговля доступна в свой ход при работающем порте.'
-    : !contract && hasSpotTradeWith(state, city, partner.id) ? 'Порт уже провёл обмен с этой державой в этом ходу.'
-    : !contract && !hasCapacity(realmPortSpotUsage(state, city.id)) ? 'Все места для разовых обменов в вашем порту заняты.'
-    : !contract && !hasCapacity(realmPortSpotUsage(state, voyage.partnerPortId)) ? 'Все места для разовых обменов в порту партнёра заняты.'
-    : provinceStock(seller)[order.commodity] < amount ? 'У поставщика мало товара.'
-    : buyer.gold < payment + shipping ? 'Покупателю не хватает золота.' : undefined;
+  const reason = requiresTreaty ? 'Overseas trade requires a trade agreement.' : !ready ? 'You can trade on your turn through an operating port.'
+    : !contract && hasSpotTradeWith(state, city, partner.id) ? 'The port has already traded with this realm this turn.'
+    : !contract && !hasCapacity(realmPortSpotUsage(state, city.id)) ? 'All slots for one-off trades in your port are in use.'
+    : !contract && !hasCapacity(realmPortSpotUsage(state, voyage.partnerPortId)) ? 'All your partner\'s port slots for one-off trades are in use.'
+    : provinceStock(seller)[order.commodity] < amount ? 'The supplier lacks stock.'
+    : buyer.gold < payment + shipping ? 'The buyer lacks gold.' : undefined;
   const blockadeToll = realmPortTradeTollQuote(state, seller.id, payment, commodityTollCollectors(state, city.id, voyage.partnerPortId, faction.id));
   return { voyage, amount, payment, shipping, blockadeToll, reason };
 }
@@ -92,7 +92,7 @@ export function commodityTradeQuote(state: RealmState, order: CommodityOrder, vi
 export function cityCommodityQuotes(state: RealmState, cityId: string, partnerId: number, direction: TradeDirection) {
   const pair = spotVoyage(state, cityId, partnerId, true);
   if (!pair) return [];
-  return (Object.keys(prices) as ProvinceCommodity[]).flatMap((commodity) => {
+  return (Object.keys(commodityPrices) as ProvinceCommodity[]).flatMap((commodity) => {
     const order = { cityId, partnerId, commodity, direction };
     const quote = quoteWithPair(state, order, pair);
     return quote ? [{ order, ...quote }] : [];
@@ -100,9 +100,9 @@ export function cityCommodityQuotes(state: RealmState, cityId: string, partnerId
 }
 
 export function tradeProvinceCommodity(state: RealmState, order: CommodityOrder): string | undefined {
-  if (!Object.hasOwn(prices, order.commodity) || !['buy', 'sell'].includes(order.direction)) return 'Неизвестный вид поставки.';
+  if (!Object.hasOwn(commodityPrices, order.commodity) || !['buy', 'sell'].includes(order.direction)) return 'Unknown delivery type.';
   const quote = commodityTradeQuote(state, order, false);
-  if (!quote || quote.reason) return quote?.reason ?? 'Между портами нет открытого торгового рейса.';
+  if (!quote || quote.reason) return quote?.reason ?? 'There is no active trade voyage between the ports.';
   const city = state.cities.find(({ id }) => id === order.cityId)!;
   const partnerPortId = quote.voyage.partnerPortId;
   const foreign = state.cities.find(({ id }) => id === partnerPortId)!;
@@ -175,14 +175,14 @@ function contractOffer(state: RealmState, cityId: string, partnerId: number, vis
     : realmTradeHarborPair(state, faction, partnerId, visibleOnly, cityId,
       (id) => hasCapacity(realmPortContractUsage(state, id))) ?? original;
   const fullDestination = !hasCapacity(realmPortContractUsage(state, voyage.partnerPortId));
-  return { voyage, capacityReason: fullOrigin ? 'Все места для контрактов в вашем порту заняты.'
-    : fullDestination ? 'Все места для контрактов в открытых портах партнёра заняты.' : undefined };
+  return { voyage, capacityReason: fullOrigin ? 'All contract slots in your port are in use.'
+    : fullDestination ? 'All contract slots in your partner\'s open ports are in use.' : undefined };
 }
 
 export function realmTradeContractQuotes(state: RealmState, cityId: string, partnerId: number, direction: TradeDirection) {
   const offer = contractOffer(state, cityId, partnerId, true);
   if (!offer) return [];
-  return (Object.keys(prices) as ProvinceCommodity[]).flatMap((commodity) => {
+  return (Object.keys(commodityPrices) as ProvinceCommodity[]).flatMap((commodity) => {
     const order = { cityId, partnerId, commodity, direction };
     const quote = quoteWithPair(state, order, offer.voyage, true);
     return quote ? [{ order, ...quote, reason: offer.capacityReason ?? quote.reason }] : [];
@@ -191,12 +191,12 @@ export function realmTradeContractQuotes(state: RealmState, cityId: string, part
 
 export function signRealmTradeContract(state: RealmState, order: CommodityOrder & { partnerPortId?: string },
   deliveries: RealmTradeContractTerm): string | RealmTradeContract {
-  if (!realmTradeContractTerms.includes(deliveries)) return 'Выберите 3, 5 или 10 поставок.';
-  if (!Object.hasOwn(prices, order.commodity) || !['buy', 'sell'].includes(order.direction)) return 'Неизвестный вид поставки.';
+  if (!realmTradeContractTerms.includes(deliveries)) return 'Choose 3, 5 or 10 deliveries.';
+  if (!Object.hasOwn(commodityPrices, order.commodity) || !['buy', 'sell'].includes(order.direction)) return 'Unknown delivery type.';
   const offer = contractOffer(state, order.cityId, order.partnerId, false, order.partnerPortId);
-  if (!offer) return 'Между портами нет открытого торгового рейса.';
+  if (!offer) return 'There is no active trade voyage between the ports.';
   const quote = quoteWithPair(state, order, offer.voyage, true);
-  if (!quote || quote.reason || offer.capacityReason) return offer.capacityReason ?? quote?.reason ?? 'Контракт недоступен.';
+  if (!quote || quote.reason || offer.capacityReason) return offer.capacityReason ?? quote?.reason ?? 'The contract is unavailable.';
   const faction = state.factions.find(({ id }) => id === state.turn)!;
   const { amount, payment, shipping } = quote;
   const contract: RealmTradeContract = {
@@ -214,7 +214,7 @@ export function cancelRealmTradeContract(state: RealmState, id: string): RealmTr
     && (item.faction === state.turn || item.partnerId === state.turn));
   if (!contract) return;
   contract.status = 'terminated';
-  contract.reason = 'Одна из сторон расторгла контракт.';
+  contract.reason = 'One party terminated the contract.';
   return contract;
 }
 
@@ -225,8 +225,8 @@ export function closeInvalidRealmTradeContracts(state: RealmState): RealmTradeCo
     const local = state.cities.find(({ id }) => id === contract.cityId);
     const foreign = state.cities.find(({ id }) => id === contract.partnerPortId);
     const reason = local?.owner !== contract.faction || foreign?.owner !== contract.partnerId
-      ? 'Один из портов утрачен.'
-      : diplomaticStatus(state.diplomacy, contract.faction, contract.partnerId) === 'war' ? 'Партнёры вступили в войну.' : undefined;
+      ? 'One of the ports was lost.'
+      : diplomaticStatus(state.diplomacy, contract.faction, contract.partnerId) === 'war' ? 'The trade partners went to war.' : undefined;
     if (!reason) continue;
     contract.status = 'terminated';
     contract.reason = reason;
@@ -241,18 +241,18 @@ function deliveryProblem(state: RealmState, contract: RealmTradeContract, gold: 
   const foreign = state.cities.find(({ id }) => id === partnerPortId)!;
   for (const port of [local, foreign]) {
     const blockade = portTradeBlockade(state, port.id);
-    if (blockade?.closed || (!blockade && state.blockades.some(({ portId }) => portId === port.id))) return 'Один из портов блокирован.';
-    if (port.siegeArmyId && !blockade) return 'Один из портовых городов осаждён.';
+    if (blockade?.closed || (!blockade && state.blockades.some(({ portId }) => portId === port.id))) return 'One of the ports is blockaded.';
+    if (port.siegeArmyId && !blockade) return 'One of the port cities is under siege.';
   }
-  if (diplomaticStatus(state.diplomacy, faction, partnerId) !== 'peace') return 'Поставка ожидает заключения мира.';
+  if (diplomaticStatus(state.diplomacy, faction, partnerId) !== 'peace') return 'Delivery awaits a peace agreement.';
   const voyage = realmTradeHarborPair(state, faction, partnerId, false, cityId, (id) => id === partnerPortId);
-  if (!voyage) return 'Торговый рейс между портами закрыт.';
-  if (voyage.market === 'overseas' && !hasTreaty(state.diplomacy, faction, partnerId, 'trade', state.round)) return 'Требуется торговый договор.';
+  if (!voyage) return 'The trade voyage between the ports is closed.';
+  if (voyage.market === 'overseas' && !hasTreaty(state.diplomacy, faction, partnerId, 'trade', state.round)) return 'A trade treaty is required.';
   const partner = state.factions.find(({ id }) => id === partnerId)!;
   const home = state.factions.find(({ id }) => id === faction)!;
   const seller = direction === 'buy' ? partner : home;
-  if (provinceStock(seller)[commodity] < amount) return 'У поставщика мало товара.';
-  if ((direction === 'buy' ? gold : partner.gold) < payment + shipping) return 'Покупателю не хватает золота.';
+  if (provinceStock(seller)[commodity] < amount) return 'The supplier lacks stock.';
+  if ((direction === 'buy' ? gold : partner.gold) < payment + shipping) return 'The buyer lacks gold.';
 }
 
 export function advanceRealmTradeContracts(state: RealmState, faction: number) {
@@ -278,11 +278,11 @@ export function advanceRealmTradeContracts(state: RealmState, faction: number) {
 }
 
 export function realmTradeContractText(contract: RealmTradeContract) {
-  const goods = `${commodityNames[contract.commodity]} · ${contract.amount} ед. · поставка ${contract.delivered} из ${contract.deliveries}`;
+  const goods = `${commodityNames[contract.commodity]} · ${contract.amount} units · Delivery ${contract.delivered} of ${contract.deliveries}`;
   return contract.reason ? `${goods}. ${contract.reason}` : goods;
 }
 
 export function commodityOrderText(order: CommodityOrder, city?: Pick<RealmCity, 'id' | 'development'>) {
   const amount = city ? cityCommodityPackage(city) : commodityPackage;
-  return `${commodityNames[order.commodity]} · ${order.direction === 'buy' ? 'покупка' : 'продажа'} ${amount} ед.`;
+  return `${commodityNames[order.commodity]} · ${order.direction === 'buy' ? 'bought' : 'sold'} ${amount} units`;
 }

@@ -31,9 +31,9 @@ function fixture(mode: 'field' | 'assault' = 'field') {
     id: 'regional-reinforcements', kind: mode === 'field' ? 'field' : 'assault', size: [160, 120],
     units: [...specs(attacker, 'attacker'), ...specs(defender, 'defender')],
     reinforcements: [
-      { armyId: support.id, name: 'Подкрепление', side: 'attacker', arrivalTick: 30, units: specs(support, 'attacker') },
-      { armyId: late.id, name: 'Опоздавшие', side: 'attacker', arrivalTick: 600, units: specs(late, 'attacker') },
-      { armyId: counter.id, name: 'Резерв защитника', side: 'defender', arrivalTick: 50, units: specs(counter, 'defender') },
+      { armyId: support.id, name: 'Reinforcement', side: 'attacker', arrivalTick: 30, units: specs(support, 'attacker') },
+      { armyId: late.id, name: 'Late arrivals', side: 'attacker', arrivalTick: 600, units: specs(late, 'attacker') },
+      { armyId: counter.id, name: 'Defender reserve', side: 'defender', arrivalTick: 50, units: specs(counter, 'defender') },
     ],
     approach: [1, 0],
     ...(mode === 'assault' ? { gate: { position: [75, 65], courtyard: [82, 65], strength: 10 } } : {}),
@@ -85,10 +85,20 @@ it('applies only the losses and movement of deployed support, with a coherent re
   expect(result.state.report?.promotions).toContainEqual({
     unitId: supportingUnit.id, faction: 1, kind: supportingUnit.kind, battles: 3, previousRank: 'experienced', rank: 'veteran',
   });
+  const report = result.state.log.filter(({ type }) => type === 'battle').at(-1)?.battleReport;
+  expect(report).toMatchObject({ kind: 'land', id: pending.id, attacker: 1, defender: 4, winner: 'attacker', point: pending.point });
+  const supportRow = report?.units.find(({ id }) => id === supportingUnit.id);
+  expect(supportRow).toMatchObject({ faction: 1, side: 'attacker', wave: 'Reinforcement', remaining: 42 });
+  expect(supportRow?.kills).toBeUndefined();
+  expect(report?.units.some(({ id }) => id === late.units[0].id || id === support.units[1].id)).toBe(false);
   const reloaded = JSON.parse(JSON.stringify(result.state)) as typeof result.state;
   const repeated = actRealm(reloaded, { type: 'apply-land-battle', battle });
   expect(repeated.state.armies).toEqual(result.state.armies);
   expect(repeated.state.report).toEqual(result.state.report);
+  const dismissed = actRealm(repeated.state, { type: 'dismiss-report' });
+  expect(dismissed.error).toBeUndefined();
+  expect(dismissed.state.report).toBeNull();
+  expect(dismissed.state.log.filter(({ battleReport }) => battleReport?.id === pending.id).map(({ battleReport }) => battleReport)).toEqual([report]);
 });
 
 it('lets the surviving supporting army occupy a city after the original attackers fall', () => {
@@ -146,6 +156,10 @@ it('awards the auto-resolved roster and skips a withdrawal before the first tick
   const survivors = settled.state.armies.find(({ id }) => id === winningArmy)!.units;
   expect(survivors.length).toBeGreaterThan(0);
   expect(survivors.every(({ id, battles }) => battles === 1 && automatic.result!.units[id] > 0)).toBe(true);
+  const saved = settled.state.log.filter(({ type }) => type === 'battle').at(-1)?.battleReport;
+  expect(saved?.units.length).toBe(spec.units.length);
+  expect(saved?.units.every(unit => unit.kills === automatic.result?.unitStats?.[unit.id]?.kills
+    && unit.lost === automatic.result?.unitStats?.[unit.id]?.losses)).toBe(true);
 
   const withdrew = createBattle(spec);
   withdrawBattleSide(withdrew, 'attacker');

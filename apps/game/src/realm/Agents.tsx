@@ -14,18 +14,18 @@ import "./agent-intel.css";
 
 const kinds: RealmAgentKind[] = ["ninja", "monk", "lawyer"];
 const descriptions: Record<RealmAgentKind, string> = {
-  ninja: "Создаёт сети, устраивает диверсии и допрашивает дипломатов по разведданным.",
-  monk: "Укрепляет верность городов, обращает чужих агентов и убеждает дипломатов говорить.",
-  lawyer: "Арестовывает чужих агентов, подкупает города, армии и дипломатов.",
+  ninja: "Builds networks, sabotages and interrogates diplomats using intelligence.",
+  monk: "Strengthens city loyalty, converts agents and persuades diplomats to talk.",
+  lawyer: "Arrests agents and bribes cities, armies and diplomats.",
 };
 const missions = Object.keys(REALM_AGENT_MISSIONS) as RealmAgentMission[];
 const skills = Object.keys(REALM_AGENT_SKILLS) as RealmAgentSkill[];
 const counterMissions: readonly RealmAgentMission[] = kinds.map(realmAgentCounterMission);
 export const agentSigns: Record<RealmAgentKind, string> = { ninja: "◇", monk: "✧", lawyer: "§" };
 export const agentSupport: Record<RealmAgentKind, string> = {
-  ninja: "+10 ОП армии в начале хода",
-  monk: "+6 к боевому духу отрядов",
-  lawyer: "Снижает риск вражеской диверсии",
+  ninja: "+10 army movement at turn start",
+  monk: "+6 unit morale",
+  lawyer: "Reduces enemy sabotage risk",
 };
 
 type Target = { id: string; label: string; point: Point; group: "city" | "army" | "agent" | "diplomat" };
@@ -35,11 +35,11 @@ type MissionQuote = ReturnType<typeof realmAgentMissionQuote>;
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const roundMovement = (movement: number) => Math.floor(movement * 10) / 10;
 const operationOutcomes: Record<DiplomaticResult["outcome"], string> = {
-  full: "Получены полные сведения",
-  partial: "Получены частичные сведения",
-  escape: "Агент скрылся",
-  death: "Агент погиб",
-  failed: "Сведения не получены",
+  full: "Full intelligence acquired",
+  partial: "Partial intelligence acquired",
+  escape: "Agent escaped",
+  death: "Agent died",
+  failed: "No intelligence acquired",
 };
 const leadParties = ({ parties }: Pick<DiplomaticLead, "parties">) => parties.map(factionName).join(" · ");
 
@@ -52,9 +52,9 @@ function LeadParties({ parties }: Pick<DiplomaticLead, "parties">) {
 function OperationReport({ result }: { result: DiplomaticResult }) {
   const found = result.outcome === "full" || result.outcome === "partial";
   return <article className="agent-intel-report" data-outcome={result.outcome}>
-    <div><strong>{operationOutcomes[result.outcome]}</strong><small>Раунд {result.round} · {provinceName(result.cityId)}</small></div>
+    <div><strong>{operationOutcomes[result.outcome]}</strong><small>Round {result.round} · {provinceName(result.cityId)}</small></div>
     <p>{leadParties(result)} · {REALM_AGENT_MISSIONS[result.mission].name}</p>
-    {found && <small>Откройте «Отношения», чтобы изучить добытые сведения.</small>}
+    {found && <small>Open Relations to review the intelligence.</small>}
   </article>;
 }
 
@@ -66,32 +66,32 @@ function DiplomaticIntelligence({ realm, leads, results, onChoose }: {
 }) {
   const networks = (realm.agentNetworks ?? []).filter(({ faction, kind, throughRound }) =>
     faction === realm.player && kind === "network" && throughRound >= realm.round);
-  return <section className="agent-intelligence" aria-label="Дипломатическая разведка">
+  return <section className="agent-intelligence" aria-label={"Diplomatic intelligence"}>
     <header>
-      <h3>Следы переговоров</h3>
-      <p>Агентурная сеть замечает встречи в городе. Чтобы узнать содержание переговоров, отправьте агента к дипломату.</p>
+      <h3>Negotiation leads</h3>
+      <p>Your network detects meetings in the city. Send an agent to a diplomat to learn the terms.</p>
     </header>
     {leads.length ? <ul className="agent-intel-list">
       {leads.map((lead) => <li className="agent-intel-lead" key={lead.id}>
-        <div className="agent-intel-site"><strong>{provinceName(lead.cityId)}</strong><small>Зацепка до раунда {lead.throughRound} включительно</small></div>
+        <div className="agent-intel-site"><strong>{provinceName(lead.cityId)}</strong><small>{`Lead valid through round ${lead.throughRound}`}</small></div>
         <LeadParties parties={lead.parties} />
         <div className="agent-intel-choose">
-          <small>Замечено в раунде {lead.observedRound}</small>
-          <Button aria-label={`Выбрать агента · ${leadParties(lead)} · ${provinceName(lead.cityId)}`} onClick={() => onChoose(lead.id)}>
-            Выбрать агента <Icon name="arrow" />
+          <small>{`Observed in round ${lead.observedRound}`}</small>
+          <Button aria-label={`Select agent · ${leadParties(lead)} · ${provinceName(lead.cityId)}`} onClick={() => onChoose(lead.id)}>
+            Select agent <Icon name="arrow" />
           </Button>
         </div>
       </li>)}
-    </ul> : <p className="agent-intel-empty">{networks.length ? "Пока сети не обнаружили переговоров." : "Зацепок пока нет. Создайте сеть ниндзя в чужом городе."}</p>}
-    {results.length > 0 && <section className="agent-intel-reports" aria-label="Донесения агентов">
-      <h3>Донесения агентов</h3>
+    </ul> : <p className="agent-intel-empty">{networks.length ? "Networks have found no negotiations yet." : "No leads yet. Establish a ninja network in a foreign city."}</p>}
+    {results.length > 0 && <section className="agent-intel-reports" aria-label={"Agent reports"}>
+      <h3>Agent reports</h3>
       {results.map((result) => <OperationReport key={result.id} result={result} />)}
     </section>}
     {networks.length > 0 && <details className="agent-intel-networks">
-      <summary>Действующие сети · {networks.length}</summary>
+      <summary>Active networks · {networks.length}</summary>
       <ul className="agent-intel-list">
         {networks.map(({ agentId, cityId, throughRound }) => <li key={`${agentId}/${cityId}`}>
-          <strong>{provinceName(cityId)}</strong><span>До конца раунда {throughRound}</span>
+          <strong>{provinceName(cityId)}</strong><span>Until round end {throughRound}</span>
         </li>)}
       </ul>
     </details>}
@@ -101,35 +101,35 @@ function DiplomaticIntelligence({ realm, leads, results, onChoose }: {
 function DiplomaticForecast({ quote }: { quote: MissionQuote }) {
   if (quote.chance === undefined) return null;
   const outcomes = [
-    ["Полные сведения", quote.fullChance],
-    ["Частичные сведения", quote.fullChance === undefined ? undefined : quote.chance - quote.fullChance],
-    ["Ниндзя раскроют, он уйдёт", quote.escapeChance],
-    ["Ниндзя погибнет", quote.deathChance],
-    ["Сведения не получены", 100 - quote.chance - (quote.escapeChance ?? 0) - (quote.deathChance ?? 0)],
+    ["Full intelligence", quote.fullChance],
+    ["Partial intelligence", quote.fullChance === undefined ? undefined : quote.chance - quote.fullChance],
+    ["Ninja exposed but escapes", quote.escapeChance],
+    ["Ninja dies", quote.deathChance],
+    ["No intelligence acquired", 100 - quote.chance - (quote.escapeChance ?? 0) - (quote.deathChance ?? 0)],
   ] as const;
-  return <section className="agent-intel-forecast" aria-label="Прогноз операции">
-    <div><h3>Шанс получить сведения</h3><strong>{quote.chance}%</strong></div>
+  return <section className="agent-intel-forecast" aria-label={"Operation forecast"}>
+    <div><h3>Chance to obtain intelligence</h3><strong>{quote.chance}%</strong></div>
     <dl>{outcomes.map(([label, chance]) => typeof chance === "number" && chance > 0 && <div key={label}>
       <dt>{label}</dt><dd>{chance}%</dd>
     </div>)}</dl>
     {quote.factors && quote.factors.length > 0 && <details className="agent-intel-factors">
-      <summary>Что влияет на шанс</summary>
+      <summary>Chance modifiers</summary>
       <dl>{quote.factors.map(({ label, value }) => <div key={label}>
-        <dt>{label}</dt><dd data-effect={Math.sign(value)}>{value > 0 ? `+${value}` : value} п. п.</dd>
+        <dt>{label}</dt><dd data-effect={Math.sign(value)}>{`${value > 0 ? `+${value}` : value} pp`}</dd>
       </div>)}</dl>
     </details>}
   </section>;
 }
 
 function armyName(realm: RealmState, armyId: string) {
-  return heroForGroup(realm.heroes, armyId)?.name ?? "Армия";
+  return heroForGroup(realm.heroes, armyId)?.name ?? "Army";
 }
 
 export function agentStatus(agent: RealmAgent, realm: RealmState) {
-  if (agent.transit) return `В море · ${provinceName(agent.transit.toPortId)} · ходов ${agent.transit.remainingTurns}`;
-  if (agent.detainedBy !== undefined) return `Под арестом · ${factionName(agent.detainedBy)}`;
-  if (agent.armyId) return `При армии · ${armyName(realm, agent.armyId)} · уровень ${realmAgentRank(agent)}`;
-  return `Уровень ${realmAgentRank(agent)} · ${roundMovement(agent.movement)} ОП`;
+  if (agent.transit) return `At sea · ${provinceName(agent.transit.toPortId)} · ${agent.transit.remainingTurns} turns`;
+  if (agent.detainedBy !== undefined) return `Under arrest · ${factionName(agent.detainedBy)}`;
+  if (agent.armyId) return `With army · ${armyName(realm, agent.armyId)} · level ${realmAgentRank(agent)}`;
+  return `Level ${realmAgentRank(agent)} · ${roundMovement(agent.movement)} MP`;
 }
 
 function independent(agent: RealmAgent) {
@@ -144,10 +144,10 @@ function agentTargets(realm: RealmState, viewer: number): Target[] {
       label: `${entry.name} · ${intelOwnerName(intel[entry.id])}` })),
     ...realm.armies.filter((group) => realmArmyOnLand(group) && (group.faction === viewer || observed.has(group.id)))
       .map((group): Target => ({ id: group.id, point: group.position, group: "army",
-        label: `${heroForGroup(realm.heroes, group.id)?.name ?? "Армия"} · ${factionName(group.faction)}` })),
+        label: `${heroForGroup(realm.heroes, group.id)?.name ?? "Army"} · ${factionName(group.faction)}` })),
     ...realmAgentList(realm, viewer).filter((other) => other.faction !== viewer && !other.transit && other.detainedBy === undefined)
       .map((other): Target => ({ id: other.id, point: other.position, group: "agent",
-        label: `${REALM_AGENT_RULES[other.kind].name} · ${factionName(other.faction)}${other.armyId ? " · при армии" : ""}` })),
+        label: `${REALM_AGENT_RULES[other.kind].name} · ${factionName(other.faction)}${other.armyId ? " · attached to army" : ""}` })),
   ];
 }
 
@@ -190,67 +190,67 @@ function AgentMissions({ realm, agent, session, startTarget, startLeadId, leads,
     && entry.kind === "network" && entry.throughRound >= realm.round);
   return <section className="agent-pane">
     <div className="agent-fields">
-      <label>Миссия<select aria-label="Миссия" value={mission} onChange={(event) => {
+      <label>Mission<select aria-label={"Mission"} value={mission} onChange={(event) => {
         const next = event.target.value as RealmAgentMission;
         setMission(next);
         setTargetId(next === diplomaticMission ? startLeadId : startTarget);
       }}>
         {choices.map((kind) => <option key={kind} value={kind}>{REALM_AGENT_MISSIONS[kind].name}</option>)}
       </select></label>
-      {candidates.length > 0 && <label>Цель<select aria-label="Цель" value={target?.id ?? ""} onChange={(event) => setTargetId(event.target.value)}>
-        {!target && <option value="" disabled>Выберите цель</option>}
+      {candidates.length > 0 && <label>Target<select aria-label={"Target"} value={target?.id ?? ""} onChange={(event) => setTargetId(event.target.value)}>
+        {!target && <option value="" disabled>Select target</option>}
         {candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
       </select></label>}
     </div>
-    {!target ? <p className="city-intel-note">{diplomatic ? (candidates.length ? "Выберите другую зацепку." : "Действующих зацепок нет.")
-      : "Поблизости нет известных целей."}</p> : quote && <>
-      <p>{quote.gold} золота · {quote.movement} ОП{quote.loyalty !== undefined && ` · Лояльность ${quote.loyalty}`}
-        {quote.threshold !== undefined && `, предел для подкупа ${quote.threshold}`}</p>
+    {!target ? <p className="city-intel-note">{diplomatic ? (candidates.length ? "Select another lead." : "No active leads.")
+      : "No known targets nearby."}</p> : quote && <>
+      <p>{`${quote.gold} gold`} · {`${quote.movement} MP`}{quote.loyalty !== undefined && ` · Loyalty ${quote.loyalty}`}
+        {quote.threshold !== undefined && `, bribery threshold ${quote.threshold}`}</p>
       {diplomatic ? <DiplomaticForecast quote={quote} /> : quote.chance !== undefined &&
-        <p className="agent-mission-chance">Шанс успеха <strong>{quote.chance}%</strong></p>}
+        <p className="agent-mission-chance">Success chance <strong>{quote.chance}%</strong></p>}
       {quote.error && <p className="city-intel-note">{quote.error}</p>}
       <div className="realm-segments">
-        <Button disabled={!canRoute} onClick={() => onRoute(agent, target)}>К цели</Button>
+        <Button disabled={!canRoute} onClick={() => onRoute(agent, target)}>To target</Button>
         <Button primary disabled={Boolean(quote.error)} onClick={() => {
           session.send({ type: "agent-mission", agentId: agent.id, mission, targetId: target.id }, (next) => {
             if (diplomatic) {
               const report = realmDiplomaticOperationResults(next, agent.faction).find(({ agentId, leadId }) => agentId === agent.id && leadId === target.id);
-              session.message(report ? `${operationOutcomes[report.outcome]}.` : "Итог операции записан в журнал.");
+              session.message(report ? `${operationOutcomes[report.outcome]}.` : "Operation result logged.");
               return;
             }
             const lastSequence = realm.log.at(-1)?.sequence ?? 0;
             const outcome = realmVisibleLog(next, agent.faction).reverse().find(({ sequence, faction }) => sequence > lastSequence && faction === agent.faction);
             if (quote.chance !== undefined || counterMissions.includes(mission) || mission === "sabotage-army") {
-              session.message(outcome?.text ?? "Итог операции записан в журнал.");
+              session.message(outcome?.text ?? "Operation result logged.");
               return;
             }
-            session.message(mission === "network" ? "Агентурная сеть создана."
-              : mission === "scout" ? "Сведения о городе получены." : "Миссия выполнена.");
+            session.message(mission === "network" ? "Network established."
+              : mission === "scout" ? "City intelligence acquired." : "Mission completed.");
           });
-        }}>Выполнить</Button>
+        }}>Execute</Button>
       </div>
     </>}
     {diplomatic && result && <OperationReport result={result} />}
     {networks.map(({ cityId, throughRound }) => <p key={cityId} className="city-intel-note">
-      {provinceName(cityId)} · сеть действует до конца раунда {throughRound}
+      {provinceName(cityId)}{` · network lasts through round ${throughRound}`}
     </p>)}
   </section>;
 }
 
 function AgentSkills({ realm, agent, session }: { realm: RealmState; agent: RealmAgent; session: RealmSession }) {
   const progress = realmAgentProgress(agent);
-  return <section className="agent-pane" aria-label="Навыки агента">
+  return <section className="agent-pane" aria-label={"Agent skills"}>
     <div className="agent-progress">
-      <p>Уровень {progress.rank} · Опыт {progress.experience}{progress.nextExperience !== null && ` из ${progress.nextExperience}`}</p>
-      <strong>Очков навыков {progress.available}</strong>
+      <p>Level {progress.rank} · Experience {progress.experience}{progress.nextExperience !== null && `  of ${progress.nextExperience}`}</p>
+      <strong>Skill points {progress.available}</strong>
     </div>
     <div className="force-picker agent-skill-list">
       {skills.map((skill) => {
         const { name, description, maxLevel } = REALM_AGENT_SKILLS[skill];
         const level = progress.skills[skill];
         return <Button key={skill} disabled={Boolean(realmAgentSkillQuote(realm, agent.id, skill).error)}
-          aria-label={`Развить навык «${name}» · уровень ${level} из ${maxLevel}`}
-          onClick={() => session.send({ type: "learn-agent-skill", agentId: agent.id, skill }, () => session.message(`Навык «${name}» развит.`))}>
+          aria-label={`Improve ${name} · level ${level} of ${maxLevel}`}
+          onClick={() => session.send({ type: "learn-agent-skill", agentId: agent.id, skill }, () => session.message(`${name} skill improved.`))}>
           <span><b>{name}</b><small>{description}</small></span><strong>{level}/{maxLevel}</strong>
         </Button>;
       })}
@@ -267,8 +267,8 @@ function AgentAttachment({ realm, agent, session, startArmy }: {
     return <section className="agent-pane agent-support">
       <p>{agentSupport[agent.kind]}</p>
       <Button disabled={Boolean(error)} onClick={() => {
-        if (session.send({ type: "detach-agent", agentId: agent.id })) session.message("Агент отделён. Маршрут доступен со следующего хода.");
-      }}>Отделить от армии</Button>
+        if (session.send({ type: "detach-agent", agentId: agent.id })) session.message("Agent detached. Route available next turn.");
+      }}>Detach from army</Button>
       {error && <p className="city-intel-note">{error}</p>}
     </section>;
   }
@@ -280,14 +280,14 @@ function AgentAttachment({ realm, agent, session, startArmy }: {
   return <section className="agent-pane agent-support">
     <p>{agentSupport[agent.kind]}</p>
     {choice ? <>
-      <label>Армия<select value={choice.army.id} onChange={(event) => setPickedArmy(event.target.value)}>
+      <label>Army<select value={choice.army.id} onChange={(event) => setPickedArmy(event.target.value)}>
         {armies.map(({ army }) => <option key={army.id} value={army.id}>{armyName(realm, army.id)}</option>)}
       </select></label>
       {choice.error && <p className="city-intel-note">{choice.error}</p>}
       <Button primary disabled={Boolean(choice.error)} onClick={() => {
-        if (session.send({ type: "attach-agent", agentId: agent.id, armyId: choice.army.id })) session.message("Агент в составе армии.");
-      }}>Прикрепить к армии</Button>
-    </> : <p className="city-intel-note">Нет своих армий на суше.</p>}
+        if (session.send({ type: "attach-agent", agentId: agent.id, armyId: choice.army.id })) session.message("Agent attached to army.");
+      }}>Attach to army</Button>
+    </> : <p className="city-intel-note">No friendly land armies.</p>}
   </section>;
 }
 
@@ -299,22 +299,22 @@ function AgentVoyages({ realm, agent, session }: { realm: RealmState; agent: Rea
     ?? [...ports].sort((a, b) => distance(agent.position, a.gate) - distance(agent.position, b.gate))[0];
   const destinations = ports.filter(({ id }) => id !== source?.id);
   const target = destinations.find(({ id }) => id === toId) ?? destinations[0];
-  if (!source || !target) return <p>Для рейса нужны два порта.</p>;
+  if (!source || !target) return <p>A voyage requires two ports.</p>;
   const quote = realmAgentVoyageQuote(realm, agent.id, source.id, target.id);
   return <section className="agent-pane">
     <div className="agent-fields">
-      <label>Отправление<select value={source.id} onChange={(event) => setFrom(event.target.value)}>
+      <label>Departure<select value={source.id} onChange={(event) => setFrom(event.target.value)}>
         {ports.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-      <label>Назначение<select value={target.id} onChange={(event) => setTo(event.target.value)}>
+      <label>Destination<select value={target.id} onChange={(event) => setTo(event.target.value)}>
         {destinations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
       </select></label>
     </div>
     {quote.error ? <p className="city-intel-note">{quote.error}</p>
-      : <p>{quote.gold} золота{quote.turns !== undefined && ` · Ходов в пути ${quote.turns}`}</p>}
+      : <p>{quote.gold} gold{quote.turns !== undefined && `  · Travel time ${quote.turns} turns`}</p>}
     <Button primary disabled={Boolean(quote.error)} onClick={() => session.send({
       type: "agent-voyage", agentId: agent.id, fromPortId: source.id, toPortId: target.id,
-    })}>Заказать рейс</Button>
+    })}>Book voyage</Button>
   </section>;
 }
 
@@ -323,9 +323,9 @@ function AgentRecruitment({ realm, session }: { realm: RealmState; session: Real
   const capital = atlas.factions.find(({ id }) => id === realm.player)?.capital;
   const [cityId, setCityId] = useState(capital ?? "");
   const city = cities.find(({ id }) => id === cityId) ?? cities[0];
-  if (!city) return <p>Для найма нужно владение.</p>;
+  if (!city) return <p>Recruitment requires a territory.</p>;
   return <section className="agent-pane">
-    <label>Город найма<select value={city.id} onChange={(event) => setCityId(event.target.value)}>
+    <label>Recruitment city<select value={city.id} onChange={(event) => setCityId(event.target.value)}>
       {cities.map(({ id }) => <option key={id} value={id}>{provinceName(id)}</option>)}
     </select></label>
     <div className="force-picker">
@@ -333,7 +333,7 @@ function AgentRecruitment({ realm, session }: { realm: RealmState; session: Real
         const quote = realmAgentRecruitQuote(realm, city.id, kind);
         return <Button key={kind} disabled={Boolean(quote.error)} onClick={() => session.send({ type: "recruit-agent", cityId: city.id, kind })}>
           <span className="agent-sign" aria-hidden="true">{agentSigns[kind]}</span>
-          <span><b>{REALM_AGENT_RULES[kind].name} · {quote.gold} золота</b><small>{descriptions[kind]}</small>
+          <span><b>{REALM_AGENT_RULES[kind].name} · {quote.gold} gold</b><small>{descriptions[kind]}</small>
             {quote.error && <small>{quote.error}</small>}</span>
         </Button>;
       })}
@@ -369,8 +369,8 @@ export function AgentsPanel({ realm, session, close, startAgent, startTarget, st
   const [tab, setTab] = useState<"agents" | "intel" | "hire" | "voyage" | "support" | "skills">(startArmy ? "support" : "agents");
   const selected = agents.find(({ id }) => id === agentId);
   const operationReport = results.find((result) => result.agentId === agentId && (!leadId || result.leadId === leadId));
-  const heading = tab === "hire" ? "Найм агентов" : tab === "intel" ? "Дипломатическая разведка"
-    : selected ? REALM_AGENT_RULES[selected.kind].name : lead ? "Агент для операции" : "Агентура";
+  const heading = tab === "hire" ? "Recruit agents" : tab === "intel" ? "Diplomatic intelligence"
+    : selected ? REALM_AGENT_RULES[selected.kind].name : lead ? "Operation agent" : "Intelligence";
   const available = selected && !selected.transit && selected.detainedBy === undefined;
   const points = selected ? realmAgentProgress(selected).available : 0;
   const orders = realm.turn === realm.player && realm.phase === "orders";
@@ -381,16 +381,16 @@ export function AgentsPanel({ realm, session, close, startAgent, startTarget, st
   }).sort((a, b) => Number(Boolean(a.quote.error)) - Number(Boolean(b.quote.error))
     || (b.quote.chance ?? 0) - (a.quote.chance ?? 0)) : [];
   return <Dialog title={heading} onClose={close} compact>
-    <nav className="realm-segments agent-main-tabs" aria-label="Разделы агентуры">
+    <nav className="realm-segments agent-main-tabs" aria-label={"Intelligence sections"}>
       <Button aria-pressed={tab !== "hire" && tab !== "intel"} onClick={() => {
         select(undefined);
         setLeadId(undefined);
         setTab(startArmy ? "support" : "agents");
-      }}>Агенты</Button>
+      }}>Agents</Button>
       <Button aria-pressed={tab === "intel"} onClick={() => setTab("intel")}>
-        Сведения{leads.length > 0 && <span className="agent-intel-badge">{leads.length}</span>}
+        Intelligence{leads.length > 0 && <span className="agent-intel-badge">{leads.length}</span>}
       </Button>
-      <Button aria-pressed={tab === "hire"} onClick={() => setTab("hire")}>Найм</Button>
+      <Button aria-pressed={tab === "hire"} onClick={() => setTab("hire")}>Recruitment</Button>
     </nav>
     {tab === "intel" ? <DiplomaticIntelligence realm={realm} leads={leads} results={results} onChoose={(id) => {
       setLeadId(id);
@@ -400,16 +400,16 @@ export function AgentsPanel({ realm, session, close, startAgent, startTarget, st
       {tab !== "skills" && <p>{agentStatus(selected, realm)}</p>}
       <div className="realm-segments agent-actions">
         {available && !selected.armyId && <>
-          <Button disabled={!canAct} onClick={() => onRoute(selected)}><Icon name="map" /> Маршрут</Button>
+          <Button disabled={!canAct} onClick={() => onRoute(selected)}><Icon name="map" /> Route</Button>
           <Button disabled={!canAct} aria-pressed={tab === "voyage"} onClick={() => setTab(tab === "voyage" ? "agents" : "voyage")}>
-            <Icon name="flag" /> Морской рейс
+            <Icon name="flag" /> Sea voyage
           </Button>
           <Button aria-pressed={tab === "support"} onClick={() => setTab(tab === "support" ? "agents" : "support")}>
-            <Icon name="guard" /> Служба в армии
+            <Icon name="guard" /> Army service
           </Button>
         </>}
         <Button aria-pressed={tab === "skills"} onClick={() => setTab(tab === "skills" ? "agents" : "skills")}>
-          Навыки{points > 0 && ` · ${points}`}
+          Skills{points > 0 && ` · ${points}`}
         </Button>
       </div>
       {tab === "skills" && <AgentSkills realm={realm} agent={selected} session={session} />}
@@ -420,21 +420,21 @@ export function AgentsPanel({ realm, session, close, startAgent, startTarget, st
         startTarget={startTarget} startLeadId={leadId} leads={leads} result={operationReport}
         againstAgent={Boolean(targetAgent)} canRoute={canAct} session={session} onRoute={onRoute} />
         : operationReport && <OperationReport result={operationReport} />)}
-    </> : lead ? <section className="agent-intelligence" aria-label="Выбор агента для переговоров">
-      <div className="agent-intel-site"><strong>{provinceName(lead.cityId)}</strong><small>Зацепка до раунда {lead.throughRound} включительно</small></div>
+    </> : lead ? <section className="agent-intelligence" aria-label={"Select diplomatic agent"}>
+      <div className="agent-intel-site"><strong>{provinceName(lead.cityId)}</strong><small>{`Lead valid through round ${lead.throughRound}`}</small></div>
       <LeadParties parties={lead.parties} />
       {candidates.length ? <div className="force-picker agent-intel-agents">
         {candidates.map(({ agent, mission, quote }) => <Button key={agent.id} onClick={() => select(agent.id)}>
           <span className="agent-sign" aria-hidden="true">{agentSigns[agent.kind]}</span>
           <span><b>{REALM_AGENT_RULES[agent.kind].name} · {REALM_AGENT_MISSIONS[mission].name}</b>
-            <small>{agentStatus(agent, realm)}{quote.error ? ` · ${quote.error}` : quote.chance === undefined ? "" : ` · Шанс ${quote.chance}%`}</small></span>
+            <small>{agentStatus(agent, realm)}{quote.error ? ` · ${quote.error}` : quote.chance === undefined ? "" : `  · Chance ${quote.chance}%`}</small></span>
           <Icon name="arrow" />
         </Button>)}
-      </div> : <p className="agent-intel-empty">Для операции нужен агент вне армии, рейса или ареста.</p>}
+      </div> : <p className="agent-intel-empty">Operation requires an agent not attached, sailing or detained.</p>}
     </section> : <div className="force-picker">
       {operationReport && <OperationReport result={operationReport} />}
-      {targetAgent && <p className="city-intel-note">Цель · {REALM_AGENT_RULES[targetAgent.kind].name} · {factionName(targetAgent.faction)}</p>}
-      {!agents.length && <p>Наймите агента, чтобы разведать чужие владения.</p>}
+      {targetAgent && <p className="city-intel-note">Target · {REALM_AGENT_RULES[targetAgent.kind].name} · {factionName(targetAgent.faction)}</p>}
+      {!agents.length && <p>Recruit an agent to scout foreign lands.</p>}
       {agents.map((agent) => <Button key={agent.id} onClick={() => select(agent.id)}>
         <span className="agent-sign" aria-hidden="true">{agentSigns[agent.kind]}</span>
         <span><b>{REALM_AGENT_RULES[agent.kind].name}</b><small>{agentStatus(agent, realm)}</small></span><Icon name="arrow" />

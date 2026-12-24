@@ -168,7 +168,7 @@ it.each(['ninja', 'lawyer', 'monk'] as const)('handles the %s counter-agent acti
   expect(side(replay, 1).gold).toBe(side(state, 1).gold - quote.gold);
   expect(side(failure!, 1).gold).toBe(side(state, 1).gold - quote.gold);
   for (const outcome of [replay, failure!]) {
-    expect(outcome.log.at(-1)).toMatchObject({ visibleTo: [1, 2], details: expect.stringMatching(/ниндзя.*Карпы/) });
+    expect(outcome.log.at(-1)).toMatchObject({ visibleTo: [1, 2], details: expect.stringMatching(/ninja.*Carps/i) });
   }
   expect(failure!.agents!.find(({ id }) => id === actor.id)?.exposedTo?.[2]).toBeGreaterThanOrEqual(state.round);
   expect(failure!.agents!.find(({ id }) => id === target.id)?.armyId).toBe(army.id);
@@ -248,7 +248,7 @@ it('requires low loyalty and fresh intel, prevents buying the Palace, and transf
   expect(realmCityLoyalty(town(state, cityId))).toBe(14);
 
   service(state, 'lawyer').position = province(imperialCapitalId).gate;
-  expect(realmAgentMissionQuote(state, lawyerId, 'bribe-city', imperialCapitalId).error).toMatch(/Двор/);
+  expect(realmAgentMissionQuote(state, lawyerId, 'bribe-city', imperialCapitalId).error).toMatch(/Court/i);
   service(state, 'lawyer').position = province(cityId).gate;
 
   const price = realmAgentMissionQuote(state, lawyerId, 'bribe-city', cityId).gold;
@@ -374,7 +374,7 @@ it('keeps hidden naval restrictions out of a voyage quote and rejects the actual
   expect(quote()).toEqual(unrestricted);
   const treasury = side(state, 1).gold;
   const blocked = actRealm(state, trip);
-  expect(blocked).toMatchObject({ error: 'Нет доступного сообщения между этими портами.' });
+  expect(blocked).toMatchObject({ error: 'No connection is available between these ports.' });
   expect(blocked.state).toBe(state);
   expect(side(blocked.state, 1).gold).toBe(treasury);
   expect(service(blocked.state, 'ninja').transit).toBeUndefined();
@@ -532,8 +532,8 @@ it('lets an escort lawyer reduce hostile sabotage without exposing protection in
     }
   }
   expect(successful).toBeDefined();
-  expect(blocked!.log.at(-1)?.text).toContain('сорвалась');
-  expect(successful!.log.at(-1)?.text).toContain('задержит');
+  expect(blocked!.log.at(-1)?.text).toContain('failed');
+  expect(successful!.log.at(-1)?.text).toContain('delay');
   expect(service(blocked!, 'ninja').movement).toBe(ninja.movement - 20);
   expect(side(blocked!, 1).gold).toBe(side(state, 1).gold - 25);
   expect(actRealm(blocked!, action).state).toBe(blocked);

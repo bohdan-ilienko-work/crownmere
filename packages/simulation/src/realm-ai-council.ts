@@ -1,16 +1,24 @@
-import { agreementAvailability, diplomaticStatus, evaluateAgreement, evaluateAllianceCall, getDiplomaticPair, hasActiveCompact,
-  relationship, treatyTerminationAvailability, vassalageAvailability, warAvailability } from './diplomacy';
-import type { Agreement, DiplomaticPair, DiplomacyPending, NegotiationTerm } from './diplomacy';
+import { FOREIGN_ACTIONS, agreementAvailability, diplomaticStatus, evaluateAgreement, evaluateAllianceCall, getDiplomaticPair, hasActiveCompact,
+  relationship, treatyTerminationAvailability, vassalageAvailability, vassalageBetween, warAvailability } from './diplomacy';
+import type { Agreement, DiplomaticPair, DiplomacyPending, ForeignAction, NegotiationTerm } from './diplomacy';
+import { considerIndependence, recentlyIndependent } from './realm-ai-independence';
+import { commodityPrices } from './realm-commerce';
+import { provinceCommodities, provinceSpecialty, type ProvinceCommodity } from './realm-development';
+import { aidPaymentScore, realmAidNeeds } from './realm-diplomatic-aid';
 import { realmRulerProfile } from './realm-dynasty';
 import type { RealmCityIntel } from './realm-intel';
 import { realmFaction } from './realm-land';
 import type { RealmAction, RealmState } from './realm-model';
-import { realmNegotiationFood, realmNegotiationPressure, scoreRealmNegotiation } from './realm-negotiation';
-import { realmAgreementForecast, realmIndependenceForecast, realmKnownCommonEnemy } from './realm-turn';
+import { realmForeignActionOptions, realmMilitaryAidOptions, realmNegotiationFood, realmNegotiationPressure,
+  scoreRealmForeignAction, scoreRealmNegotiation } from './realm-negotiation';
+import { realmAgreementForecast, realmKnownCommonEnemy } from './realm-turn';
 
 type CityIntel = Record<string, RealmCityIntel>;
-type CouncilAction = Extract<RealmAction, { type: 'negotiate' | 'terminate-treaty' | 'independence' | 'propose-vassalage' | 'war' }>;
+type CouncilAction = Extract<RealmAction, { type: 'negotiate' | 'terminate-treaty' | 'independence' | 'release-vassal' | 'propose-vassalage' | 'war' }>;
 interface CouncilChoice { action: CouncilAction; value: number; urgent: boolean }
+type Payment = Extract<NegotiationTerm, { kind: 'tribute' }>;
+type AidNeeds = ReturnType<typeof realmAidNeeds>;
+interface EconomicShortage { resource?: ProvinceCommodity; amount: number; priority: number }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -34,11 +42,68 @@ function evaluateWithdrawal(state: RealmState, actor: number, target: number, pa
   }
 }
 
+function economicShortages(state: RealmState, actor: number, needs: AidNeeds): EconomicShortage[] {
+  if (state.tutorial || state.round < 2) return [];
+  const expected = new Map<ProvinceCommodity | undefined, number>();
+  for (const compact of state.diplomacy.compacts ?? []) {
+    if (compact.status !== 'active') continue;
+    for (const installment of compact.tribute) {
+      const term = compact.terms[installment.index];
+      if (installment.remaining > 0 && term?.kind === 'tribute' && term.to === actor)
+        expected.set(term.resource, (expected.get(term.resource) ?? 0) + term.gold);
+    }
+  }
+  const shortages: EconomicShortage[] = [];
+  const goldGap = needs.goldGap - (expected.get(undefined) ?? 0);
+  if (goldGap >= 24) {
+    shortages.push({ amount: clamp(Math.ceil(goldGap / 2), 16, 48), priority: 12 + Math.min(19, goldGap * 0.26) });
+  }
+  for (const resource of provinceCommodities) {
+    const gap = needs.deficit[resource] - (expected.get(resource) ?? 0);
+    if (gap < (resource === 'food' ? 6 : 4)) continue;
+    const priority = resource === 'food' ? 24 + Math.min(10, gap * 0.45) : 11 + Math.min(15, gap * commodityPrices[resource] / 4);
+    shortages.push({ resource, amount: clamp(Math.ceil(gap), 4, resource === 'food' ? 14 : 10), priority });
+  }
+  return shortages.sort((a, b) => b.priority - a.priority);
+}
+
+function economicAidPackage(state: RealmState, actor: number, partner: number, shortage: EconomicShortage,
+  needs: AidNeeds, trust: number, commonEnemy: boolean): NegotiationTerm[] | undefined {
+  const { resource, amount } = shortage;
+  const request: Payment = { kind: 'tribute', from: partner, to: actor, gold: amount, turns: 1, ...(resource ? { resource } : {}) };
+  const treasury = realmFaction(state, actor)!;
+  const value = amount * (resource ? commodityPrices[resource] : 1);
+  const candidates: Payment[] = [];
+  const gold = Math.ceil(value * 0.85);
+  if (resource && treasury.gold - needs.goldReserve >= gold) candidates.push({ kind: 'tribute', from: actor, to: partner, gold, turns: 1 });
+  for (const supplied of provinceCommodities) {
+    if (supplied === resource) continue;
+    const quantity = Math.ceil(value * (resource ? 0.85 : 1.1) / commodityPrices[supplied]);
+    if (quantity <= Math.floor(needs.surplus[supplied] * 0.65)) candidates.push({
+      kind: 'tribute', from: actor, to: partner, resource: supplied, gold: quantity, turns: 1,
+    });
+  }
+  const payoff = aidPaymentScore(needs, request, true, true);
+  const cost = (payment: Payment) => aidPaymentScore(needs, payment, false, false);
+  const payment = candidates.sort((a, b) => cost(a) - cost(b))[0];
+  if (payment && payoff > cost(payment)) return [request, payment];
+
+  if (agreementAvailability(state.diplomacy, actor, partner, 'trade').ok) {
+    const { openPorts } = realmAgreementForecast(state, actor, partner, 'trade');
+    if (openPorts?.[actor] && openPorts[partner]) return [request, { kind: 'treaty', treaty: 'trade', duration: 3 }];
+  }
+  if (trust >= 36 || commonEnemy && trust >= 23) return [request];
+}
+
 export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): CouncilChoice | undefined {
   const actor = state.turn;
   const ruler = realmRulerProfile(state, actor);
   const treasury = realmFaction(state, actor)!;
   const food = realmNegotiationFood(state, actor);
+  const aidNeeds = realmAidNeeds(state, actor);
+  const shortages = economicShortages(state, actor, aidNeeds);
+  const solicitedRecently = state.diplomacy.history.some(({ kind, from, round }) =>
+    from === actor && state.round - round < 2 && (kind === 'package-offer' || kind === 'package-demand'));
   const ownSiege = state.cities.some(({ owner, siegeArmyId }) => owner === actor && siegeArmyId);
   const ordinarySlot = (state.round + actor) % 2 === 0;
   const enemies = state.diplomacy.factionIds.filter((id) => diplomaticStatus(state.diplomacy, actor, id) === 'war');
@@ -47,6 +112,7 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
     if (value < 13 || (best && best.value >= value)) return;
     best = { action: { type: 'negotiate', target, terms, ...(demand ? { intent: 'demand' } : {}) }, value, urgent };
   }
+  const prices: Record<ForeignAction, number> = { 'declare-war': 100, 'break-alliance': 76, 'end-trade': 46, 'revoke-passage': 34 };
 
   for (const target of state.diplomacy.factionIds) {
     if (target === actor || realmFaction(state, target)?.eliminated) continue;
@@ -56,11 +122,12 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
     const seenForce = (state.seen[actor] ?? []).some(({ visible, owner, kind }) => visible && owner === target && kind === 'army');
     const alliedInterest = realmKnownCommonEnemy(state, actor, actor, target);
     const knownPlaces = Object.values(intel).filter(({ owner }) => owner === target).length;
-    const pressure = seenForce ? realmNegotiationPressure(state, actor, target) : 'unknown';
+    const relation = vassalageBetween(state.diplomacy, actor, target);
+    const pressure = seenForce || relation ? realmNegotiationPressure(state, actor, target) : 'unknown';
     const tradeGrievance = state.diplomacy.memories.some(({ from, to, kind, round }) =>
       from === actor && to === target && kind === 'trade-interception' && state.round - round <= 2);
     if (tradeGrievance && trust < -25 && enemies.length === 0 && !ownSiege && treasury.gold >= 80
-      && warAvailability(state.diplomacy, actor, target).ok) {
+      && !recentlyIndependent(state, actor, target) && warAvailability(state.diplomacy, actor, target).ok) {
       const observedFleet = (state.seen[actor] ?? []).filter(({ visible, owner, kind }) => visible && owner === target && kind === 'fleet')
         .reduce((total, { strength }) => total + strength, 0);
       const ownFleet = state.fleets.filter(({ faction, held }) => faction === actor && !held).flatMap(({ ships }) => ships)
@@ -69,10 +136,13 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
         return { action: { type: 'war', target }, value: 38, urgent: true };
       }
     }
-    const independence = realmIndependenceForecast(state, actor, target, true);
-    if (independence.ok && !enemies.length && (trust < -32 || ruler?.temperament === 'hotheaded')
-      && (pressure === 'ours' || pressure === 'balanced' || (state.round >= 3 && pressure !== 'theirs' && treasury.gold >= 130))) {
-      return { action: { type: 'independence', target, confirmBreach: true }, value: 44, urgent: true };
+    if (relation && pair.status !== 'war') {
+      const independence = considerIndependence(state, relation, pressure, canOpenCouncil(state, pair, target, false));
+      if (independence?.urgent) return independence;
+      if (independence) {
+        if (!best || best.value < independence.value) best = independence;
+        continue;
+      }
     }
     const note = evaluateWithdrawal(state, actor, target, pair, trust, pressure === 'theirs');
     if (note && (!best || note.value > best.value)) best = note;
@@ -96,27 +166,72 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
       offer(target, terms, value, urgent);
       continue;
     }
-    if (pair.status !== 'peace' || !ordinarySlot || !canOpenCouncil(state, pair, target, false)) continue;
+    if (!ordinarySlot || !canOpenCouncil(state, pair, target, false)) continue;
 
-    if (state.campaignStart && state.round >= 3 && knownPlaces > 0) {
+    if (!solicitedRecently && shortages.length && knownPlaces > 0 && trust >= 8) {
+      const specialties = new Set(Object.entries(intel).flatMap(([cityId, entry]) =>
+        entry.owner === target && (entry.status === 'live' || entry.status === 'remembered' && entry.age <= 4)
+          ? [provinceSpecialty(cityId).commodity] : []));
+      for (const shortage of shortages) {
+        const producer = shortage.resource !== undefined && specialties.has(shortage.resource);
+        if (shortage.resource && !producer && trust < 24 && !alliedInterest) continue;
+        const terms = economicAidPackage(state, actor, target, shortage, aidNeeds, trust, alliedInterest);
+        if (!terms) continue;
+        const urgent = ownSiege && (!shortage.resource || shortage.resource === 'food');
+        offer(target, terms, shortage.priority + Number(producer) * 5 + clamp(trust / 7, 0, 8)
+          + Number(alliedInterest) * 3 + Number(urgent) * 5, urgent);
+      }
+    }
+    if (pair.status !== 'peace') continue;
+
+    if (state.round >= 3 && enemies.length) {
+      const coercion = state.round >= 4 && pressure === 'ours' && trust < 15 && enemies.length <= 1
+        && (ruler?.temperament === 'hotheaded' || ruler?.temperament === 'deceitful')
+        && warAvailability(state.diplomacy, actor, target).ok;
+      const besiegedAid = realmMilitaryAidOptions(state, actor, target, target).find(({ enemy, cityId }) =>
+        enemies.includes(enemy) && state.cities.some(city => city.id === cityId && city.siegeArmyId
+          && state.armies.some(army => army.id === city.siegeArmyId && army.faction === enemy)));
+      if (besiegedAid && !state.landAidPledges?.some(({ beneficiary, cityId, expiresRound }) =>
+        beneficiary === actor && cityId === besiegedAid.cityId && expiresRound >= state.round)) {
+        const request: NegotiationTerm = { kind: 'military-aid', from: target, to: actor, ...besiegedAid };
+        if (coercion) offer(target, [request], 49, true, true);
+        else if (treasury.gold >= 115 && trust >= 6) offer(target, [request,
+          { kind: 'tribute', from: actor, to: target, gold: 46, turns: 1 }], 47 + clamp(trust / 8, 0, 7), true);
+        else if (trust >= 35) offer(target, [request], 44, true);
+      }
+
+      for (const action of FOREIGN_ACTIONS) {
+        for (const enemy of realmForeignActionOptions(state, actor, target, target, action)) {
+          if (!enemies.includes(enemy)) continue;
+          const request = { kind: 'foreign-action', actor: target, target: enemy, action } as const;
+          const value = scoreRealmForeignAction(state, actor, target, request);
+          const urgent = ownSiege && (action === 'declare-war' || action === 'break-alliance');
+          if (coercion && (urgent || action === 'break-alliance' || action === 'revoke-passage')) {
+            offer(target, [request], value + 10 + Number(urgent) * 9, urgent, true);
+            continue;
+          }
+          const price = prices[action];
+          if (treasury.gold < price + 65 || trust < (action === 'break-alliance' ? 2 : 8)) continue;
+          offer(target, [request, { kind: 'tribute', from: actor, to: target, gold: price, turns: 1 }],
+            value + Number(urgent) * 10 + clamp(trust / 6, 0, 8) - price * 0.045, urgent);
+        }
+      }
+    }
+
+    if (state.campaignStart && state.round >= 3 && knownPlaces > 0 && !relation && !recentlyIndependent(state, actor, target, 8)) {
       const as = pressure === 'theirs' && trust >= 18 && enemies.length > 0 ? 'vassal'
         : pressure === 'ours' && trust >= 20 && knownPlaces <= 3 ? 'suzerain' : undefined;
       if (as && vassalageAvailability(state.diplomacy, as === 'suzerain' ? actor : target, as === 'vassal' ? actor : target).ok
         && (!best || best.value < 28)) best = { action: { type: 'propose-vassalage', target, as }, value: 28, urgent: false };
     }
 
-    if (state.round >= 4 && pressure === 'ours' && !pair.treaties.length && !hasActiveCompact(state.diplomacy, actor, target)
+    if (state.round >= 4 && pressure === 'ours' && !relation && !recentlyIndependent(state, actor, target)
+      && !pair.treaties.length && !hasActiveCompact(state.diplomacy, actor, target)
       && (ruler?.temperament === 'deceitful' || ruler?.temperament === 'hotheaded') && trust < 19 && enemies.length <= 1) {
       const demand: NegotiationTerm = food.shortage
         ? { kind: 'tribute', from: target, to: actor, gold: clamp(food.need, 6, 12), turns: 2, resource: 'food' }
         : { kind: 'tribute', from: target, to: actor, gold: treasury.gold < 100 ? 16 : 22, turns: 2 };
       offer(target, [demand], 30 - trust / 9, false, true);
-    }
-
-    if (food.shortage && treasury.gold >= 60 && knownPlaces > 0 && trust >= 8 && !hasActiveCompact(state.diplomacy, actor, target)) {
-      const quantity = clamp(food.need, 6, 12);
-      offer(target, [{ kind: 'tribute', from: target, to: actor, resource: 'food', gold: quantity, turns: 2 },
-        { kind: 'tribute', from: actor, to: target, gold: quantity * 2, turns: 2 }], 25 + clamp(trust / 7, 0, 7));
     }
 
     if (alliedInterest && agreementAvailability(state.diplomacy, actor, target, 'alliance').ok) {
@@ -144,6 +259,7 @@ export function chooseRealmBotCouncil(state: RealmState, intel: CityIntel): Coun
 
 export function acceptRealmBotVassalage(state: RealmState, proposal: Extract<DiplomacyPending, { kind: 'vassalage' }>): boolean {
   const { from, to, suzerain } = proposal;
+  if (recentlyIndependent(state, from, to, 8)) return false;
   const attitude = relationship(state.diplomacy, to, from);
   const pressure = realmNegotiationPressure(state, to, from);
   if (to === suzerain) return attitude >= -12 && pressure !== 'theirs';

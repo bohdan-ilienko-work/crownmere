@@ -155,7 +155,7 @@ const walls: readonly SettlementWall[] = ['front', 'right', 'back', 'left'];
 const add = (point: Point, axis: Point, length: number): Point => [point[0] + axis[0] * length, point[1] + axis[1] * length];
 
 export const settlementWallNames: Record<SettlementWallMaterial, string> = {
-  palisade: 'Частокол', timber: 'Бревенчатая стена', stone: 'Каменная стена',
+  palisade: 'Palisade', timber: 'Log wall', stone: 'Stone wall',
 };
 
 // Quarries can supply masonry earlier. Woodland towns keep their log rampart

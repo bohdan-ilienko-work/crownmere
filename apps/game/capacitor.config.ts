@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "game.crownmere",
-  appName: "Коронный плёс",
+  appName: "Crownmere",
   webDir: "dist",
   backgroundColor: "#102524",
   ios: { contentInset: "never" },

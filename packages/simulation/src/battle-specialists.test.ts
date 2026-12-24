@@ -1,14 +1,14 @@
 import { expect, it } from 'vitest';
 import { battleConstructionQuote, createBattle, issueBattleOrder, stepBattle, withdrawBattleSide } from './battle';
-import type { BattleSide, BattleSpec, BattleState, BattleStructure, BattleUnitSpec, LandUnitKind } from './battle';
+import type { BattleSide, BattleSpec, BattleState, BattleStructure, BattleTerrain, BattleUnitSpec, LandUnitKind } from './battle';
 import { createBattleReplay, stepBattleReplay } from './battle-replay';
 
 function fight(units: BattleUnitSpec[]): BattleState {
   return createBattle({ id: 'specialists', kind: 'field', size: [220, 140], approach: [1, 0], units });
 }
 
-function run(battle: BattleState, ticks: number) {
-  for (let tick = 0; tick < ticks; tick++) stepBattle(battle, undefined, []);
+function run(battle: BattleState, ticks: number, terrain?: BattleTerrain) {
+  for (let tick = 0; tick < ticks; tick++) stepBattle(battle, terrain, []);
 }
 
 const soldier = (id: string, side: BattleSide, kind: LandUnitKind, x: number, z = 60): BattleUnitSpec => ({
@@ -80,12 +80,12 @@ it('reserves engineer work, consumes materials, restores active work and replays
   run(battle, 1);
   expect(saved).toEqual(battle);
   expect(battle.structures).toMatchObject([{ kind: 'stakes', position: [38, 60], radius: 6, builderId: 'engineer' }]);
-  expect(battleConstructionQuote(battle, 'engineer', 'earthwork', [38, 60]).error).toBe('Площадка занята.');
+  expect(battleConstructionQuote(battle, 'engineer', 'earthwork', [38, 60]).error).toBe('Site occupied.');
   expect(issueBattleOrder(battle, 'engineer', { type: 'build', structure: 'earthwork', to: [52, 60] })).toBe(true);
   run(battle, 121);
   expect(battle.structures?.map(({ kind }) => kind)).toEqual(['stakes', 'earthwork']);
   expect(battle.units[0]).toMatchObject({ supplies: 0, order: { type: 'hold' } });
-  expect(battleConstructionQuote(battle, 'engineer', 'stakes', [45, 70]).error).toBe('Не хватает материалов.');
+  expect(battleConstructionQuote(battle, 'engineer', 'stakes', [45, 70]).error).toBe('Insufficient materials.');
 
   withdrawBattleSide(battle, 'defender');
   const replay = createBattleReplay({ kind: 'land', state: opening }, { kind: 'land', state: battle })!;
@@ -109,6 +109,55 @@ it('does not complete construction after damaging enemy fire or a replacement or
   run(cancelled, 130);
   expect(cancelled.structures).toBeUndefined();
   expect(cancelled.units[0]).toMatchObject({ supplies: 1, position: [65, 60] });
+});
+
+it('walks around blocked terrain to a marked work site, spends on arrival and replays the march', () => {
+  const terrain: BattleTerrain = { costAt: ([x, z]) => x >= 53 && x <= 60 && z < 93 ? Infinity : 1 };
+  const opening = fight([soldier('engineer', 'attacker', 'ENG', 40), soldier('enemy', 'defender', 'P', 150, 100)]);
+  const battle = structuredClone(opening);
+  const order = { type: 'build', structure: 'stakes', to: [98, 60] } as const;
+  const quoted = battleConstructionQuote(battle, 'engineer', order.structure, order.to, terrain);
+  expect(quoted).toMatchObject({ error: null, supplies: 3, cost: 1 });
+  expect(quoted.path?.some(([, z]) => z >= 93)).toBe(true);
+  expect(issueBattleOrder(battle, 'engineer', order, terrain)).toBe(true);
+  run(battle, 30, terrain);
+  expect(battle.units[0].position).not.toEqual([40, 60]);
+  expect(battle.units[0]).toMatchObject({ order, supplies: 3 });
+  expect(battle.units[0].construction).toBeUndefined();
+  const saved = structuredClone(battle);
+  const before = battle.tick;
+  while (!battle.units[0].construction && battle.units[0].order.type === 'build' && battle.tick < 600) run(battle, 1, terrain);
+  expect(battle.units[0]).toMatchObject({ supplies: 2, position: quoted.destination, destination: null });
+  expect(battle.units[0].construction).toMatchObject({ position: order.to, startedTick: battle.tick, completeTick: battle.tick + 80 });
+  run(battle, 79, terrain);
+  expect(battle.structures).toBeUndefined();
+  run(battle, 1, terrain);
+  run(saved, battle.tick - before, terrain);
+  expect(saved).toEqual(battle);
+  expect(battle.structures).toMatchObject([{ kind: 'stakes', position: order.to, builderId: 'engineer' }]);
+  withdrawBattleSide(battle, 'defender');
+  const replay = createBattleReplay({ kind: 'land', state: opening }, { kind: 'land', state: battle }, terrain)!;
+  while (replay.status === 'running') stepBattleReplay(replay);
+  expect(replay.status).toBe('complete');
+  expect(replay.state).toEqual(battle);
+});
+
+it('checks remote access, reserves the footprint en route and spends nothing when the march is interrupted', () => {
+  const battle = fight([soldier('engineer', 'attacker', 'ENG', 40), soldier('helper', 'attacker', 'ENG', 35, 83),
+    soldier('foe', 'defender', 'P', 127)]);
+  const order = { type: 'build', structure: 'earthwork', to: [97, 60] } as const;
+  const impassable: BattleTerrain = { costAt: ([x]) => x >= 53 && x <= 60 ? Infinity : 1 };
+  expect(battleConstructionQuote(battle, 'engineer', order.structure, order.to, impassable).error).toBe('There is no clear route to the work site.');
+  expect(issueBattleOrder(battle, 'engineer', order, impassable)).toBe(false);
+  expect(issueBattleOrder(battle, 'engineer', order)).toBe(true);
+  expect(issueBattleOrder(battle, 'helper', order)).toBe(false);
+  run(battle, 1);
+  expect(issueBattleOrder(battle, 'helper', order)).toBe(false);
+  expect(issueBattleOrder(battle, 'foe', { type: 'move', to: [101, 60] })).toBe(true);
+  run(battle, 140);
+  expect(battle.units[0]).toMatchObject({ supplies: 3, order: { type: 'hold' } });
+  expect(battle.units[0].construction).toBeUndefined();
+  expect(battle.structures).toBeUndefined();
 });
 
 it('stakes slow enemy cavalry and blunt melee charges while earthworks cover defenders from arrows', () => {

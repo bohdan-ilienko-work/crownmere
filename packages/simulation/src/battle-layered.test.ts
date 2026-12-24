@@ -38,6 +38,13 @@ function advance(state: BattleState, ticks: number) {
   while (ticks-- > 0) stepBattle(state, plain, [])
 }
 
+function advanceUntil(state: BattleState, limit: number, done: () => boolean): number {
+  const start = state.tick
+  while (state.tick - start < limit && !state.result && !done()) stepBattle(state, plain, [])
+  expect(done(), JSON.stringify({ tick: state.tick, result: state.result, units: state.units.map(({ id, position, order, path, wallTraversal }) => ({ id, position, order, path, wallTraversal })) })).toBe(true)
+  return state.tick - start
+}
+
 it('blocks the diagonal wall and each of the two gates independently', () => {
   const state = createBattle(fortress([
     { id: 'ram', side: 'attacker', kind: 'RAM', strength: 100, position: [54, 100] },
@@ -102,8 +109,9 @@ it('lets several foot squads share an engineer-assisted ladder, resume deploymen
   expect(played.ladders![0].progress).toBeGreaterThan(25)
   expect(battleSiegeEntries(played)).toHaveLength(2)
   const restored = JSON.parse(JSON.stringify(played)) as BattleState
-  advance(played, 500)
-  advance(restored, 500)
+  const outerArrival = advanceUntil(played, 1000, () => played.units.slice(0, 3).every(unit =>
+    !unit.wallTraversal && insideBattleCourt(played, unit.position)))
+  advance(restored, outerArrival)
   expect(restored).toEqual(played)
   expect(played.ladders).toHaveLength(1)
   expect(played.ladders![0]).toMatchObject({ progress: 90, required: 90 })
@@ -112,7 +120,7 @@ it('lets several foot squads share an engineer-assisted ladder, resume deploymen
   expect(played.units[3].position).toEqual([29, 90])
   expect(findBattleRoute(played, [52, 84], [69, 84], plain)).toBeNull()
   expect(issueBattleOrder(played, 'spear', { type: 'deploy-ladder', to: [110, 84] }, plain)).toBe(true)
-  advance(played, 350)
+  advanceUntil(played, 500, () => !played.units[0].wallTraversal && insideBattleCourt(played, played.units[0].position, 'inner'))
   expect(insideBattleCourt(played, played.units[0].position, 'inner')).toBe(true)
   expect(played.ladders).toHaveLength(2)
   expect(played.gateStrength).toBe(16)
@@ -270,6 +278,8 @@ it('lets the attacker overwhelm a depleted watch and descend inside without brea
   expect(issueBattleOrder(state, 'climber', ladderOrder, plain)).toBe(true)
   advance(state, 335)
   expect(state.units[0].wallStationId).toBeUndefined()
+  expect(state.units[1].wallTraversal?.landingTicks).toBeDefined()
+  advanceUntil(state, 200, () => !state.units[1].wallTraversal)
   expect(state.units[1].wallTraversal).toBeUndefined()
   expect(insideBattleCourt(state, state.units[1].position, 'inner')).toBe(true)
   expect(battleGateStrength(state, 'gate-inner-front')).toBe(16)
@@ -287,7 +297,10 @@ it('guards the local curtain only, and frees the landing if the defender leaves 
   expect(battleWallPostCovers(state, post, { ...ladder, position: [110, 120] })).toBe(false)
   expect(battleWallPostCovers(state, { ...post, position: [114, 94] }, { ...ladder, position: [110, 106] })).toBe(false)
   expect(issueBattleOrder(state, 'guard', { type: 'move', to: [140, 80] }, plain)).toBe(true)
-  advance(state, 110)
+  advance(state, 2)
+  expect(state.units[1].wallTraversal?.contestedBy).toBeUndefined()
+  expect(state.units[1].wallTraversal?.landingTicks).toBeDefined()
+  advanceUntil(state, 240, () => !state.units[1].wallTraversal)
   expect(state.units[1].wallTraversal).toBeUndefined()
   expect(insideBattleCourt(state, state.units[1].position, 'inner')).toBe(true)
   expect(state.logs.some(({ type }) => type === 'ladder-repelled')).toBe(false)

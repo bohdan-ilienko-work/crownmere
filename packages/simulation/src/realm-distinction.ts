@@ -16,8 +16,8 @@ export interface FieldPromotion {
   cityId?: string;
 }
 
-const names = ['Остролист', 'Стриж', 'Песчаник', 'Родник', 'Порыв', 'Репей', 'Вихрь', 'Шип',
-  'Гром', 'Горицвет', 'Рубеж', 'Туман', 'Дозор', 'Янтарь', 'Орлик', 'Кряж'];
+const names = ['Holly', 'Swift', 'Sandstone', 'Springwell', 'Gust', 'Burr', 'Whirlwind', 'Thorn',
+  'Thunder', 'Adonis', 'Marchward', 'Fog', 'Watch', 'Amber', 'Eaglet', 'Ridge'];
 
 function eligible(state: RealmState, p: FieldPromotion) {
   return state.armies.find(a => a.id === p.armyId && a.faction === p.faction && !a.commanderId
@@ -28,31 +28,30 @@ export function reconcileFieldPromotions(state: RealmState) {
   if (!state.fieldPromotions?.length) return;
   state.fieldPromotions = state.fieldPromotions.filter(p => {
     if (eligible(state, p)) return true;
-    noteRealm(state, 'promotion', p.name + ' · выдвижение отозвано. Состав или командование изменились.', p.faction, [p.faction]);
+    noteRealm(state, 'promotion', `${p.name} · the nomination was withdrawn after the unit roster or command changed.`, p.faction, [p.faction]);
     return false;
   });
 }
 
 function appoint(state: RealmState, army: RealmArmy, offer: FieldPromotion) {
   const faction = state.factions.find(f => f.id === army.faction);
-  if (!faction || faction.gold < offer.price) return 'Не хватает золота для назначения.';
+  if (!faction || faction.gold < offer.price) return 'There is not enough gold for the appointment.';
   const hero = commissionGeneral(state.heroes, army.faction, army.id, offer.name, offer.trait);
   faction.gold -= offer.price;
   army.commanderId = hero.id;
-  noteRealm(state, 'promotion', offer.name + ' возглавил войско.', army.faction, [army.faction],
-    LAND_UNITS[offer.kind].name + ' · ' + HERO_TRAITS[hero.trait] + '. Казна −' + offer.price
-    + ' зол. Полководец начинает со II ранга и одним очком навыков.');
+  noteRealm(state, 'promotion', `${offer.name} took command of the army.`, army.faction, [army.faction],
+    `${LAND_UNITS[offer.kind].name} · ${HERO_TRAITS[hero.trait]}. Treasury −${offer.price} gold. The general starts at rank II with one skill point.`);
 }
 
 export function answerFieldPromotion(state: RealmState, id: string, choice: 'accept' | 'decline') {
   const p = state.fieldPromotions?.find(candidate => candidate.id === id && candidate.faction === state.player);
-  if (!p || state.turn !== p.faction || (choice !== 'accept' && choice !== 'decline')) return 'Выдвижение недоступно.';
+  if (!p || state.turn !== p.faction || (choice !== 'accept' && choice !== 'decline')) return 'The nomination is unavailable.';
   const army = eligible(state, p);
-  if (!army) return 'Боец больше не служит в этом отряде.';
+  if (!army) return 'The fighter is no longer serving in this unit.';
   if (choice === 'accept') {
     const error = appoint(state, army, p);
     if (error) return error;
-  } else noteRealm(state, 'promotion', p.name + ' остаётся в строю. Назначение отклонено.', p.faction, [p.faction]);
+  } else noteRealm(state, 'promotion', `${p.name} remains in the ranks. The appointment was declined.`, p.faction, [p.faction]);
   state.fieldPromotions = state.fieldPromotions!.filter(candidate => candidate.id !== id);
 }
 
@@ -95,6 +94,6 @@ export function nominateFighter(state: RealmState, army: RealmArmy, battleId: st
     return;
   }
   (state.fieldPromotions ??= []).push(offer);
-  noteRealm(state, 'promotion', name + ' отличился в бою.', army.faction, [army.faction],
-    LAND_UNITS[unit.kind].name + ' · ' + HERO_TRAITS[trait] + '. Предложено назначить полководцем за ' + price + ' зол.');
+  noteRealm(state, 'promotion', `${name} distinguished themselves in battle.`, army.faction, [army.faction],
+    `${LAND_UNITS[unit.kind].name} · ${HERO_TRAITS[trait]}. Nominated for general at a cost of ${price} gold.`);
 }

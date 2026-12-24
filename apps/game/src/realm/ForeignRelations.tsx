@@ -3,24 +3,25 @@ import type { CSSProperties, MouseEvent, TouchEvent } from "react";
 import { realmDiplomaticIntel, realmWarHeadline } from "@crownmere/simulation";
 import type { Agreement, DiplomaticPair, DiplomacyState, RealmDiplomaticIntel, RealmState } from "@crownmere/simulation";
 import { Icon } from "../icons";
+import { translate } from "../locales/messages";
 import { diplomacyGraphHits } from "./diplomacy-graph-hit";
 import { diplomacyGraphPath } from "./diplomacy-graph-routing";
 import { EnvoyPortrait } from "./EnvoyPortrait";
-import { foreignRelationDetails, hasBilateralObligation } from "./foreign-relation-details";
+import { foreignRelationDetails, hasBilateralObligation, independenceWar } from "./foreign-relation-details";
 import { Crest, factionColor, factionName } from "./ui";
 import "./foreign-relations.css";
 
 const bonds = {
-  war: { label: "Война", icon: "sword", color: "#fc856b" },
-  vassalage: { label: "Вассалитет", icon: "flag", color: "#dbc1f4" },
-  alliance: { label: "Союз", icon: "guard", color: "#b7d985" },
-  trade: { label: "Торговля", icon: "coin", color: "#ecc16c" },
-  truce: { label: "Перемирие", icon: "flag", color: "#a7cff7" },
-  nonaggression: { label: "Ненападение", icon: "flag", color: "#a7cff7" },
-  passage: { label: "Проход", icon: "boot", color: "#a7cff7" },
-  compact: { label: "Договор", icon: "book", color: "#a7cff7" },
-  peace: { label: "Мир", icon: "flag", color: "#c5b89f" },
-  unknown: { label: "Нет сведений", icon: "inspect", color: "#aa9b81" },
+  war: { label: "War", icon: "sword", color: "#fc856b" },
+  vassalage: { label: "Vassalage", icon: "flag", color: "#dbc1f4" },
+  alliance: { label: "Alliance", icon: "guard", color: "#b7d985" },
+  trade: { label: "Trade", icon: "coin", color: "#ecc16c" },
+  truce: { label: "Truce", icon: "flag", color: "#a7cff7" },
+  nonaggression: { label: "Non-aggression", icon: "flag", color: "#a7cff7" },
+  passage: { label: "Passage", icon: "boot", color: "#a7cff7" },
+  compact: { label: "Treaty", icon: "book", color: "#a7cff7" },
+  peace: { label: "Peace", icon: "flag", color: "#c5b89f" },
+  unknown: { label: "No intelligence", icon: "inspect", color: "#aa9b81" },
 } as const;
 type Bond = keyof typeof bonds;
 type RelationEdge = { from: number; to: number; bond: Bond };
@@ -34,10 +35,10 @@ function mainBond(pair: DiplomaticPair): Bond {
 }
 
 function describeBond(pair: DiplomaticPair) {
-  if (pair.status === "truce" && pair.truceThrough) return `Перемирие до раунда ${pair.truceThrough}`;
+  if (pair.status === "truce" && pair.truceThrough) return `Truce until round ${pair.truceThrough}`;
   if (!pair.treaties.length) return bonds[pair.status].label;
   return pair.treaties.map(({ kind, grantor }) => grantor === undefined ? bonds[kind].label
-    : `Проход через земли державы «${factionName(grantor)}»`).join(" · ");
+    : `Passage through ${factionName(grantor)} territory`).join(" · ");
 }
 
 function relationBetween(realm: RealmState, from: number, to: number, intel?: RealmDiplomaticIntel) {
@@ -46,36 +47,36 @@ function relationBetween(realm: RealmState, from: number, to: number, intel?: Re
   let bond: Bond = vassalage && pair.status !== "war" ? "vassalage" : mainBond(pair);
   if (bond === "peace" && hasBilateralObligation(realm, from, to, intel)) bond = "compact";
   if (intel.source === "report") {
-    return { id: to, bond, detail: `${bonds[bond].label} · доклад раунда ${intel.learnedRound}`, canInspect: true };
+    return { id: to, bond, detail: `${bonds[bond].label} · round ${intel.learnedRound} report`, canInspect: true };
   }
-  const vassalStatus = vassalage?.independenceSince !== undefined ? "Война за независимость"
-    : bond === "vassalage" ? vassalage?.suzerain === to ? "Сюзерен" : "Вассал" : undefined;
-  const detail = bond === "compact" ? "Действующие обязательства" : describeBond(pair);
+  const vassalStatus = independenceWar(intel) ? "War of independence"
+    : bond === "vassalage" ? vassalage?.suzerain === to ? "Suzerain" : "Vassal" : undefined;
+  const detail = bond === "compact" ? "Active obligations" : describeBond(pair);
   return { id: to, bond, detail: vassalStatus ?? detail, canInspect: isEdge(bond) };
 }
 
 const chartLegend = [
-  { bond: "war", label: "Война" },
-  { bond: "vassalage", label: "Вассалитет" },
-  { bond: "alliance", label: "Союз" },
-  { bond: "trade", label: "Торговля" },
-  { bond: "truce", label: "Пакт" },
+  { bond: "war", label: "War" },
+  { bond: "vassalage", label: "Vassalage" },
+  { bond: "alliance", label: "Alliance" },
+  { bond: "trade", label: "Trade" },
+  { bond: "truce", label: "Pact" },
 ] as const;
 
 const announcements: Record<string, [string, Bond]> = {
-  war: ["Объявление войны", "war"], betrayal: ["Вероломное нападение", "war"],
-  "alliance-aid": ["Помощь союзнику", "alliance"], "alliance-refusal": ["Отказ в защите и разрыв союза", "war"],
-  termination: ["Уведомление о разрыве", "truce"],
-  "package-demand": ["Ультиматум", "war"],
-  "founding-war": ["Война до начала кампании", "war"],
-  "founding-truce": ["Перемирие до начала кампании", "truce"],
-  vassalage: ["Признан вассалитет", "vassalage"],
-  "vassalage-released": ["Вассал освобождён", "vassalage"],
-  "independence-war": ["Война за независимость", "war"],
-  "independence-recognized": ["Признана независимость", "vassalage"],
-  "rebel-independence": ["Провозглашена независимость общины", "war"],
-  surrender: ["Принята капитуляция", "vassalage"],
-  restoration: ["Восстановлена держава", "vassalage"],
+  war: ["Declaration of war", "war"], betrayal: ["Betrayal", "war"],
+  "alliance-aid": ["Aid to ally", "alliance"], "alliance-refusal": ["Refusal of defense and broken alliance", "war"],
+  termination: ["Termination notice", "truce"],
+  "package-demand": ["Ultimatum", "war"],
+  "founding-war": ["Pre-campaign war", "war"],
+  "founding-truce": ["Pre-campaign truce", "truce"],
+  vassalage: ["Vassalage recognized", "vassalage"],
+  "vassalage-released": ["Vassal freed", "vassalage"],
+  "independence-war": ["War of independence", "war"],
+  "independence-recognized": ["Independence recognized", "vassalage"],
+  "rebel-independence": ["Community independence declared", "war"],
+  surrender: ["Surrender accepted", "vassalage"],
+  restoration: ["Realm restored", "vassalage"],
 };
 
 function dispatches({ history, compacts }: Pick<DiplomacyState, "history" | "compacts">) {
@@ -98,8 +99,10 @@ function dispatches({ history, compacts }: Pick<DiplomacyState, "history" | "com
     const [label, bond] = item;
     const war = kind === "war" || kind === "betrayal" || kind === "independence-war";
     const mutual = kind === "accepted" || kind === "package-accepted" || kind.startsWith("founding-");
-    return [{ id, label: war && independence ? kind === "betrayal" ? "Война за независимость · нарушены обязательства" : "Война за независимость" : label,
-      bond, round, text: war ? realmWarHeadline(from, to) : `${factionName(from)} ${mutual ? "и" : "→"} ${factionName(to)}` }];
+    const connector = mutual ? translate("and") : "→";
+    const text = war ? realmWarHeadline(from, to) : `${translate(factionName(from))} ${connector} ${translate(factionName(to))}`;
+    return [{ id, label: war && independence ? kind === "betrayal" ? "War of independence · obligations broken" : "War of independence" : label,
+      bond, round, text }];
   }).reverse();
 }
 
@@ -111,24 +114,24 @@ function RelationDetails({ realm, edge, intel, openNegotiations }: {
   function party(id: number) {
     const portrait = <><EnvoyPortrait id={id} /><strong>{factionName(id)}</strong></>;
     if (id === realm.player) return <div className="fr-pair-party">{portrait}</div>;
-    return <button type="button" className="fr-pair-party" aria-label={`Переговоры · ${factionName(id)}`}
+    return <button type="button" className="fr-pair-party" aria-label={`Negotiations · ${factionName(id)}`}
       onClick={() => openNegotiations(id)}>
       {portrait}
     </button>;
   }
-  return <div className="fr-relation-detail" aria-label="Условия связи" role="region">
+  return <div className="fr-relation-detail" aria-label={"Relationship terms"} role="region">
     <div className="fr-pair-banner">
       {party(from)}
       <Icon name={bonds[bond].icon} style={{ color: bonds[bond].color }} />
       {party(to)}
     </div>
     {intel.source === "report" && <div className="fr-report-source">
-      {intel.quality === "partial" ? "Частичный доклад" : "Доклад агентов"} · раунд {intel.learnedRound}
-      {intel.quality === "full" && <small>Условия и сроки на момент доклада.</small>}
+      {intel.quality === "partial" ? "Partial report" : "Agent report"}{` · round ${intel.learnedRound}`}
+      {intel.quality === "full" && <small>Terms and duration at time of report.</small>}
     </div>}
     <div className="fr-pair-status" data-status={status}>
       <strong>{intel.quality === "partial" || bond === "vassalage" ? bonds[bond].label : bonds[status].label}</strong>
-      {intel.quality === "partial" && <p>Условия и срок пока неизвестны.</p>}
+      {intel.quality === "partial" && <p>Terms and duration are unknown.</p>}
       {summary && <p>{summary}</p>}
     </div>
     {terms.length > 0 && <ul className="fr-terms">
@@ -292,21 +295,21 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
     });
   }
 
-  return <section className="foreign-relations" aria-label="Связи держав">
+  return <section className="foreign-relations" aria-label={"Realm relations"}>
     <div ref={chartPanel} className="fr-map" data-list={list}>
       <header className="fr-chart-bar">
-        <span>Державы <strong>{ids.length}</strong></span>
-        <div className="fr-chart-tabs" role="group" aria-label="Вид связей">
-          <button type="button" aria-pressed={!list} onClick={() => setList(false)}>Схема</button>
-          <button type="button" aria-pressed={list} onClick={() => setList(true)}>Список</button>
+        <span>Realms <strong>{ids.length}</strong></span>
+        <div className="fr-chart-tabs" role="group" aria-label={"Relationship view"}>
+          <button type="button" aria-pressed={!list} onClick={() => setList(false)}>Diagram</button>
+          <button type="button" aria-pressed={list} onClick={() => setList(true)}>List</button>
         </div>
       </header>
-      {list ? <div className="fr-roster" role="group" aria-label="Выбрать державу">
+      {list ? <div className="fr-roster" role="group" aria-label={"Choose a faction"}>
         {ids.map((id) => <button key={id} type="button" aria-pressed={id === picked} onClick={() => focus(id)}>
           <Crest id={id} /><b>{factionName(id)}</b>
         </button>)}
       </div> : <>
-        <div ref={chartScroll} className="fr-chart-scroll" tabIndex={0} role="region" aria-label="Схема связей">
+        <div ref={chartScroll} className="fr-chart-scroll" tabIndex={0} role="region" aria-label={"Relations diagram"}>
           <div className="fr-diagram" onClickCapture={clickChart} onTouchStartCapture={startChartTouch} onTouchEndCapture={endChartTouch}
             onTouchCancelCapture={() => { chartTouch.current = null; }}
             style={{ "--fr-columns": columns, "--fr-rows": rows } as CSSProperties}>
@@ -330,7 +333,7 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
             })}
           </div>
         </div>
-        <ul className="fr-legend" aria-label="Условные обозначения">
+        <ul className="fr-legend" aria-label={"Legend"}>
           {chartLegend.map(({ bond, label }) => <li key={bond} data-bond={bond} style={{ color: bonds[bond].color }}>{label}</li>)}
         </ul>
       </>}
@@ -338,26 +341,26 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
     <div className="fr-dossier">
       <header>
         <h3 ref={detailsHeading} tabIndex={inspection ? -1 : undefined}>
-          {link ? "Связь держав" : choices ? "Выберите связь" : history ? "Летопись" : factionName(picked)}
-          {!inspection && !history && picked === realm.player && <small> · Вы</small>}
+          {link ? "Realm relationship" : choices ? "Select a relationship" : history ? "Chronicle" : factionName(picked)}
+          {!inspection && !history && picked === realm.player && <small> · You</small>}
         </h3>
-        {inspection ? <button type="button" aria-label="Закрыть сведения о связи" onClick={closeInspection}>
-          <Icon name="back" /> Назад
+        {inspection ? <button type="button" aria-label={"Close relationship details"} onClick={closeInspection}>
+          <Icon name="back" /> Back
         </button> : <button type="button" onClick={() => setHistory(!history)}>
-          <Icon name={history ? "back" : "book"} />{history ? "К связям" : "Летопись"}
+          <Icon name={history ? "back" : "book"} />{history ? "To relations" : "Chronicle"}
         </button>}
       </header>
       {link && inspectedIntel ? <RelationDetails key={`${link.from}/${link.to}`} realm={realm} edge={link} intel={inspectedIntel}
         openNegotiations={openNegotiations} />
-        : choices ? <div className="fr-line-choices" role="group" aria-label="Линии под касанием">
+        : choices ? <div className="fr-line-choices" role="group" aria-label={"Lines at tap"}>
           {choices.map((edge) => <button key={`${edge.from}/${edge.to}`} type="button" onClick={() => setInspection({ edge })}>
             <Icon name={bonds[edge.bond].icon} style={{ color: bonds[edge.bond].color }} />
             <span><strong>{factionName(edge.from)} · {factionName(edge.to)}</strong><small>{bonds[edge.bond].label}</small></span>
           </button>)}
         </div> : history ? <ol className="fr-log">
-        {reports.length === 0 && <li>Здесь появятся вести от ваших послов и агентурных сетей.</li>}
+        {reports.length === 0 && <li>Reports from your envoys and networks will appear here.</li>}
         {reports.map(({ id, label, round, bond, text }) => <li key={id}>
-          <div className="fr-date">Раунд <b>{round}</b></div>
+          <div className="fr-date">Round <b>{round}</b></div>
           <div><b style={{ color: bonds[bond].color }}>{label}</b>
             <div>{text}</div></div>
         </li>)}
@@ -370,7 +373,7 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
                 <span style={{ color: bonds[bond].color }}>{detail}</span>
               </button>
               {canInspect && <button type="button" className="fr-inspect-link" id={`fr-inspect-${id}`}
-                aria-label={`Условия связи · ${factionName(picked)} и ${factionName(id)}`} onClick={() => {
+                aria-label={`Relationship terms · ${factionName(picked)} and ${factionName(id)}`} onClick={() => {
                   returnFocus.current = id;
                   setInspection({ edge: { from: picked, to: id, bond } });
                 }}>
@@ -380,7 +383,7 @@ export function ForeignRelations({ realm, target, openNegotiations }: {
           )}
         </div>
         {picked !== realm.player && <button className="fr-open" type="button" onClick={() => openNegotiations(picked)}>
-          К переговорам <Icon name="arrow" />
+          To negotiations <Icon name="arrow" />
         </button>}
       </>}
     </div>

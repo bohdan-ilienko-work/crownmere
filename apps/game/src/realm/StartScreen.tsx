@@ -17,21 +17,21 @@ import "./campaign-main-menu.css";
 type Screen = "menu" | "options" | "saves" | "help" | "setup" | "atlas";
 type LoadStatus = "loaded" | "recovered" | "damaged" | "incompatible" | "missing" | "error";
 const loadMessages = {
-  incompatible: "Для этого сохранения нужна совместимая версия игры.",
-  damaged: "Не удалось прочитать данные сохранения.",
-  missing: "Сохранение больше недоступно.",
-  error: "Не удалось открыть сохранение. Попробуйте ещё раз.",
+  incompatible: "This save requires a compatible version of the game.",
+  damaged: "Could not read the save data.",
+  missing: "This save is no longer available.",
+  error: "Could not open the save. Try again.",
 };
 const difficulties = [
-  ["calm", "Затишье"],
-  ["current", "Течение"],
-  ["flood", "Половодье"],
+  ["calm", "Calm"],
+  ["current", "Current"],
+  ["flood", "Flood"],
 ] as const;
 const randomStartSeed = () => globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
 const factionIds = atlas.factions.map(({ id }) => id);
 const availableOpponents = Array.from({ length: atlas.factions.length - 1 }, (_, index) => index + 1);
 
-export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onStart, onBattles, settings, toggle }: {
+export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onStart, onBattles, onTraining, settings, toggle }: {
   saves: readonly CampaignSaveSummary[];
   latest: CampaignSaveSummary | undefined;
   ready: boolean;
@@ -39,6 +39,7 @@ export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onSta
   onContinue: (saveId?: string, recover?: boolean) => Promise<LoadStatus>;
   onStart: (options: RealmConfig, name?: string) => void;
   onBattles: () => void;
+  onTraining: () => void;
   settings: Settings;
   toggle: (key: keyof Settings) => void;
 }) {
@@ -130,48 +131,49 @@ export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onSta
           ownership={ownership} markers={cityMarkers} paused onSelect={({ markerId }) => inspectProvince(markerId ?? null)} />}
     </div>
     {screen === "atlas" ? <div className="start-atlas-toolbar">
-      <Button onClick={() => setScreen("setup")}><Icon name="back" /> К настройкам</Button>
+      <Button onClick={() => setScreen("setup")}><Icon name="back" /> Back to Setup</Button>
       <span className="start-atlas-brand"><img src={crownmereEmblem} alt="" draggable={false} />
-        {inspected ? provinceName(inspected) : "Атлас Коронного плёса"}</span>
+        {inspected ? provinceName(inspected) : "Crownmere Atlas"}</span>
     </div> : <div className="start-shade">
       <div className="start-card">
         {screen !== "setup" ? <div className="campaign-main-menu">
           <div className="start-actions campaign-main-actions">
             <div className="brand start-brand">
               <img src={crownmereEmblem} className="campaign-main-mark" alt="" draggable={false} />
-              <strong>Коронный плёс</strong>
+              <strong>Crownmere</strong>
             </div>
-            <h1>Война за столицу</h1>
-            <nav className="campaign-main-links" aria-label="Главное меню">
+            <h1>War for the Capital</h1>
+            <nav className="campaign-main-links" aria-label={"Main menu"}>
               <Button className="campaign-main-continue" primary={Boolean(latest)} disabled={!ready || !latest || loading !== null}
                 onClick={() => { if (latest) void loadSave(latest.id); }}><Icon name="play" />
-                <span>{loading === latest?.id && loading !== null ? "Загрузка…" : "Продолжить"}</span><Icon name="arrow" />
+                <span>{loading === latest?.id && loading !== null ? "Loading…" : "Continue"}</span><Icon name="arrow" />
               </Button>
-              <Button primary={!latest} disabled={!ready || loading !== null} onClick={() => setScreen("setup")}><Icon name="flag" /> Новая кампания</Button>
-              <Button onClick={onBattles}><Icon name="sword" /> Тактические битвы</Button>
-              <Button disabled={!ready || loading !== null} onClick={() => { setLoadError(null); setScreen("saves"); }}><Icon name="map" /> Сохранения</Button>
-              <Button onClick={() => setScreen("help")}><Icon name="book" /> Справочник</Button>
-              <Button className="campaign-main-settings" onClick={() => setScreen("options")}><Icon name="menu" /> Настройки</Button>
+              <Button primary={!latest} disabled={!ready || loading !== null} onClick={() => setScreen("setup")}><Icon name="flag" /> New Campaign</Button>
+              <Button onClick={onBattles}><Icon name="sword" /> Tactical Battles</Button>
+              <Button disabled={!ready || loading !== null} onClick={() => { setLoadError(null); setScreen("saves"); }}><Icon name="map" /> Saved Games</Button>
+              <Button onClick={() => setScreen("help")}><Icon name="book" /> Codex</Button>
+              <Button onClick={onTraining}><Icon name="guard" /> Training</Button>
+              <Button onClick={() => setScreen("options")}><Icon name="menu" /> Settings</Button>
             </nav>
             {screen !== "saves" && saveIssue && <p className="start-save-warning" role="status">{saveIssue}</p>}
           </div>
-          <aside className="campaign-main-illustration" aria-label={latest ? "Последняя кампания" : undefined}>
+          <aside className="campaign-main-illustration" aria-label={latest ? "Latest campaign" : undefined}>
             <img src={palaceArtwork} alt="" draggable={false} />
             {latest && <div className="campaign-main-last">
               <EnvoyPortrait id={latest.player} className="campaign-main-portrait" />
-              <div><h2>{latest.name}</h2><p>{factionName(latest.player)} · Раунд {latest.round}</p>
+              <div><h2>{latest.name}</h2><p>{factionName(latest.player)} · Round {latest.round}</p>
                 <small><SaveDate time={latest.time} /></small></div>
             </div>}
           </aside>
         </div> : <div className="start-setup">
-          <div className="setup-heading"><h1>Новая кампания</h1><Button onClick={() => setScreen("menu")} aria-label="Назад"><Icon name="back" /></Button></div>
-          <div className="opening-mode" aria-label="Режим кампании">
-            <Button aria-pressed={startMode === "scenario"} onClick={() => setStartMode("scenario")}>Сценарная кампания</Button>
-            <Button aria-pressed={startMode === "random"} onClick={() => setStartMode("random")}>Случайный старт</Button>
+          <div className="setup-heading"><h1>New Campaign</h1><Button onClick={() => setScreen("menu")} aria-label={"Back"}><Icon name="back" /></Button></div>
+          <div className="opening-mode" aria-label={"Campaign mode"}>
+            <Button aria-pressed={startMode === "scenario"} onClick={() => setStartMode("scenario")}>Scenario Campaign</Button>
+            <Button aria-pressed={startMode === "random"} onClick={() => setStartMode("random")}>Random Start</Button>
           </div>
           <div className="start-faction-options">
-            <header><h2>Держава</h2><StartingRanks ids={factionIds} /></header>
-            <div className="faction-picks" role="group" aria-label="Выбрать державу">
+            <header><h2>Faction</h2><StartingRanks ids={factionIds} /></header>
+            <div className="faction-picks" role="group" aria-label={"Choose a faction"}>
               {atlas.factions.map((faction) => <Button key={faction.id} aria-pressed={faction.id === player}
                 data-start-rank={realmStartRole(faction.id)} onClick={() => {
                 setPlayer(faction.id);
@@ -183,34 +185,34 @@ export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onSta
           <div className="faction-summary faction-dossier">
             <EnvoyPortrait id={player} className="faction-dossier-portrait" />
             <section>
-              <div><b>{provinceName(chosen.capital)}</b><span>{realmStartRoleNames[realmStartRole(player)]} на старте</span>
-                {ruler && <span>Сёгун {ruler.name}</span>}</div>
+              <div><b>{provinceName(chosen.capital)}</b><span>{`${realmStartRoleNames[realmStartRole(player)]} at the start`}</span>
+                {ruler && <span>{`Shogun ${ruler.name}`}</span>}</div>
               {tradition && <p><strong>{tradition.name}.</strong> {tradition.description}</p>}
             </section>
           </div>
           <div className="setup-row">
-            <label>Сложность<select aria-label="Сложность" value={difficulty} onChange={(event) => setDifficulty(event.target.value as typeof difficulty)}>
+            <label>Difficulty<select aria-label={"Difficulty"} value={difficulty} onChange={(event) => setDifficulty(event.target.value as typeof difficulty)}>
               {difficulties.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
             </select></label>
-            <label>Соперники<select aria-label="Соперники" value={opponents === null ? String(opponentCount) : "manual"} onChange={(event) => {
+            <label>Opponents<select aria-label={"Opponents"} value={opponents === null ? String(opponentCount) : "manual"} onChange={(event) => {
               if (event.target.value === "manual") setOpponents(plan.roster.filter((id) => id !== player));
               else { setOpponents(null); setCount(Number(event.target.value)); }
             }}>
               {availableOpponents.map((number) => <option key={number} value={number}>{number}</option>)}
-              <option value="manual">Выбрать</option>
+              <option value="manual">Select</option>
             </select></label>
-            <label className="opening-campaign-name">Название
-              <input maxLength={60} value={campaignName} placeholder="Авто"
+            <label className="opening-campaign-name">Name
+              <input maxLength={60} value={campaignName} placeholder={"Auto"}
                 onChange={(event) => setCampaignName(event.target.value)} />
             </label>
           </div>
           {opponents !== null && <div className="opponent-roster">
-            <header><small>Выбрано {opponents.length} из {availableOpponents.length}</small>
-              <Button onClick={() => setOpponents(factionIds.filter((id) => id !== player))}>Все</Button>
-              <Button onClick={() => setOpponents([])}>Снять выбор</Button></header>
-            <div className="faction-picks opponent-picks" role="group" aria-label="Выбрать соперников">
+            <header><small>{`Selected ${opponents.length} of ${availableOpponents.length}`}</small>
+              <Button onClick={() => setOpponents(factionIds.filter((id) => id !== player))}>All</Button>
+              <Button onClick={() => setOpponents([])}>Clear selection</Button></header>
+            <div className="faction-picks opponent-picks" role="group" aria-label={"Choose opponents"}>
             {atlas.factions.filter((faction) => faction.id !== player).map((faction) => <Button key={faction.id}
-              data-start-rank={realmStartRole(faction.id)} aria-label={`${faction.name}, ${realmStartRoleNames[realmStartRole(faction.id)]} на старте`}
+              data-start-rank={realmStartRole(faction.id)} aria-label={`${faction.name}, ${realmStartRoleNames[realmStartRole(faction.id)]} at the start`}
               aria-pressed={opponents.includes(faction.id)} onClick={() => setOpponents(opponents.includes(faction.id)
                 ? opponents.filter((id) => id !== faction.id) : [...opponents, faction.id])}>
               <EnvoyPortrait id={faction.id} className="opening-faction-portrait" /><span>{faction.name}</span>
@@ -218,32 +220,32 @@ export function StartScreen({ saves, latest, ready, loadIssue, onContinue, onSta
             </div>
           </div>}
           <div className="setup-row setup-buttons">
-            <Button onClick={() => setScreen("atlas")}><Icon name="map" /> Атлас</Button>
-            <Button primary disabled={opponents?.length === 0} onClick={() => onStart(config, campaignName.trim() || undefined)}>Начать <Icon name="arrow" /></Button>
+            <Button onClick={() => setScreen("atlas")}><Icon name="map" /> Atlas</Button>
+            <Button primary disabled={opponents?.length === 0} onClick={() => onStart(config, campaignName.trim() || undefined)}>Start <Icon name="arrow" /></Button>
           </div>
         </div>}
       </div>
     </div>}
     {screen === "setup" && <div className="opening-preview-dock">
       {startMode === "random" && !needsOpponent && <Button className="opening-reroll" onClick={reroll}>
-        Сгенерировать заново
+        Regenerate
       </Button>}
-      {needsOpponent ? <p className="opening-empty" role="status">Выберите хотя бы одного соперника.</p>
-        : <WorldStartPreview plan={plan} player={player} selected={previewFaction} onFaction={setPreviewTarget} />}
+      {needsOpponent ? <p className="opening-empty" role="status">Choose at least one opponent.</p>
+        : <WorldStartPreview plan={plan} selected={previewFaction} onFaction={setPreviewTarget} />}
     </div>}
-    {screen === "options" && <Dialog title="Настройки" onClose={() => setScreen("menu")}>
+    {screen === "options" && <Dialog title={"Settings"} onClose={() => setScreen("menu")}>
       <Preferences settings={settings} toggle={toggle} />
     </Dialog>}
     {screen === "saves" && <CampaignSaves saves={saves} loading={loading} issue={saveIssue} load={(id) => void loadSave(id)}
       close={() => { setLoadError(null); setScreen("menu"); }} />}
     {screen === "help" && <CampaignCodex atlas={atlas} player={latest?.player ?? 1} close={() => setScreen("menu")}
-      startTutorial={ready && loading === null ? () => onStart({ player: 1, opponents: [4], difficulty: "calm", tutorial: true }, "Обучение") : undefined} />}
-    {recovery && <Dialog title="Вернуться к точке перед боем?" onClose={() => setRecovery(null)}>
-      <p>Незавершённый бой сохранён по предыдущим правилам. Можно возобновить кампанию с записи перед встречей.</p>
-      <p>Расстановка и приказы этой встречи будут потеряны.</p>
+      openTraining={() => { setScreen("menu"); onTraining(); }} />}
+    {recovery && <Dialog title={"Return to the pre-battle save?"} onClose={() => setRecovery(null)}>
+      <p>This unfinished battle was saved under earlier rules. You can resume the campaign from before the encounter.</p>
+      <p>The deployment and orders for this encounter will be lost.</p>
       <div className="action-stack">
-        <Button autoFocus onClick={() => setRecovery(null)}>Отмена</Button>
-        <Button primary onClick={() => { setRecovery(null); void loadSave(recovery, true); }}>Загрузить точку перед боем</Button>
+        <Button autoFocus onClick={() => setRecovery(null)}>Cancel</Button>
+        <Button primary onClick={() => { setRecovery(null); void loadSave(recovery, true); }}>Load Pre-Battle Save</Button>
       </div>
     </Dialog>}
   </main>;

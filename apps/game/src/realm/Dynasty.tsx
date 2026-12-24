@@ -3,12 +3,12 @@ import type { RealmDynastyMemberView, RealmDynastyRole, RealmState, RealmSuccess
 import { Crest, Dialog, factionName } from "./ui";
 
 const roles: Record<RealmDynastyRole, string> = {
-  founder: "Основатель дома", spouse: "Супруга", son: "Сын", kin: "Родственник", general: "Полководец", admiral: "Адмирал",
+  founder: "House founder", spouse: "Spouse", son: "Son", kin: "Relative", general: "Commander", admiral: "Admiral",
 };
 
 const successionNames: Record<RealmSuccession["reason"], string> = {
-  son: "Наследование", "spouse-regent": "Начало регентства", majority: "Совершеннолетие наследника", general: "Передача власти полководцу",
-  admiral: "Передача власти адмиралу", kin: "Передача власти родственнику",
+  son: "Succession", "spouse-regent": "Regency begins", majority: "Heir comes of age", general: "Power transferred to commander",
+  admiral: "Power transferred to admiral", kin: "Power transferred to relative",
 };
 
 export function Dynasty({ realm, close }: { realm: RealmState; close: () => void }) {
@@ -18,42 +18,42 @@ export function Dynasty({ realm, close }: { realm: RealmState; close: () => void
   const memberById = new Map(members?.map((member) => [member.id, member]));
   const currentRuler = memberById.get(ruler.id);
   const command = realm.heroes.heroes.find(({ id, groupId }) => id === currentRuler?.commanderId && groupId);
-  const appointment = command?.profession === "general" ? "Командует армией" : command?.profession === "admiral" ? "Командует флотом" : undefined;
+  const appointment = command?.profession === "general" ? "Commands an army" : command?.profession === "admiral" ? "Commands a fleet" : undefined;
   const parent = currentRuler?.parentId ? memberById.get(currentRuler.parentId) : undefined;
   const hostages = realmHostages(realm, realm.player).filter(({ factionId }) => factionId !== realm.player);
 
   function familyRole(member: RealmDynastyMemberView) {
-    if (member.id === currentRuler?.partnerId || member.partnerId === ruler.id) return "Супруга правителя";
-    if (member.id === parent?.partnerId) return "Мать правителя";
-    if (member.role === "spouse") return "Член правящего дома";
-    if (member.role === "son" && member.parentId !== ruler.id) return "Родственник";
+    if (member.id === currentRuler?.partnerId || member.partnerId === ruler.id) return "Ruler's spouse";
+    if (member.id === parent?.partnerId) return "Ruler's mother";
+    if (member.role === "spouse") return "Ruling house member";
+    if (member.role === "son" && member.parentId !== ruler.id) return "Relative";
     return roles[member.role];
   }
-  return <Dialog title="Правящий дом" onClose={close} compact>
+  return <Dialog title={"Ruling house"} onClose={close} compact>
     <div className="council-identity">
       <Crest id={realm.player} size="large" />
       <div className="dynasty-header">
         <h3>{ruler.name}</h3>
-        <span>{ruler.regent ? "Регент" : "Сёгун"} · Возраст {ruler.age} · {rulerTemperamentNames[ruler.temperament]}</span>
-        <span>Честь {ruler.honor}/100{heir ? ` · Наследник ${heir.name}, ${heir.age}` : ""}</span>
+        <span>{ruler.regent ? "Regent" : "Shogun"} · Age {ruler.age} · {rulerTemperamentNames[ruler.temperament]}</span>
+        <span>Honour {ruler.honor}/100{heir ? `  · Heir ${heir.name}, ${heir.age}` : ""}</span>
         {appointment && <span>{appointment}</span>}
       </div>
     </div>
-    <dl className="realm-data dynasty-members" aria-label="Семья">
+    <dl className="realm-data dynasty-members" aria-label={"Family"}>
       {members?.filter(({ id, death }) => id !== ruler.id && !death).map((member) => <div key={member.id}>
         <dt>{member.name}<small>{familyRole(member)} · {member.age}</small></dt>
-        <dd>{member.hostage ? `У державы «${factionName(member.hostage.holder)}» до раунда ${member.hostage.releaseRound}`
-          : member.id === heir?.id ? "Наследник" : rulerTemperamentNames[member.temperament]}</dd>
+        <dd>{member.hostage ? `Held by ${factionName(member.hostage.holder)} until round ${member.hostage.releaseRound}`
+          : member.id === heir?.id ? "Heir" : rulerTemperamentNames[member.temperament]}</dd>
       </div>)}
     </dl>
-    {!!hostages.length && <details className="council-memory" open><summary>Заложники при дворе</summary>
+    {!!hostages.length && <details className="council-memory" open><summary>Hostages at court</summary>
       <ul className="journal-list">{hostages.map(({ id, name, factionId, releaseRound }) => <li key={id}>
-        {name} · {factionName(factionId)} · до раунда {releaseRound}
+        {name} · {factionName(factionId)}{` · until round ${releaseRound}`}
       </li>)}</ul>
     </details>}
-    {!!succession?.length && <details className="council-memory"><summary>История престола</summary>
+    {!!succession?.length && <details className="council-memory"><summary>Throne history</summary>
       <ul className="journal-list">{[...succession].reverse().map(({ from, to, round, reason }, index) =>
-        <li key={index}>{successionNames[reason]} · {memberById.get(from)?.name} → {memberById.get(to)?.name} · раунд {round}</li>)}</ul>
+        <li key={index}>{successionNames[reason]} · {memberById.get(from)?.name} → {memberById.get(to)?.name}{` · round ${round}`}</li>)}</ul>
     </details>}
   </Dialog>;
 }

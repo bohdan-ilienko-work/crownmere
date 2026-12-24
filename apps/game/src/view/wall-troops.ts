@@ -20,10 +20,92 @@ export interface ClimbPath {
   ladder: boolean;
 }
 
+export interface LadderOptions {
+  groundOffsets?: readonly Point[];
+  /** Available half-width along the wall, measured in world coordinates. */
+  tangentLimit?: number;
+  contested?: boolean;
+  repelled?: boolean;
+}
+
+export interface LadderFooting {
+  point: Point;
+  /** Offset above the ground at point, not the height at the centre of the unit. */
+  height: number;
+  yaw: number;
+  phase: 'waiting' | 'climbing' | 'crest' | 'descending' | 'landed';
+}
+
 export const unitInterval = (value: number) => Math.max(0, Math.min(1, value));
 
 export function interpolatePoint(from: Point, to: Point, progress: number): Point {
   return [from[0] + (to[0] - from[0]) * progress, from[1] + (to[1] - from[1]) * progress];
+}
+
+/**
+ * The simulation reaches the lip at 1 and the court at 2. Until the guard
+ * yields only the head of the file can reach the lip. Reversing the same
+ * clock sends the whole column back down, including after a replay seek.
+ */
+export function ladderFooting(path: ClimbPath, progression: number, figureIndex: number, count: number,
+  heightAt: (point: Point) => number, options?: LadderOptions): LadderFooting {
+  const { foot, crest, exit, height, heading } = path;
+  const sin = Math.sin(heading), cos = Math.cos(heading);
+  const offset = (origin: Point, across: number, forward: number): Point => [
+    origin[0] + across * cos + forward * sin, origin[1] + across * sin - forward * cos,
+  ];
+  const limit = Math.max(0, options?.tangentLimit ?? 3);
+  const up = Math.max(1.7, Math.hypot(distance(foot, crest), height + 0.42) / 1.48);
+  const cross = 1.12;
+  const down = Math.max(1.6, height / 1.36);
+  const clear = cross + down;
+  const released = options?.contested || options?.repelled ? 0 : unitInterval((progression - 1) / 0.94);
+  // Distances are in places in the queue. No dependence on FPS or wall-clock
+  // time. Leave the last few ticks for reforming after the tail touches down.
+  const place = (unitInterval(progression) - 1) * up + released * (count + clear) - figureIndex;
+  if (place < -up || place >= clear) {
+    const waiting = place < -up;
+    const slots = waiting ? -up - place : place - clear;
+    // Alternate files merge into a single approach and fan out on the far
+    // side. Restrict the number of files near corners instead of stacking
+    // the outermost ones at the boundary.
+    // Keep the same files after losses, even if the fight at the lip costs
+    // enough men to change the ideal width of a fresh formation.
+    const capacity = options?.groundOffsets?.length || count;
+    const half = Math.min(3, Math.floor(limit / 0.9), Math.floor(Math.sqrt(capacity) / 2));
+    const files = 1 + 2 * half;
+    const file = figureIndex % files;
+    const lateral = Math.ceil(file / 2) * (file % 2 ? -0.9 : 0.9);
+    const rank = options?.groundOffsets?.[figureIndex];
+    const variation = rank ? Math.sin(rank[0] * 2.3 + rank[1]) : 0;
+    const spread = unitInterval(slots / 3.2);
+    const across = Math.max(-limit, Math.min(limit, lateral + variation * 0.06)) * spread;
+    const depth = 0.60 * Math.min(3, slots) + 0.88 * Math.max(0, slots - 3) / files;
+    const point = offset(waiting ? foot : exit, across, waiting ? -depth : depth);
+    const yaw = heading + (waiting ? -1 : 1) * Math.atan2(across, depth + 0.4) * (waiting ? 0.8 : 0.52);
+    return { point, height: 0, yaw, phase: waiting ? 'waiting' : 'landed' };
+  }
+  if (place < 0) {
+    const fraction = unitInterval(1 + place / up);
+    const point = interpolatePoint(foot, crest, fraction);
+    const base = heightAt(foot);
+    const top = heightAt(crest) + height + 0.42;
+    return { point, height: base + (top - base) * fraction - heightAt(point), yaw: heading, phase: 'climbing' };
+  }
+  const flank = figureIndex % 2 ? -1 : 1;
+  const lane = flank * Math.min(limit, 0.55);
+  const run = distance(crest, exit);
+  const deck = Math.min(0.75, run * 0.6);
+  if (place < cross) {
+    const stride = unitInterval(place / cross);
+    const point = offset(crest, lane * stride, deck * stride);
+    return { point, height: height + 0.42 * (1 - stride), yaw: heading + flank * 0.4 * Math.sin(Math.PI * stride), phase: 'crest' };
+  }
+  const progress = unitInterval((place - cross) / down);
+  // Step across the gallery first, then descend on its courtyard side.
+  const point = interpolatePoint(offset(crest, lane, deck), exit, 1 - (1 - progress) ** 3);
+  const drop = unitInterval((progress - 0.18) / 0.82);
+  return { point, height: height * (1 - drop), yaw: heading, phase: 'descending' };
 }
 
 export function wallFootings(plan?: SettlementPlan): Map<string, WallFooting> {

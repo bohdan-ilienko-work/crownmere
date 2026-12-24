@@ -1,61 +1,109 @@
 import { currentLanguage, type Language } from "./language";
+import counts from "./counts.json";
+import legacyCatalog from "./legacy-ru.json";
 
-type Message = readonly [english: string, ukrainian: string];
-type Catalog = Record<string, Message>;
-const sources = import.meta.glob<Catalog>("./*.json", { eager: true, import: "default" });
-const { "./atlas.json": atlas, "./core.json": core, ...sections } = sources;
-const messages = new Map([...Object.values(sections), atlas, core].flatMap((catalog) => Object.entries(catalog ?? {}).map(
-  ([text, translations]) => [text.trim().replace(/\s+/g, " "), translations] as const,
-)));
-const cyrillic = /[А-Яа-яЁё]/;
+type Translation = readonly [russian: string, ukrainian: string];
+type LegacyTranslation = readonly [english: string, ukrainian: string];
+type Catalog = Record<string, Translation>;
+const sources = import.meta.glob<Catalog>(["./*.json", "!./legacy-ru.json", "!./content-training.json", "!./page.json", "!./counts.json"], {
+  eager: true, import: "default",
+});
+const { "./atlas.json": atlas, "./core.json": core, "./catalog-additions.json": additions, ...sections } = sources;
+const normalize = (text: string) => text.trim().replace(/\s+/gu, " ");
+const messages = new Map([...Object.values(sections), atlas, core, additions].flatMap((catalog) =>
+  Object.entries(catalog ?? {}).map(([source, translation]) => [normalize(source), translation] as const)));
+const legacy = new Map<string, LegacyTranslation>(Object.entries(legacyCatalog).map(([source, translation]) =>
+  [normalize(source), [translation[0], translation[1]]]));
+const cyrillic = /\p{Script=Cyrillic}/u;
 const placeholder = /\{(\d+)\}/g;
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const caches = { en: new Map<string, string>(), uk: new Map<string, string>() };
+const pluralRules = { ru: new Intl.PluralRules("ru"), uk: new Intl.PluralRules("uk") };
+const numberedLabel = /^(-?\d+) (round|turn|payment)s?$/;
+const caches: Record<Language, Map<string, string>> = { ru: new Map(), en: new Map(), uk: new Map() };
 
-const templates = [...messages].flatMap(([source, translation]) => {
-  const slots = [...source.matchAll(placeholder)];
-  if (!slots.length) return [];
-  const literal = source.replace(placeholder, "");
-  if (!cyrillic.test(literal)) return [];
-  return [{
-    pattern: new RegExp(`^${source.split(placeholder).map((part, index) => index % 2 ? "(.*?)" : escapeRegex(part)).join("")}$`),
-    slots: slots.map((slot) => Number(slot[1])), translation, weight: literal.length,
-  }];
-}).sort((a, b) => b.weight - a.weight);
+function messageTemplates<T>(catalog: ReadonlyMap<string, T>) {
+  return [...catalog].flatMap(([source, value]) => {
+    const slots = [...source.matchAll(placeholder)];
+    const literal = source.replace(placeholder, "");
+    if (!slots.length || !/\p{L}/u.test(literal)) return [];
+    return [{
+      pattern: new RegExp(`^${source.split(placeholder).map((part, index) => index % 2 ? "(.*?)" : escapeRegex(part)).join("")}$`),
+      slots: slots.map((slot) => Number(slot[1])), value, weight: literal.length,
+      anchor: source.split(placeholder).filter((_, index) => index % 2 === 0)
+        .reduce((longest, fragment) => fragment.length > longest.length ? fragment : longest, ""),
+    }];
+  }).sort((a, b) => b.weight - a.weight);
+}
 
-function translateMessage(text: string, language: Exclude<Language, "ru">, allowTemplate: boolean): string {
-  const index = language === "en" ? 0 : 1;
-  const exact = messages.get(text);
-  if (exact) return exact[index];
-  if (allowTemplate) for (const { pattern, slots, translation } of templates) {
+const templates = messageTemplates(messages);
+const legacyTemplates = messageTemplates(legacy);
+
+function resolve<T>(text: string, entries: ReturnType<typeof messageTemplates<T>>, render: (value: T) => string, language: Language) {
+  for (const { pattern, slots, value, anchor } of entries) {
+    if (!text.includes(anchor)) continue;
     const match = pattern.exec(text);
     if (!match) continue;
     const values = new Map(slots.map((slot, position) => [slot, match[position + 1]]));
-    return translation[index].replace(placeholder, (token, input: string) => {
-      const value = values.get(Number(input));
-      return value === undefined ? token : translateMessage(value, language, false);
+    return render(value).replace(placeholder, (token, input: string) => {
+      const matchValue = values.get(Number(input));
+      return matchValue === undefined ? token : translateMessage(matchValue, language);
     });
   }
+}
+
+function lookup(text: string, language: Language): string | undefined {
+  if (language !== "en") {
+    const index = language === "ru" ? 0 : 1;
+    const message = messages.get(text);
+    if (message) return message[index];
+  }
+  if (cyrillic.test(text)) {
+    const index = language === "en" ? 0 : 1;
+    const old = legacy.get(text);
+    if (old) return language === "ru" ? text : old[index];
+    const oldTemplate = resolve(text, legacyTemplates, (value) => value[index], language);
+    if (oldTemplate !== undefined) return language === "ru" ? text : oldTemplate;
+  }
+  if (language !== "en") return resolve(text, templates, (value) => value[language === "ru" ? 0 : 1], language);
+}
+
+function translateMessage(text: string, language: Language): string {
+  const count = language !== "en" && numberedLabel.exec(text);
+  if (count) {
+    const [value, unit] = [count[1], count[2] as keyof typeof counts];
+    const category = pluralRules[language].select(Number(value));
+    const forms = counts[unit][language];
+    return `${value} ${category === "one" ? forms.one : category === "few" ? forms.few : forms.other}`;
+  }
+  const match = lookup(text, language);
+  if (match !== undefined) return match;
+
   // Map badges and army cards also join independent labels for a compact readout.
-  if (text.startsWith("· ")) return `· ${translateMessage(text.slice(2), language, allowTemplate)}`;
-  if (text.endsWith(" ·")) return `${translateMessage(text.slice(0, -2), language, allowTemplate)} ·`;
-  if (text.includes(" · ")) return text.split(" · ").map((part) => translateMessage(part, language, allowTemplate)).join(" · ");
+  if (text.startsWith("· ")) return `· ${translateMessage(text.slice(2), language)}`;
+  if (text.endsWith(" ·")) return `${translateMessage(text.slice(0, -2), language)} ·`;
+  if (text.includes(" · ")) return text.split(" · ").map((part) => translateMessage(part, language)).join(" · ");
   const stem = text.replace(/[.:!?]$/, "");
   if (stem !== text) {
-    const message = messages.get(stem);
-    if (message) return message[index] + text.at(-1);
+    const message = lookup(stem, language);
+    if (message !== undefined) return message + text.at(-1);
+  }
+  const numbered = /^(.*?)( \d+)$/.exec(text);
+  if (numbered) {
+    const name = lookup(numbered[1], language);
+    if (name !== undefined) return name + numbered[2];
   }
   return text;
 }
 
 export function translate(text: string, language = currentLanguage()): string {
-  if (language === "ru" || !cyrillic.test(text)) return text;
+  if (language === "en" && !cyrillic.test(text)) return text;
+  if (!/\p{L}/u.test(text)) return text;
   const cache = caches[language];
   const cached = cache.get(text);
   if (cached !== undefined) return cached;
   const trimmed = text.trim();
-  const normalized = trimmed.replace(/\s+/g, " ");
-  const localized = translateMessage(normalized, language, true);
+  const normalized = normalize(trimmed);
+  const localized = translateMessage(normalized, language);
   const result = localized === normalized ? text : text.replace(trimmed, () => localized);
   if (cache.size >= 3000) cache.clear();
   cache.set(text, result);

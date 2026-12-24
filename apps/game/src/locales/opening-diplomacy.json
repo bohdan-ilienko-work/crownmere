@@ -1,0 +1,118 @@
+{
+  "Attitude of «{0}» toward «{1}» {2}": [
+    "Отношение «{0}» к «{1}» {2}",
+    "Ставлення «{0}» до «{1}» {2}"
+  ],
+  "Relations with other realms": [
+    "Отношения с остальными державами",
+    "Відносини з рештою держав"
+  ],
+  "The Carps demand that the road to the eastern crossing over the White Braid be opened.": [
+    "Карпы требуют открыть дорогу к восточной переправе через Белую Косицу.",
+    "Коропи вимагають відкрити дорогу до східної переправи через Білу Косу."
+  ],
+  "The Herons claim the crossing as part of the White Braid frontier and demand that the Carps withdraw their troops.": [
+    "Цапли считают переправу частью рубежа Белой Косицы и требуют отвода карповых войск.",
+    "Чаплі вважають переправу частиною рубежу Білої Коси й вимагають відведення військ Коропів."
+  ],
+  "The Otters demand that the Beavers reopen the trade passage through Damhold Harbor.": [
+    "Выдры требуют восстановить торговый проход через Плотинскую гавань, закрытый Бобрами.",
+    "Видри вимагають відновити торговий прохід через Гребельську гавань, закритий Бобрами."
+  ],
+  "The Toads consider their charter of fealty void after the Carps broke their promise to protect Toad merchants.": [
+    "Жабы считают грамоту подчинения недействительной после того, как Карпы нарушили обещание защитить их купцов.",
+    "Ропухи вважають грамоту про підлеглість недійсною після того, як Коропи порушили обіцянку захищати їхніх купців."
+  ],
+  "The Beavers demand compensation for caravans lost during the last border war.": [
+    "Бобры требуют возмещения за караваны, потерянные во время прошлой пограничной войны.",
+    "Бобри вимагають відшкодування за каравани, втрачені під час попередньої прикордонної війни."
+  ],
+  "The Otters demand recognition of their right to use the old road to Heather Port.": [
+    "Выдры требуют признать их право на старую дорогу к Вересковому порту.",
+    "Видри вимагають визнати їхнє право користуватися старою дорогою до Вересового порту."
+  ],
+  "The Reapers seek free passage for their ships into Frost Harbor.": [
+    "Косари добиваются свободного прохода своих судов в Студёную гавань.",
+    "Косарі домагаються вільного проходу своїх суден до Студеної гавані."
+  ],
+  "The Islanders dispute the toll the Otters charge ships bound for Cedar Harbor.": [
+    "Островники оспаривают сбор Выдр с судов, идущих к Кедровой гавани.",
+    "Острів’яни оскаржують збір, який Видри стягують із суден, що прямують до Кедрової гавані."
+  ],
+  "The Poolfolk demand the right to unload their northern catch at Frost Harbor.": [
+    "Омутники требуют права выгружать северный улов в Студёной гавани.",
+    "Вирники вимагають права вивантажувати північний улов у Студеній гавані."
+  ],
+  "The Damwrights demand the return of the forest road from Foothills to Salt Row.": [
+    "Плотники требуют вернуть лесную дорогу от Подгорья к Соляным рядам.",
+    "Греблярі вимагають повернути лісову дорогу від Підгір’я до Соляних рядів."
+  ],
+  "The Runners dispute the toll for passage through Fox Ridge.": [
+    "Полозы оспаривают сбор за проход сквозь Лисью Гриву.",
+    "Полози оскаржують збір за прохід через Лисячу Гриву."
+  ],
+  "The Rowanfolk demand that Heather Port lift the duty on their grain barges.": [
+    "Рябинники требуют снять пошлину с их зерновых барж в Вересковом порту.",
+    "Горобинники вимагають скасувати мито на їхні зернові баржі у Вересовому порту."
+  ],
+  "The Stillwaters demand passage between the islands free of the new Cedar tolls.": [
+    "Тиховоды требуют прохода между островами без новых кедровых сборов.",
+    "Тиховоди вимагають проходу між островами без нових кедрових зборів."
+  ],
+  "The Whitewings claim the rice fields along the southern road.": [
+    "Белокрылы считают рисовые поля у южней дороги своими.",
+    "Білокрили вважають рисові поля поблизу південної дороги своїми."
+  ],
+  "The Brightscales demand the restoration of their privileges at North Pier.": [
+    "Яркочешуй требуют восстановить льготы в Северном моле.",
+    "Яскраволускі вимагають відновити пільги в Північному молі."
+  ],
+  "The Barkfolk demand a share of the proceeds from the border woods of the Far March.": [
+    "Короеды требуют разделить выручку с пограничных лесов Дальней межи.",
+    "Короїди вимагають поділити виторг із прикордонних лісів Дальньої межі."
+  ],
+  "The Moonfolk say the old boundary markers grant them the western ridges of Flint Hollow.": [
+    "Лунники считают, что старые межевые знаки отдают им западные кряжи Кремнёвой пади.",
+    "Місячники вважають, що старі межові знаки віддають їм західні кряжі Крем’яного видолинка."
+  ],
+  "The Heatherfolk seek a safe berth for their northern caravans.": [
+    "Вересковые добиваются безопасного причала для северных караванов.",
+    "Вересові домагаються безпечного причалу для північних караванів."
+  ],
+  "The Crimsons demand that a new boundary be drawn along the salt road.": [
+    "Багряники требуют провести новую межу у соляной дороги.",
+    "Багряники вимагають провести нову межу біля соляної дороги."
+  ],
+  "The Alderfolk dispute the duty charged on ships leaving Jasper Wharf.": [
+    "Ольховики оспаривают пошлину за выход из Яшмовой пристани.",
+    "Вільшаники оскаржують мито за вихід із Яшмової пристані."
+  ],
+  "The Reedfolk demand the return of their old docking rights at Crimson Shore.": [
+    "Тростниковые требуют вернуть старые причальные права на Багряном берегу.",
+    "Тростинові вимагають повернути давні права на причалювання на Багряному березі."
+  ],
+  "The Darkwaters demand an end to boat inspections at Bright Roads.": [
+    "Темноводы требуют отменить досмотр лодок у Светлого рейда.",
+    "Темноводи вимагають скасувати огляд човнів біля Світлого рейду."
+  ],
+  "The Shellfolk dispute the boundary of the fishing grounds on Cedar Island.": [
+    "Ракушники оспаривают границу промыслов на Кедровом острове.",
+    "Мушельники оскаржують межу промислів на Кедровому острові."
+  ],
+  "A claim to the province of {0} and its border roads.": [
+    "Претензия на провинцию «{0}» и её пограничные дороги.",
+    "Претензія на провінцію «{0}» та її прикордонні дороги."
+  ],
+  "The realms dispute the maritime border off the province of {0}.": [
+    "Державы оспаривают морскую границу у провинции «{0}».",
+    "Держави оскаржують морський кордон біля провінції «{0}»."
+  ],
+  "A dispute over merchant ships’ right to call at the port of {0}.": [
+    "Спор о праве торговых судов заходить в порт «{0}».",
+    "Суперечка щодо права торговельних суден заходити до порту «{0}»."
+  ],
+  "A demand for compensation for merchants detained after a previous agreement was broken.": [
+    "Требование возмещения за купцов, задержанных после нарушения прежнего соглашения.",
+    "Вимога відшкодування за купців, затриманих після порушення попередньої угоди."
+  ]
+}

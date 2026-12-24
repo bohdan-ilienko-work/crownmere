@@ -71,14 +71,14 @@ const coastalDocks: Partial<Record<string, Point>> = {
 const settlementSites: readonly Omit<Province, 'unclippedLandCell'>[] = [
   ...authored.provinces.map((city) => ({
     ...city,
-    name: city.id === imperialCapitalId ? 'Венечный двор' : city.name,
+    name: city.id === imperialCapitalId ? 'Crown Court' : city.name,
     ...(onEasternMainland(city.sector)
       ? { landmassId: 'east' as const, gate: relocateEasternPoint(city.gate), dock: city.dock && relocateEasternPoint(city.dock) }
       : { landmassId: 'west' as const }),
   })),
-  { id: 'P25', name: 'Кедровая гавань', sector: 1, landmassId: 'cedar', type: 'marketTown', gate: [522, 305], dock: [508, 281] },
-  { id: 'P26', name: 'Соляной мыс', sector: 6, landmassId: 'cedar', type: 'hamlet', gate: [570, 320], dock: [600, 342] },
-  { id: 'P27', name: 'Янтарный рейд', sector: 3, landmassId: 'amber', type: 'marketTown', gate: [510, 558], dock: [514, 521] },
+  { id: 'P25', name: 'Cedar Harbor', sector: 1, landmassId: 'cedar', type: 'marketTown', gate: [522, 305], dock: [508, 281] },
+  { id: 'P26', name: 'Salt Cape', sector: 6, landmassId: 'cedar', type: 'hamlet', gate: [570, 320], dock: [600, 342] },
+  { id: 'P27', name: 'Amber Roads', sector: 3, landmassId: 'amber', type: 'marketTown', gate: [510, 558], dock: [514, 521] },
   ...archipelagoSettlements,
 ];
 const settlements = settlementSites.map((city) => ({ ...city, dock: coastalDocks[city.id] ?? city.dock }));
@@ -111,7 +111,7 @@ export const atlas = {
   coordinates: { ...authored.coordinates, dimensions: worldDimensions },
   provinceRule: {
     ...authored.provinceRule,
-    clipping: 'Границы проходят по ближайшим городским воротам на том же материке или острове и заканчиваются на побережье.',
+    clipping: 'Boundaries follow the closest city gates on the same continent or island and stop at the coast.',
   },
   provinces: settlements.map((province): Province => ({
     ...province,

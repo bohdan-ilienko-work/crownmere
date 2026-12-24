@@ -10,6 +10,8 @@ import type { BoardMarker } from "../view/Board";
 import { alliedBattleAnnotations, battleFaction, BattleReinforcements, battleSettlementMarkers, battleStructureMarkers } from "./CombatView";
 import type { Combat, CombatLocation } from "./CombatView";
 import { battleSiegeSites, battleUnitWallView, siegeDamageNotice, siegeSiteMarkers, wallRepulseNotice } from "./battleSiege";
+import { battleMountMarkers } from "./battleMountMarkers";
+import { splitMountedMarkers } from "./battleMountedMarkers";
 import { Button, Dialog, factionColor, factionName } from "./ui";
 import "./Replay.css";
 
@@ -28,7 +30,7 @@ function formatTick(tick: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMarker[] {
+function replayMarkers(combat: ReplayCombat, location: CombatLocation, reducedMotion: boolean): BoardMarker[] {
   const factionOf = (side: BattleSide) => battleFaction(side, location);
   const alignment = (side: BattleSide) => side === location.playerSide ? "friendly" as const : "enemy" as const;
   const heading = (facing: readonly [number, number]) => Math.atan2(facing[0], -facing[1]);
@@ -40,7 +42,7 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     }));
     markers.push({
       id: "replay-ring", kind: "landmark", point: tacticalToWorld(combat.state.spec.meeting, location.field),
-      color: "#E6CF9B", label: "Круг", radius: NAVAL_CIRCLE_RADIUS / atlas.coordinates.tacticalUnitsPerStep,
+      color: "#E6CF9B", label: "Circle", radius: NAVAL_CIRCLE_RADIUS / atlas.coordinates.tacticalUnitsPerStep,
     });
     return markers;
   }
@@ -52,16 +54,20 @@ function replayMarkers(combat: ReplayCombat, location: CombatLocation): BoardMar
     id: unit.id, kind: "unit", point: tacticalToWorld(unit.position, location.field),
     faction: unit.faction ?? factionOf(unit.side), color: factionColor(unit.faction ?? factionOf(unit.side)), side: alignment(unit.side),
     unitType: unit.kind, strength: unit.strength, heading: heading(unit.facing), moving: unit.path.length > 0,
+    battleTick: combat.state.tick, snapMotion: reducedMotion,
+    yieldingTo: unit.trafficYield?.forUnitId,
     formation: unit.formation, spacing: battleUnitSpacing(unit), pace: unit.pace, dismounted: unit.dismounted,
     closeCombat: combat.state.tick > 0 && battleArcherInMelee(combat.state, unit, terrain),
     meleeTargetId: combat.state.tick ? battleUnitMeleeOpponent(combat.state, unit, terrain) : undefined,
     figures: battleUnitFigureLimit(unit), commander: Boolean(unit.commander), routed: unit.routed, ...battleUnitWallView(combat.state, unit, terrain),
   }));
-  markers.push(...battleStructureMarkers(combat.state, location), ...alliedBattleAnnotations(combat.state, location, terrain),
+  splitMountedMarkers(markers, combat.state, location.field, terrain);
+  markers.push(...battleMountMarkers(combat.state, location, terrain), ...battleStructureMarkers(combat.state, location),
+    ...alliedBattleAnnotations(combat.state, location, terrain),
     ...battleSettlementMarkers(settlement, siege.length > 0 || combat.state.gateStrength === 0, settlementDamage));
   if (siege.length) markers.push(...siegeSiteMarkers(siege.filter(({ kind }) => kind !== "wall"), location.field));
   else if (location.gate) markers.push({
-    id: "replay-gate", kind: "gate", point: location.gate.point, label: "Ворота", color: "#F0C777", strength: combat.state.gateStrength,
+    id: "replay-gate", kind: "gate", point: location.gate.point, label: "Gate", color: "#F0C777", strength: combat.state.gateStrength,
   });
   return markers;
 }
@@ -114,19 +120,19 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
     return () => cancelAnimationFrame(frame);
   }, [cursor, playing, speed]);
 
-  if (!cursor) return <Dialog title="Повтор боя" onClose={onClose}><p>Начальная расстановка для этого боя не сохранилась.</p></Dialog>;
+  if (!cursor) return <Dialog title={"Battle replay"} onClose={onClose}><p>Initial deployment for this battle was not saved.</p></Dialog>;
 
   const finished = cursor.status !== "running";
   const current = cursor.status === "mismatch" ? ending : cursor;
   const center: Point = opening.state.spec.meeting ?? [opening.state.spec.size[0] / 2, opening.state.spec.size[1] / 2];
   const result = ending.state.result!;
-  const outcome = result.winner === null ? "Оба флота потеряны."
-    : `Победа · ${factionName(result.winner === "attacker" ? location.attacker : location.defender)}`;
-  const summary = cursor.status === "mismatch" ? "Повтор разошёлся с записью. Показано сохранённое состояние боя."
-    : result.reason === "withdrawal" ? "Одна из сторон отступила." : outcome;
+  const outcome = result.winner === null ? "Both fleets lost."
+    : `Victory · ${factionName(result.winner === "attacker" ? location.attacker : location.defender)}`;
+  const summary = cursor.status === "mismatch" ? "Replay diverged from the recording. Showing the saved battle state."
+    : result.reason === "withdrawal" ? "One side retreated." : outcome;
   const siegeNotice = current.kind === "land" && !finished
     ? wallRepulseNotice(current.state, location.playerSide) ?? siegeDamageNotice(current.state) : undefined;
-  return <Dialog title="Повтор боя" onClose={onClose} wide>
+  return <Dialog title={"Battle replay"} onClose={onClose} wide>
     <div className="battle-replay">
       <div className="battle-replay-summary">
         <span>{location.label}</span>
@@ -134,24 +140,25 @@ export function BattleReplay({ opening, ending, location, onClose, reducedMotion
         <time>{formatTick(current.state.tick)} / {formatTick(result.tick)}</time>
       </div>
       <div className="battle-replay-board">
-        <Board mode="battle" center={reliefView?.center ?? tacticalToWorld(center, field)} cameraKey={reliefView?.key}
+        <Board mode="battle" weather={opening.state.spec.weather} center={reliefView?.center ?? tacticalToWorld(center, field)} cameraKey={reliefView?.key}
           bounds={{ minX: field.origin[0], minY: field.origin[1], maxX: field.origin[0] + field.size[0], maxY: field.origin[1] + field.size[1] }}
-          markers={replayMarkers(current, location)} settlement={settlement} settlementDamage={settlementDamage}
+          markers={replayMarkers(current, location, reducedMotion)} settlement={settlement} settlementDamage={settlementDamage}
           wallSectionStrengths={current.kind === "land" ? current.state.wallSectionStrengths : undefined}
           towerStrengths={current.kind === "land" ? current.state.towerStrengths : undefined}
           fallen={current.kind === "land" ? { batches: current.state.fallen, attacker: location.attacker, defender: location.defender } : undefined}
+          projectiles={current.kind === "land" && !reducedMotion && !finished ? current.state : undefined}
           naturalRelief={naturalRelief} fieldCamp={fieldCamp} paused={!playing || reducedMotion}
           showZoomControls pickMode="none" onSelect={ignoreBoardSelection} />
         {current.kind === "land" && <BattleReinforcements state={current.state} location={location}
           onFocus={(point) => setReliefView((prior) => ({ center: tacticalToWorld(point, field), key: (prior?.key ?? 0) + 1 }))} />}
       </div>
-      <progress aria-label="Время повтора" value={finished ? Math.max(1, result.tick) : current.state.tick} max={Math.max(1, result.tick)} />
+      <progress aria-label={"Replay time"} value={finished ? Math.max(1, result.tick) : current.state.tick} max={Math.max(1, result.tick)} />
       <div className="battle-replay-controls">
         <Button primary disabled={finished} onClick={() => setPlaying(!playing)}>
-          <Icon name={playing ? "pause" : "play"} />{playing ? "Пауза" : "Воспроизвести"}
+          <Icon name={playing ? "pause" : "play"} />{playing ? "Pause" : "Play"}
         </Button>
-        <Button aria-label={`Скорость повтора ${speed}×`} onClick={() => setSpeed(speed === 1 ? 2 : 1)}>{speed}×</Button>
-        <Button onClick={() => { setPlaying(false); setReliefView(undefined); setRestart((value) => value + 1); }}><Icon name="back" />С начала</Button>
+        <Button aria-label={`Replay speed ${speed}×`} onClick={() => setSpeed(speed === 1 ? 2 : 1)}>{speed}×</Button>
+        <Button onClick={() => { setPlaying(false); setReliefView(undefined); setRestart((value) => value + 1); }}><Icon name="back" />Restart</Button>
         {finished && <span className="battle-replay-result" role="status">{summary}</span>}
       </div>
     </div>

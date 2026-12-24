@@ -31,7 +31,7 @@ export function realmFactionIdentity(id: number | null | undefined): FactionIden
   if (!uprising) return;
   const { province, number } = uprising;
   return {
-    id, name: `Община «${province.name}»`, banner: standards[number % standards.length],
+    id, name: `${province.name} Commune`, banner: standards[number % standards.length],
     capital: province.id, startIfActive: [province.id],
   };
 }

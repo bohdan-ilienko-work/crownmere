@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest'
-import { battleSiegeTowerStrength, battleWallSectionOpenAt, battleWallSectionStrength, createBattle,
+import { battleSiegeTowerStrength, battleUnitElevation, battleWallSectionOpenAt, battleWallSectionStrength, createBattle,
   deployBattleWallUnit, issueBattleOrder, issueGroupBattleMove, stepBattle, withdrawBattleSide } from './battle'
 import type { BattleSpec, BattleState, BattleTerrain, BattleUnitSpec, BattleWallSegment } from './battle'
-import { battleTravelCost, crossesWall, findBattlePassageRoute, findBattleRoute, insideBattleCourt } from './battle-navigation'
+import { battleTravelCost, crossesWall, findBattlePassageRoute, findBattleRoute, insideBattleCourt, segmentCost } from './battle-navigation'
 import { createBattleReplay, stepBattleReplay } from './battle-replay'
+import { findBattleWallWalk } from './battle-wall-walk'
 
 const outer: BattleWallSegment[] = [
   { id: 'front', from: [80, 40], to: [80, 230], inward: [1, 0], layer: 'outer', height: 5 },
@@ -46,6 +47,101 @@ const specification: BattleSpec = {
   },
 }
 const plain: BattleTerrain = { costAt: () => 1 }
+
+function wallTransferBattle() {
+  return createBattle({ ...specification, units: [
+    { id: 'outside', side: 'attacker', kind: 'P', strength: 100, position: [10, 25] },
+    { id: 'watch', side: 'defender', kind: 'B', strength: 100, position: [92, 70] },
+  ], siege: { ...specification.siege!, wallPositions: [
+    { id: 'start', wall: 'front', wallId: 'front', position: [82, 70], access: [92, 70], elevation: 5 },
+    { id: 'corner', wall: 'back', wallId: 'north', position: [110, 42], access: [110, 51], elevation: 5 },
+    { id: 'end', wall: 'front', wallId: 'front', position: [82, 105], access: [92, 105], elevation: 5 },
+  ] } })
+}
+
+it('walks around a connected wall corner on the shortest deck route and replays the transfer', () => {
+  const state = wallTransferBattle()
+  const watch = state.units[1]
+  expect(deployBattleWallUnit(state, watch.id, 'start', plain)).toBe(true)
+  const opening = structuredClone(state)
+  expect(issueBattleOrder(state, watch.id, { type: 'wall', stationId: 'corner' }, plain)).toBe(true)
+  expect(state.pending[0].wallWalk?.legs.some(leg => leg.joiningWallId === 'north')).toBe(true)
+  for (let tick = 0; tick < 240 && watch.wallStationId !== 'corner'; tick++) {
+    stepBattle(state, plain, [])
+    expect(battleUnitElevation(state, watch, plain)).toBe(5)
+    expect(watch.wallTraversal).toBeUndefined()
+  }
+  expect(watch.wallStationId).toBe('corner')
+  expect(watch.position).toEqual([110, 42])
+  withdrawBattleSide(state, 'attacker')
+  const replay = createBattleReplay({ kind: 'land', state: opening }, { kind: 'land', state }, plain)!
+  while (replay.status === 'running') stepBattleReplay(replay)
+  expect(replay.status).toBe('complete')
+  expect(replay.state).toEqual(state)
+})
+
+it('takes the stairs around a broken panel without walking across the gap', () => {
+  const state = wallTransferBattle()
+  const watch = state.units[1]
+  expect(deployBattleWallUnit(state, watch.id, 'start', plain)).toBe(true)
+  expect(issueBattleOrder(state, watch.id, { type: 'wall', stationId: 'end' }, plain)).toBe(true)
+  for (let tick = 0; tick < 5; tick++) stepBattle(state, plain, [])
+  expect(watch.wallWalk).toBeDefined()
+  state.wallSectionStrengths!['panel-2'] = 0
+  let usedGround = false
+  for (let tick = 0; tick < 240 && watch.wallStationId !== 'end'; tick++) {
+    stepBattle(state, plain, [])
+    const height = battleUnitElevation(state, watch, plain)
+    if (!height) usedGround = true
+    if (watch.position[1] > 76 && watch.position[1] < 86) expect(height).toBe(0)
+  }
+  expect(usedGround).toBe(true)
+  expect(watch.wallStationId).toBe('end')
+})
+
+it('cannot join wall ends across an open corner gap', () => {
+  const state = wallTransferBattle()
+  const siege = state.spec.siege!
+  const [start, corner] = siege.wallPositions
+  expect(findBattleWallWalk(state, start, corner, 'watch')).not.toBeNull()
+  state.spec = { ...state.spec, siege: { ...siege, walls: siege.walls!.map(wall =>
+    wall.id === 'north' ? { ...wall, to: [81, 40] } : wall) } }
+  expect(findBattleWallWalk(state, start, corner, 'watch')).toBeNull()
+})
+
+it('blocks swept flanks at an opening edge and still routes through a gate or breached panel', () => {
+  const state = wallTransferBattle()
+  expect(findBattleRoute(state, [70, 142], [93, 142], plain)).toBeNull()
+  state.gateStrength = 0
+  expect(crossesWall(state, [75, 136.4], [85, 136.4])).toBe(false)
+  expect(segmentCost(state, [75, 136.4], [85, 136.4], plain)).toBe(Infinity)
+  expect(findBattleRoute(state, [70, 142], [93, 142], plain)).not.toBeNull()
+  state.gateStrength = 100
+  state.wallSectionStrengths!['panel-2'] = 0
+  expect(findBattleRoute(state, [70, 81], [93, 81], plain)).not.toBeNull()
+})
+
+it('keeps ladder crest timing while giving a full formation longer to file off', () => {
+  const approach = (strength: number) => {
+    const state = createBattle({ ...specification, units: [
+      { id: 'spear', side: 'attacker', kind: 'P', strength, position: [74, 105] },
+      { id: 'reserve', side: 'defender', kind: 'P', strength: 100, position: [205, 170] },
+    ] })
+    const entry = { id: 'ladder', kind: 'ladder', wall: 'front', wallId: 'front', position: [80, 105], outside: [74, 105],
+      inside: [86, 105], approach: [], openingWidth: 0, elevation: 5 } as const
+    state.ladders = [{ id: entry.id, side: 'attacker', entry, builderId: 'spear', progress: 90, required: 90 }]
+    expect(issueBattleOrder(state, 'spear', { type: 'climb', entryId: entry.id }, plain)).toBe(true)
+    const spear = state.units[0]
+    for (let tick = 0; tick < 46; tick++) stepBattle(state, plain, [])
+    expect(spear.position).toEqual(entry.position)
+    expect(battleUnitElevation(state, spear, plain)).toBe(5)
+    while (spear.wallTraversal && state.tick < 400) stepBattle(state, plain, [])
+    expect(spear.wallTraversal).toBeUndefined()
+    expect(insideBattleCourt(state, spear.position)).toBe(true)
+    return state.tick
+  }
+  expect(approach(100) - approach(20)).toBe(120)
+})
 
 function advanceClashes(state: BattleState, count: number, terrain = plain): void {
   for (let tick = 0; tick < count * 40; tick++) stepBattle(state, terrain, [])

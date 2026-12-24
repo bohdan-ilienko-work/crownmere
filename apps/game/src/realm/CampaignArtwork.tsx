@@ -1,6 +1,7 @@
 import { realmUprisingIdentity } from "@crownmere/simulation";
 import type { RealmLogEntry } from "@crownmere/simulation";
 import { factionColor } from "./ui";
+import { translate } from "../locales/messages";
 import "./campaign-artwork.css";
 
 const artworkDirectory = "../assets/chronicle/factions";
@@ -51,15 +52,16 @@ export function provinceArtwork(kind?: string): CampaignScene {
 }
 
 export function chronicleArtwork(entry: RealmLogEntry): CampaignScene {
+  const text = translate(entry.text, "en");
   if (entry.type === "event") {
     if (entry.eventKind) return provinceArtwork(entry.eventKind);
-    const oldWeather = { "Засуха": "drought", "Благодатные дожди": "rain", "Болезнь": "illness", "Шторм": "storm" } as const;
-    const past = Object.entries(oldWeather).find(([name]) => entry.text.includes(" · " + name));
+    const oldWeather = { "Drought": "drought", "Bountiful Rains": "rain", "Illness": "illness", "Storm": "storm" } as const;
+    const past = Object.entries(oldWeather).find(([name]) => text.includes(" · " + name));
     if (past) return past[1];
-    return entry.text.includes("Голод") ? "drought" : "kingdom";
+    return text.includes("Famine") ? "drought" : "kingdom";
   }
   switch (entry.type) {
-    case "battle": return entry.text.includes("Морской") ? "harbor" : entry.text.startsWith("Штурм") ? "siege" : "battle";
+    case "battle": return text.includes("Naval") ? "harbor" : text.startsWith("Assault") ? "siege" : "battle";
     case "siege": case "capture": return "siege";
     case "diplomacy": return "council";
     case "naval": return "harbor";

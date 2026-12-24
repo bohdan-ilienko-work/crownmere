@@ -76,14 +76,14 @@ describe('naval army transport', () => {
     const { state, army, fleet } = starter();
     const starterShips = fleet.ships;
     fleet.ships = starterShips.slice(0, 1);
-    expect(realmEmbarkProblem(state, army.id, fleet.id, 'P01')).toBe('Во флоте нет места для всей армии.');
+    expect(realmEmbarkProblem(state, army.id, fleet.id, 'P01')).toBe('The fleet has too little room for the whole army.');
     fleet.ships = starterShips;
     let crossing = embark(state, army.id, fleet.id);
     const guestPort = port('P13');
     const defending = crossing.fleets.find(({ faction }) => faction === 4)!;
     defending.position = [guestPort.dock![0], guestPort.dock![1] - 12];
     crossing.fleets.find(({ id }) => id === fleet.id)!.position = guestPort.dock!;
-    expect(realmDisembarkProblem(crossing, army.id, fleet.id, guestPort.id)).toContain('права прохода');
+    expect(realmDisembarkProblem(crossing, army.id, fleet.id, guestPort.id)).toContain('right of passage');
     expect(offerAgreement(crossing.diplomacy, 1, 4, 'passage').ok).toBe(true);
     expect(respondToAgreement(crossing.diplomacy, 4, crossing.diplomacy.pending!.id, true).ok).toBe(true);
     expect(planRealmDisembark(crossing, army.id, fleet.id, guestPort.id)).toMatchObject({ hostile: false, movementCost: 0 });
@@ -114,7 +114,7 @@ describe('naval army transport', () => {
     expect(actRealm(loaded, { type: 'disband', unitIds: [fleet.ships[0].id] })).toMatchObject({ state: loaded, error: expect.any(String) });
     const divided = actRealm(loaded, { type: 'transfer-ships', fleetId: fleet.id, shipIds: [fleet.ships[0].id], targetFleetId: target.id });
     expect(divided.state).toBe(loaded);
-    expect(divided.error).toContain('не хватит места');
+    expect(divided.error).toContain('too little room');
     const merged = commit(loaded, { type: 'transfer-ships', fleetId: fleet.id, shipIds: fleet.ships.map(({ id }) => id), targetFleetId: target.id });
     expect(merged.fleets.find(({ id }) => id === fleet.id)).toBeUndefined();
     expect(realmFleetCargo(merged, target.id)[0]).toMatchObject({ id: army.id, position: target.position, units: army.units, commanderId: army.commanderId });

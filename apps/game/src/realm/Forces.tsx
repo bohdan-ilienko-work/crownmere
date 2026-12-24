@@ -36,14 +36,14 @@ export function Forces({ groups, realm, selected, type, changeType, close, choos
 
   return <section ref={drawer} id="realm-forces" className="forces-drawer" aria-labelledby="realm-forces-title">
     <header className="forces-drawer-heading">
-      <h2 id="realm-forces-title">Ваши войска</h2>
-      <div className="forces-drawer-tabs" role="group" aria-label="Тип войск">
+      <h2 id="realm-forces-title">Your forces</h2>
+      <div className="forces-drawer-tabs" role="group" aria-label={"Force type"}>
         <button ref={type === "army" ? activeTab : undefined} type="button" aria-pressed={type === "army"}
-          onClick={() => changeType("army")}>Армии</button>
+          onClick={() => changeType("army")}>Armies</button>
         <button ref={type === "fleet" ? activeTab : undefined} type="button" aria-pressed={type === "fleet"}
-          onClick={() => changeType("fleet")}>Флоты</button>
+          onClick={() => changeType("fleet")}>Fleets</button>
       </div>
-      <button type="button" className="forces-drawer-close" title="Закрыть список войск" aria-label="Закрыть список войск"
+      <button type="button" className="forces-drawer-close" title={"Close forces list"} aria-label={"Close forces list"}
         onClick={() => close(true)}><Icon name="close" /></button>
     </header>
     <div key={type} className="forces-drawer-scroll">
@@ -53,23 +53,23 @@ export function Forces({ groups, realm, selected, type, changeType, close, choos
           const count = group.type === "army" ? group.units.length : group.ships.length;
           const carrier = group.type === "army" && group.embarkedOn ? heroForGroup(realm.heroes, group.embarkedOn) : undefined;
           const embarked = group.type === "army" && Boolean(group.embarkedOn);
-          const location = embarked ? (carrier ? `На борту · ${carrier.name}` : "На борту")
-            : group.held ? "Ожидает возвращения" : group.type === "army" && group.cityId ? provinceName(group.cityId)
-              : group.type === "army" && group.siegeCityId ? `Осада · ${provinceName(group.siegeCityId)}`
-                : group.type === "army" ? "В поле" : "На воде";
+          const location = embarked ? (carrier ? `Aboard · ${carrier.name}` : "On board")
+            : group.held ? "Awaiting return" : group.type === "army" && group.cityId ? provinceName(group.cityId)
+              : group.type === "army" && group.siegeCityId ? `Siege · ${provinceName(group.siegeCityId)}`
+                : group.type === "army" ? "In the field" : "At sea";
           return <li key={group.id}>
             <button type="button" className="forces-drawer-row" disabled={group.held || embarked}
               aria-pressed={selected === group.id} onClick={() => choose(group)}>
               <span className="forces-drawer-glyph"><Icon name={group.type === "army" ? "sword" : "flag"} /></span>
               <span className="forces-drawer-unit">
-                <b>{commander?.name ?? (group.type === "army" ? "Отряд " + group.id.split("-").at(-1) : "Флот")}</b>
-                <small>{location} · {count} {group.type === "army" ? "отр." : "суд."}</small>
+                <b>{commander?.name ?? (group.type === "army" ? "Unit " + group.id.split("-").at(-1) : "Fleet")}</b>
+                <small>{location} · {count} {group.type === "army" ? "units" : "ships"}</small>
               </span>
-              <strong>{Math.floor(group.movement)} ОП</strong>
+              <strong>{`${Math.floor(group.movement)} MP`}</strong>
             </button>
           </li>;
         })}
-      </ul> : <p>{type === "army" ? "Полевых армий пока нет." : "Флотилий пока нет."}</p>}
+      </ul> : <p>{type === "army" ? "No field armies yet." : "No fleets yet."}</p>}
     </div>
   </section>;
 }

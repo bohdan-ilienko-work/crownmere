@@ -1,6 +1,7 @@
 import { atlas, landCost, landscape, willowThickets, worldContinentAt } from '@crownmere/simulation';
 import type { Point } from '@crownmere/simulation';
 import { color, isWithin, offset, rng, tint, type BoardBounds, type Surface } from './geometry';
+import { drawGroundPlant } from './tactical-plant-models';
 
 type Biome = (typeof landscape.forests)[number]['palette'];
 type Timber = 'spruce' | 'pine' | 'oak' | 'birch' | 'willow';
@@ -108,10 +109,10 @@ function crown(surface: Surface, point: Point, bottom: number, height: number, r
 
 function bough(surface: Surface, center: Point, bottom: number, top: number, radius: number, shade: string,
   angle: number, lean: number, random: () => number) {
-  const sides = 6;
+  const sides = 8;
   const skirt = Array.from({ length: sides }, (_, index) => {
     const phi = angle + index * 2 * Math.PI / sides;
-    const scale = .83 + random() * .23;
+    const scale = (index % 2 ? .72 : .96) + random() * .20;
     return vertex(offset(center, radius * Math.cos(phi) * scale, radius * Math.sin(phi) * scale), bottom + radius * (random() - .5) * .22);
   });
   const middle = vertex(center, bottom - radius * .21);
@@ -119,7 +120,7 @@ function bough(surface: Surface, center: Point, bottom: number, top: number, rad
   for (let index = 0; index < sides; index += 1) {
     const next = (index + 1) % sides;
     const light = Math.cos(angle + index * 2 * Math.PI / sides + 1.1) * .18;
-    surface.triangle(skirt[index], skirt[next], tip, tint(shade, .98 + light));
+    surface.triangle(skirt[index], skirt[next], tip, tint(shade, (index % 2 ? 1.05 : .92) + light));
     surface.triangle(skirt[next], skirt[index], middle, tint(shade, .67 + light * .55));
   }
 }
@@ -136,9 +137,41 @@ function trunk(surface: Surface, point: Point, height: number, radius: number, p
     const d = offset(point, Math.cos(phi) * radius * .67, Math.sin(phi) * radius * .67);
     const shade = tint(bark, .88 + Math.cos(phi + 1.1) * .16);
     surface.quad(vertex(a, .045), vertex(b, .045), vertex(c, height), vertex(d, height), shade);
+    if (index % 2 === 0) {
+      const tip = vertex(offset(point, radius * (index ? 2.55 : 3.14), 0, phi + .49), .071);
+      const knot = vertex(offset(point, radius * 1.11, 0, phi + .49), height * .21);
+      surface.triangle(vertex(a, .043), tip, knot, tint(bark, .81));
+      surface.triangle(knot, tip, vertex(b, .043), shade);
+    }
     if (pale && index % 2 === 0) {
       const stem = offset(point, Math.cos(phi) * radius * 1.13, Math.sin(phi) * radius * 1.13);
       surface.triangle(vertex(a, height * .22), vertex(b, height * .18), vertex(stem, height * .10), '#625849');
+    }
+  }
+}
+
+// Smaller, two-ring sprays give the sides of each tree an asymmetric silhouette.
+function spray(surface: Surface, point: Point, radius: number, height: number, angle: number, shade: string,
+  willow: boolean, random: () => number) {
+  const center = offset(point, radius * .76, 0, angle);
+  const peak = vertex(center, height + radius * .60);
+  const bottom = vertex(offset(point, radius * .51, 0, angle), height - radius * .47);
+  const branch = vertex(point, height - radius * .96);
+  const ring = Array.from({ length: 5 }, (_, i) =>
+    vertex(offset(center, radius * (.39 + random() * .24), 0, angle + i * Math.PI * .4),
+      height + radius * (random() - .5) * .35));
+  surface.triangle(branch, bottom, vertex(offset(point, 0, radius * .21, angle), height - radius * .69), '#665442');
+  for (let i = 0; i < ring.length; i++) {
+    const next = ring[(i + 1) % ring.length];
+    const light = Math.cos(angle + i * Math.PI * .4 + 1.1) * .16;
+    surface.triangle(ring[i], next, peak, tint(shade, 1.09 + light));
+    surface.triangle(next, ring[i], bottom, tint(shade, .76 + light));
+    if (willow) {
+      const [x, y, z] = ring[i];
+      const end = vertex(offset([x, y], radius * .07, 0, angle), Math.max(.39, z - radius * (.76 + random() * .69)));
+      const bend = vertex(offset([x, y], radius * .17, radius * .14, angle), z - radius * .38);
+      surface.triangle(ring[i], next, bend, tint(shade, .93 + light));
+      surface.triangle(ring[i], bend, end, tint(shade, 1.08 + light));
     }
   }
 }
@@ -149,14 +182,12 @@ function woodlandTree(surface: Surface, point: Point, grove: Grove, random: () =
   const conifer = kind === 'spruce' || kind === 'pine';
   const mature = random() > .27;
   const age = mature ? .82 + random() * .42 : .52 + random() * .23;
-  const edgeScale = .79 + Math.min(grove.edge / 10, 1) * .23;
+  const edgeScale = .61 + Math.min(grove.edge / 9, 1) * .36;
   const radius = (kind === 'oak' || kind === 'willow' ? 2.45 : kind === 'birch' ? 1.65 : 1.8) * age * edgeScale;
   const height = radius * (conifer ? 4.1 + random() * 1.1 : kind === 'birch' ? 4.2 : 2.65 + random() * .48);
   const shades = leaves[kind];
   const shade = shades[Math.floor(random() * shades.length)];
   const angle = random() * 2 * Math.PI;
-  const base = biomes[palette].floor;
-  surface.disc(offset(point, radius * .46, radius * .42), radius * .79, .054, tint(base, .82), 6, .73);
   trunk(surface, point, height * .63, radius * (kind === 'birch' ? .105 : .13), kind === 'birch', angle);
   if (kind === 'spruce') {
     bough(surface, point, height * .35, height * .73, radius, shade, angle, .09, random);
@@ -173,6 +204,13 @@ function woodlandTree(surface: Surface, point: Point, grove: Grove, random: () =
     const lobe = offset(point, radius * .65, radius * .10, angle);
     const hanging = kind === 'willow' ? .24 : kind === 'pine' ? .59 : .47;
     crown(surface, lobe, height * hanging, height * (kind === 'pine' ? .32 : .41), radius * .62, shade, angle + .5, irregular, .28);
+    const count = kind === 'willow' ? 4 : kind === 'oak' ? 2 : 1;
+    for (let j = 0; j < count; j++) {
+      const bearing = angle + (j + 1) * Math.PI * 2 / (count + 1) + random() * .38;
+      const up = height * (hanging + .14 + random() * .13);
+      spray(surface, point, radius * (.79 + random() * .20), up, bearing,
+        random() < .76 ? shade : shades[Math.floor(random() * shades.length)], kind === 'willow', random);
+    }
   }
 }
 
@@ -190,7 +228,11 @@ function fallenWood(surface: Surface, point: Point, length: number, angle: numbe
       tint('#776344', .83 + Math.cos(side * Math.PI * 2 / 5) * .24));
     const end = vertex(offset(point, length / 2, 0, angle), .08 + radius * 1.05);
     surface.triangle(far, vertexAt(length / 2, next), end, side % 2 === 0 ? '#B19B69' : '#8C7854');
+    surface.triangle(near, vertexAt(-length / 2, next), vertex(offset(point, -length / 2, 0, angle), .08 + radius), '#B5966B');
   }
+  const stub = vertex(offset(point, length * .18, radius * 1.61, angle), radius * 3.28);
+  surface.triangle(vertexAt(0, 0), vertexAt(length * .10, 0), stub, '#705037');
+  surface.triangle(vertexAt(0, 1), vertexAt(0, 0), stub, '#644733');
 }
 
 function undergrowth(surface: Surface, point: Point, grove: Grove, random: () => number, clear: (point: Point) => boolean) {
@@ -200,12 +242,27 @@ function undergrowth(surface: Surface, point: Point, grove: Grove, random: () =>
   const angle = random() * 2 * Math.PI;
   const { moss, saplings } = biomes[palette];
   const length = 1.7 + random() * 1.85;
-  if (grove.inside && rhythm < .035
+  const seed = Math.floor(random() * 0x7fffffff);
+  if (grove.inside && rhythm < .085
     && clear(offset(point, -length / 2, 0, angle)) && clear(offset(point, length / 2, 0, angle))) {
     fallenWood(surface, point, length, angle);
-  } else if (rhythm < .47) {
-    surface.disc(point, radius * 1.87, .052, tint(moss, .88 + random() * .12), 5, .76);
-    surface.disc(offset(point, radius * .54, -radius * .61), radius * .78, .057, tint(moss, .91), 5, .71);
+    const fungi = offset(point, -.58, length * .16, angle);
+    if (clear(fungi)) drawGroundPlant(surface, { kind: 'fungi', point: fungi, scale: 1.14, angle, seed });
+  } else if (rhythm < .33) {
+    const pale = palette === 'pine';
+    const kind = palette === 'wetland' ? 'sedge' : pale ? 'fern' : 'bramble';
+    drawGroundPlant(surface, { kind, point, scale: 1.16 + radius * .78, angle, seed });
+  } else if (rhythm < .63) {
+    const base = .058 + random() * .005;
+    surface.disc(point, radius * 1.47, base, tint(moss, .78 + random() * .11), 6, .76);
+    // Scattered leaf litter on the moss. Individual folded leaves, not a second flat disc.
+    for (let leaf = 0; leaf < 5; leaf++) {
+      const bearing = angle + leaf * 2.4;
+      const root = offset(point, radius * (.26 + random() * .7), 0, bearing);
+      const tip = vertex(offset(root, .17 + random() * .17, .03, bearing), base + .036);
+      surface.triangle(vertex(root, base + .02), vertex(offset(root, .11, -.09, bearing), base + .088), tip, '#A49954');
+      surface.triangle(vertex(root, base + .02), vertex(offset(root, .12, .09, bearing), base + .05), tip, '#93834B');
+    }
   } else {
     for (let fan = 0; fan < 4; fan++) {
       const leaf = angle + fan * 1.57 + random() * .35;
@@ -264,12 +321,12 @@ export function drawTacticalForest(surface: Surface, bounds: BoardBounds, exclud
       if (!grove || !clear(point)) continue;
       const [u, v] = point;
       const neighborhood = Math.sin(u * .13 + v * .075) * Math.cos(v * .11 - u * .055);
-      const open = .23 + Math.min(grove.edge / 8, 1) * .77;
+      const open = .15 + Math.min(grove.edge / 10, 1) * .85;
       const density = Math.max(.22, grove.forest.density * (.92 + neighborhood * .48));
       if (grove.inside && random() < density * open && terrainCost(point) === 1.5) {
         const footprint = [offset(point, 1, 0), offset(point, -1, 0), offset(point, 0, 1), offset(point, 0, -1)];
         if (footprint.every(clear)) trees.push({ point, grove, priority: random(), x, y });
-      } else if (random() < (grove.inside ? .53 : .19)) {
+      } else if (random() < (grove.inside ? .59 : .27)) {
         undergrowth(surface, point, grove, random, clear);
       }
     }

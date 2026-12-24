@@ -107,7 +107,7 @@ export function reconcileRealmMarchPermissions(state: RealmState): void {
     if (!port || allowsRealmDock(state, fleet.faction, port.owner)) continue;
     delete fleet.marchOrder;
     if (port.owner !== null) interruptRealmFleetPassage(state, fleet, port.owner, dockId);
-    else noteRealm(state, 'naval', 'Маршрут отменён · причал назначения закрыт.', fleet.faction, [fleet.faction]);
+    else noteRealm(state, 'naval', 'Route cancelled · destination pier closed.', fleet.faction, [fleet.faction]);
   }
 }
 
@@ -178,7 +178,7 @@ export function forecastRealmFleetMarch(state: RealmState, fleetId: string, targ
   const route = limitRoute(order.route, prefix.cost);
   const clip = (part: LandRoute, movement: number) => clipFleetRoute({ ...fleet, position: part.points[0], movement }, part, options)?.route;
   const legs = travelLegs(route, fleet.faction === state.turn ? fleet.movement : 0, realmFleetMarchBudget(fleet.faction), clip);
-  return forecast(route, order.target, legs, seaContact(state, fleet, order.target, true), prefix.obstructed ? 'Маршрут преграждён.' : undefined);
+  return forecast(route, order.target, legs, seaContact(state, fleet, order.target, true), prefix.obstructed ? 'The route is blocked.' : undefined);
 }
 
 export function keepRealmMarchRemainder(group: RealmArmy | Fleet, journey: RealmMarchOrder, route: LandRoute, interrupted: boolean): void {
@@ -189,16 +189,16 @@ export function keepRealmMarchRemainder(group: RealmArmy | Fleet, journey: Realm
 
 function executeLandLeg(state: RealmState, army: RealmArmy, order: RealmMarchOrder): string | undefined {
   const leg = clipRealmLandMarch(state, army, order, false);
-  if (leg.route.cost <= EPSILON) return leg.explanation ?? 'Армии недоступен этот маршрут.';
+  if (leg.route.cost <= EPSILON) return leg.explanation ?? 'This route is unavailable to the army.';
   const error = applyLandMarch(state, army, leg);
   if (!error) keepRealmMarchRemainder(army, order, leg.route, Boolean(leg.contact));
   return error;
 }
 
 export function startRealmMarch(state: RealmState, army: RealmArmy, target: Point): string | undefined {
-  if (realmPassageLocked(state, army.id)) return 'Армия выполняет приказ об отходе.';
+  if (realmPassageLocked(state, army.id)) return 'The army is carrying out a withdrawal order.';
   const order = planRealmMarchJourney(state, army, target, false);
-  if (!order || order.route.cost <= EPSILON) return order?.reason ?? 'Армии недоступен этот маршрут.';
+  if (!order || order.route.cost <= EPSILON) return order?.reason ?? 'This route is unavailable to the army.';
   if (army.movement <= EPSILON) { army.marchOrder = order; return; }
   return executeLandLeg(state, army, order);
 }
@@ -214,7 +214,7 @@ function executeSeaLeg(state: RealmState, fleet: Fleet, order: RealmMarchOrder):
   const prefix = waterPrefix(order.route, options);
   const route = limitRoute(order.route, prefix.cost);
   const leg = clipFleetRoute(fleet, route, options);
-  if (!leg) return 'Флоту недоступен этот маршрут.';
+  if (!leg) return 'This route is unavailable to the fleet.';
   if (fleet.id === state.freeBlockade?.fleetId) delete state.freeBlockade;
   fleet.position = leg.stop;
   fleet.marchPath = [...leg.route.points];
@@ -225,14 +225,14 @@ function executeSeaLeg(state: RealmState, fleet: Fleet, order: RealmMarchOrder):
 
 export function startRealmFleetMarch(state: RealmState, fleet: Fleet, target: Point): string | undefined {
   const order = planWaterJourney(state, fleet, target, false);
-  if (!order) return 'Флоту недоступен этот маршрут.';
+  if (!order) return 'This route is unavailable to the fleet.';
   if (fleet.movement <= EPSILON) { fleet.marchOrder = order; return; }
   return executeSeaLeg(state, fleet, order);
 }
 
 function marchCanceled(state: RealmState, group: RealmArmy | Fleet, reason: string): void {
   delete group.marchOrder;
-  noteRealm(state, 'march', `Маршрут отменён · ${reason}`, group.faction, [group.faction]);
+  noteRealm(state, 'march', `Route cancelled · ${reason}`, group.faction, [group.faction]);
 }
 
 export function advanceRealmMarches(state: RealmState, faction: number): void {
@@ -242,12 +242,12 @@ export function advanceRealmMarches(state: RealmState, faction: number): void {
     if (army.faction !== faction || !order || army.movement <= EPSILON) continue;
     if (!realmArmyOnLand(army) || army.siegeCityId || realmPassageLocked(state, army.id)
       || state.cities.some(({ id, siegeArmyId }) => id === army.cityId && siegeArmyId)) {
-      marchCanceled(state, army, 'Армия временно недоступна для похода.');
+      marchCanceled(state, army, 'The army is temporarily unable to march.');
       continue;
     }
-    if (realmArmyInContact(state, army)) { marchCanceled(state, army, 'Армия встретила противника.'); continue; }
+    if (realmArmyInContact(state, army)) { marchCanceled(state, army, 'The army encountered an enemy.'); continue; }
     if (distance(army.position, order.route.points[0]) > EPSILON || !Number.isFinite(landCost(army.position))) {
-      marchCanceled(state, army, 'Армия сменила позицию.');
+      marchCanceled(state, army, 'The army changed position.');
       continue;
     }
     const error = executeLandLeg(state, army, order);
@@ -256,8 +256,8 @@ export function advanceRealmMarches(state: RealmState, faction: number): void {
   for (const fleet of state.fleets) {
     const order = fleet.marchOrder;
     if (fleet.faction !== faction || !order || fleet.movement <= EPSILON) continue;
-    if (fleet.held || fleetHasContact(state, fleet)) { marchCanceled(state, fleet, 'Флот остановлен у противника.'); continue; }
-    if (distance(fleet.position, order.route.points[0]) > EPSILON) { marchCanceled(state, fleet, 'Флот сменил позицию.'); continue; }
+    if (fleet.held || fleetHasContact(state, fleet)) { marchCanceled(state, fleet, 'The fleet stopped near an enemy.'); continue; }
+    if (distance(fleet.position, order.route.points[0]) > EPSILON) { marchCanceled(state, fleet, 'The fleet changed position.'); continue; }
     const error = executeSeaLeg(state, fleet, order);
     if (error) marchCanceled(state, fleet, error);
   }

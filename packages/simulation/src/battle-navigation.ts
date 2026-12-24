@@ -1,7 +1,7 @@
 import type { BattlePoint, BattleState, BattleTerrain, BattleWall, BattleWallLayer, BattleWallSection, BattleWallSegment } from './battle'
 
 const GRID_SIZE = 4
-const MIN_COST = 0.7
+export const MIN_BATTLE_TRAVEL_COST = 0.7
 const EPSILON = 1e-8
 export const BATTLE_FRONT_GATE = 'gate-front'
 const neighbors: readonly BattlePoint[] = [
@@ -157,7 +157,7 @@ export function insideBattleCourt(state: BattleState, point: BattlePoint, layer:
 }
 
 export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoint, ignoreWallId?: string,
-  clears?: (point: BattlePoint, wall: BattleWallSegment, fraction: number) => boolean): boolean {
+  clears?: (point: BattlePoint, wall: Pick<BattleWallSegment, 'height'>, fraction: number) => boolean): boolean {
   const walls = state.spec.siege?.walls
   if (walls?.length) {
     const minX = Math.min(from[0], to[0])
@@ -190,21 +190,25 @@ export function crossesWall(state: BattleState, from: BattlePoint, to: BattlePoi
   const toSide = dot(relativeTo, sideways)
   const width = (gate.wallWidth ?? 64) / 2
   const opening = (gate.openingWidth ?? 8) / 2
+  const legacyWall = { height: 3 }
+  const pointAt = (t: number) => add(from, scale(subtract(to, from), t))
   const frontCrossing = crossesPlane(fromDepth, toDepth, 0)
   if (frontCrossing !== undefined) {
     const offset = Math.abs(interpolate(fromSide, toSide, frontCrossing))
-    const crossing = add(from, scale(subtract(to, from), frontCrossing))
-    if (offset <= width && (state.gateStrength > 0 || offset > opening) && !secondaryGateOpenAt(state, 'front', crossing)) return true
+    const crossing = pointAt(frontCrossing)
+    if (offset <= width && (state.gateStrength > 0 || offset > opening) && !secondaryGateOpenAt(state, 'front', crossing)
+      && !clears?.(crossing, legacyWall, frontCrossing)) return true
   }
   if (!gate.depth) return false
   const backCrossing = crossesPlane(fromDepth, toDepth, gate.depth)
   if (backCrossing !== undefined && Math.abs(interpolate(fromSide, toSide, backCrossing)) <= width
-    && !secondaryGateOpenAt(state, 'back', add(from, scale(subtract(to, from), backCrossing)))) return true
+    && !secondaryGateOpenAt(state, 'back', pointAt(backCrossing)) && !clears?.(pointAt(backCrossing), legacyWall, backCrossing)) return true
   return [-width, width].some((edge) => {
     const t = crossesPlane(fromSide, toSide, edge)
     if (t === undefined) return false
     const depth = interpolate(fromDepth, toDepth, t)
-    return depth >= 0 && depth <= gate.depth! && !secondaryGateOpenAt(state, edge < 0 ? 'left' : 'right', add(from, scale(subtract(to, from), t)))
+    return depth >= 0 && depth <= gate.depth! && !secondaryGateOpenAt(state, edge < 0 ? 'left' : 'right', pointAt(t))
+      && !clears?.(pointAt(t), legacyWall, t)
   })
 }
 
@@ -230,7 +234,7 @@ function standsOnWall(state: BattleState, point: BattlePoint): boolean {
 export function battleTravelCost(state: BattleState, point: BattlePoint, terrain?: BattleTerrain): number {
   if (!insideBattle(state, point) || standsOnWall(state, point)) return Infinity
   const cost = terrain?.costAt(point) ?? 1
-  return cost >= MIN_COST ? cost : Infinity
+  return cost >= MIN_BATTLE_TRAVEL_COST ? cost : Infinity
 }
 
 export function battleWidthClear(state: BattleState, point: BattlePoint, heading: BattlePoint, terrain?: BattleTerrain, clearance = 2): boolean {
@@ -242,12 +246,23 @@ export function battleWidthClear(state: BattleState, point: BattlePoint, heading
     && !crossesWall(state, point, left) && !crossesWall(state, point, right)
 }
 
-function segmentCost(state: BattleState, from: BattlePoint, to: BattlePoint, terrain?: BattleTerrain, clearance = 2): number {
+/** A center can clear a gate while a flank still sweeps across the intact curtain. */
+export function battleFlanksCrossWall(state: BattleState, from: BattlePoint, to: BattlePoint, heading: BattlePoint, width: number): boolean {
+  if (state.wallRoutingFrom === undefined || !width || !state.spec.siege?.walls?.length) return false
+  const across = scale(tangent(heading), width)
+  return crossesWall(state, add(from, across), add(to, across)) || crossesWall(state, subtract(from, across), subtract(to, across))
+}
+
+export function segmentCost(state: BattleState, from: BattlePoint, to: BattlePoint, terrain?: BattleTerrain, clearance = 2,
+  maxSampleDistance = 2): number {
   if (crossesWall(state, from, to) || !Number.isFinite(battleTravelCost(state, to, terrain))) return Infinity
   const length = distance(from, to)
-  const pieces = Math.max(1, Math.ceil(length / 2))
+  const pieces = Math.max(1, Math.ceil(length / maxSampleDistance))
   const step = scale(subtract(to, from), 1 / pieces)
   const heading = direction(from, to)
+  if (battleFlanksCrossWall(state, from, to, heading, clearance)) return Infinity
+  if (maxSampleDistance < 2 && length > EPSILON && (!battleWidthClear(state, from, heading, terrain, clearance)
+    || !battleWidthClear(state, to, heading, terrain, clearance))) return Infinity
   let total = 0
   for (let i = 0; i < pieces; i++) {
     const center = add(from, scale(step, i + 0.5))
@@ -269,6 +284,8 @@ interface BattlePassage {
   layer?: BattleWallLayer
 }
 
+type PassageLeg = (from: BattlePoint, to: BattlePoint, terrain: BattleTerrain, endpoint: BattlePoint) => BattlePoint[] | null
+
 const passageTerrains = new WeakMap<BattleState, { base?: BattleTerrain; regions: Map<string, BattleTerrain> }>()
 
 function passageTerrain(state: BattleState, layer: BattleWallLayer, inside: boolean, terrain?: BattleTerrain): BattleTerrain {
@@ -287,7 +304,7 @@ function passageTerrain(state: BattleState, layer: BattleWallLayer, inside: bool
 }
 
 export function findBattlePassageRoute(state: BattleState, start: BattlePoint, passage: BattlePassage,
-  target: BattlePoint, terrain?: BattleTerrain): BattlePoint[] | null {
+  target: BattlePoint, terrain?: BattleTerrain, planLeg?: PassageLeg): BattlePoint[] | null {
   const { outside, position, inside } = passage
   const layer = passage.layer ?? (insideBattleCourt(state, inside, 'inner') && !insideBattleCourt(state, outside, 'inner') ? 'inner' : 'outer')
   const startedInside = insideBattleCourt(state, start, layer)
@@ -302,10 +319,34 @@ export function findBattlePassageRoute(state: BattleState, start: BattlePoint, p
   // A clear route at ordinary speed has no reason to search around its own wall.
   const path = (from: BattlePoint, to: BattlePoint, region: BattleTerrain) =>
     segmentCost(state, from, to, region) <= distance(from, to) + EPSILON ? [to] : findBattleRoute(state, from, to, region)
-  const before = path(start, near, approach)
+  const plan = planLeg ?? path
+  const before = plan(start, near, approach, near)
   if (!before) return null
-  const after = path(far, target, departure)
+  const after = plan(far, target, departure, far)
   return after ? [...before, position, far, ...after] : null
+}
+
+/** Batch route checks against the same walls, terrain, and passage endpoints. */
+export function battlePassageRoutePlanner(state: BattleState, terrain?: BattleTerrain) {
+  const endpoints = new Map<BattlePoint, {
+    paths: Map<BattlePoint, BattlePoint[] | null>
+    reachable?: ReturnType<typeof battleReachability>
+  }>()
+  const plan: PassageLeg = (from, to, region, endpoint) => {
+    const point = to === endpoint ? from : to
+    let check = endpoints.get(endpoint)
+    if (!check) endpoints.set(endpoint, check = { paths: new Map() })
+    const cached = check.paths.get(point)
+    if (cached !== undefined) return cached
+    const straight = segmentCost(state, from, to, region)
+    if (!Number.isFinite(straight)) check.reachable ??= battleReachability(state, endpoint, region)
+    const route = straight <= distance(from, to) + EPSILON ? [to]
+      : Number.isFinite(straight) || check.reachable?.(point) ? findBattleRoute(state, from, to, region) : null
+    check.paths.set(point, route)
+    return route
+  }
+  return (start: BattlePoint, passage: BattlePassage, target: BattlePoint) =>
+    findBattlePassageRoute(state, start, passage, target, terrain, plan)
 }
 
 interface SearchNode {
@@ -359,7 +400,7 @@ interface TerrainGrid {
 
 const terrainGrids = new WeakMap<BattleTerrain, Map<string, TerrainGrid>>()
 
-function terrainGrid(state: BattleState, terrain: BattleTerrain | undefined, clearance: number): TerrainGrid {
+function terrainGrid(state: BattleState, terrain: BattleTerrain | undefined, clearance: number, maxSampleDistance = 2): TerrainGrid {
   const [width, height] = state.spec.size
   const columns = Math.floor(width / GRID_SIZE) + 1
   const rows = Math.floor(height / GRID_SIZE) + 1
@@ -376,7 +417,7 @@ function terrainGrid(state: BattleState, terrain: BattleTerrain | undefined, cle
   const breaches = state.spec.siege?.sections?.filter(({ id }) => battleWallSectionStrength(state, id) <= 0)
     .map(({ wallId, from, to }) => [wallId, from, to])
   const key = JSON.stringify([state.spec.size, gate?.position, gate?.courtyard, gate?.openingWidth, gate?.wallWidth, gate?.depth,
-    state.gateStrength > 0, openGates, walls, breaches, clearance])
+    state.gateStrength > 0, openGates, walls, breaches, clearance, maxSampleDistance])
   const existing = grids.get(key)
   if (existing) return existing
   if (grids.size >= 24) grids.delete(grids.keys().next().value!)
@@ -465,13 +506,35 @@ export function battleReachability(state: BattleState, target: BattlePoint, terr
   }
 }
 
-export function findBattleRoute(state: BattleState, start: BattlePoint, target: BattlePoint, terrain?: BattleTerrain, clearance = 2): BattlePoint[] | null {
+/** Do not flood the entire map trying to reach a post on the other side of a
+ * sealed curtain. Unfinished walls and any uncertain openings still use A*. */
+function separatedByIntactRing(state: BattleState, start: BattlePoint, target: BattlePoint): boolean {
+  const siege = state.spec.siege
+  if (!siege?.walls?.length) return false
+  for (const layer of ['outer', 'inner'] as const) {
+    if (insideBattleCourt(state, start, layer) === insideBattleCourt(state, target, layer)) continue
+    const ring = siege.walls.filter((wall) => wall.layer === layer)
+    if (ring.length < 3 || !ring.every(({ to }, i) => distance(to, ring[(i + 1) % ring.length].from) <= EPSILON)) continue
+    const walls = new Set(ring.map(({ id }) => id))
+    if (siege.entries.some(({ id, kind, wallId }) => kind === 'gate' && (!wallId || walls.has(wallId))
+      && !battleGateStrength(state, id))) continue
+    if (siege.sections?.some(({ id, wallId }) => walls.has(wallId) && !battleWallSectionStrength(state, id))) continue
+    if (siege.towers?.some((tower) => tower.layer === layer && (state.towerStrengths?.[tower.id] ?? tower.strength) <= 0)) continue
+    return true
+  }
+  return false
+}
+
+export function findBattleRoute(state: BattleState, start: BattlePoint, target: BattlePoint, terrain?: BattleTerrain, clearance = 2,
+  { maxSampleDistance = 2 }: { maxSampleDistance?: number } = {}): BattlePoint[] | null {
   if (!Number.isFinite(battleTravelCost(state, target, terrain))) return null
-  const straight = segmentCost(state, start, target, terrain, clearance)
-  const maxShortcutCost = distance(start, target) * MIN_COST + EPSILON
+  const costOf = (from: BattlePoint, to: BattlePoint) => segmentCost(state, from, to, terrain, clearance, maxSampleDistance)
+  const straight = costOf(start, target)
+  if (!Number.isFinite(straight) && separatedByIntactRing(state, start, target)) return null
+  const maxShortcutCost = distance(start, target) * MIN_BATTLE_TRAVEL_COST + EPSILON
   if (straight <= maxShortcutCost || (!terrain && Number.isFinite(straight))) return [target]
 
-  const { columns, rows, edges } = terrainGrid(state, terrain, clearance)
+  const { columns, rows, edges } = terrainGrid(state, terrain, clearance, maxSampleDistance)
   const size = columns * rows
   const localRadius = GRID_SIZE * Math.SQRT2 + EPSILON
   const pointFor = (id: number): BattlePoint => [id % columns * GRID_SIZE, Math.floor(id / columns) * GRID_SIZE]
@@ -485,7 +548,7 @@ export function findBattleRoute(state: BattleState, start: BattlePoint, target: 
 
   function enqueue(id: number, cost: number, length: number, from: number): void {
     if (cost > costs[id] || (cost === costs[id] && length >= lengths[id])) return
-    const priority = cost + distance(pointFor(id), target) * MIN_COST
+    const priority = cost + distance(pointFor(id), target) * MIN_BATTLE_TRAVEL_COST
     if (!Number.isFinite(priority) || priority > bestCost) return
     costs[id] = cost
     lengths[id] = length
@@ -500,7 +563,7 @@ export function findBattleRoute(state: BattleState, start: BattlePoint, target: 
       const id = z * columns + x
       const point = pointFor(id)
       const length = distance(start, point)
-      if (length <= localRadius) enqueue(id, segmentCost(state, start, point, terrain, clearance), length, -1)
+      if (length <= localRadius) enqueue(id, costOf(start, point), length, -1)
     }
   }
 
@@ -511,7 +574,7 @@ export function findBattleRoute(state: BattleState, start: BattlePoint, target: 
     const point = pointFor(id)
     const remaining = distance(point, target)
     if (remaining <= localRadius) {
-      const total = cost + segmentCost(state, point, target, terrain, clearance)
+      const total = cost + costOf(point, target)
       if (Number.isFinite(total) && (total < bestCost || (total === bestCost && length + remaining < bestLength))) {
         bestCost = total
         bestLength = length + remaining
@@ -528,7 +591,7 @@ export function findBattleRoute(state: BattleState, start: BattlePoint, target: 
       const edge = Math.min(id, next) * size + Math.max(id, next)
       let weight = edges.get(edge)
       if (weight === undefined) {
-        weight = segmentCost(state, point, nextPoint, terrain, clearance)
+        weight = costOf(point, nextPoint)
         edges.set(edge, weight)
       }
       enqueue(next, cost + weight, length + distance(point, nextPoint), id)

@@ -21,16 +21,16 @@ export const easternFactions = [2, 3, 4] as const;
 export const shippingExits: readonly Point[] = [[491, 60], [641, 173], [329, 357], [286, 508], [621, 680], [1255, 700]];
 
 export const worldIslands: readonly WorldIsland[] = [
-  { id: 'cedar', name: 'Кедровый остров', ring: [
+  { id: 'cedar', name: 'Cedar Island', ring: [
     [480, 328], [493, 313], [499, 294], [515, 279], [533, 278], [546, 283], [557, 272], [572, 279],
     [579, 291], [598, 295], [610, 313], [600, 330], [583, 331], [576, 344], [561, 354], [541, 351],
     [530, 363], [508, 360], [498, 348], [485, 346],
   ] },
-  { id: 'amber', name: 'Янтарный остров', ring: [
+  { id: 'amber', name: 'Amber Island', ring: [
     [454, 556], [473, 548], [490, 530], [507, 526], [520, 535], [532, 529], [550, 538], [554, 554],
     [546, 570], [532, 576], [522, 593], [508, 587], [488, 601], [475, 589], [457, 584], [448, 570],
   ] },
-  { id: 'crags', name: 'Три Зубца', ring: [
+  { id: 'crags', name: 'Three Fangs', ring: [
     [323, 580], [318, 566], [326, 552], [341, 548], [347, 530], [364, 533], [372, 522], [386, 534],
     [382, 549], [397, 557], [398, 570], [383, 576], [370, 589], [352, 581], [338, 594],
   ] },
@@ -62,8 +62,8 @@ export function buildContinentWorld(authoredBanks: readonly Point[]): readonly W
   ];
   const east = previousEasternCoast(authoredBanks).map(relocateEasternPoint);
   return [
-    { id: 'west', name: 'Западный материк', factionIds: westernFactions, ring: west },
-    { id: 'east', name: 'Восточный материк', factionIds: easternFactions, ring: east },
+    { id: 'west', name: 'Western Continent', factionIds: westernFactions, ring: west },
+    { id: 'east', name: 'Eastern Continent', factionIds: easternFactions, ring: east },
   ];
 }
 

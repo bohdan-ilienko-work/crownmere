@@ -110,7 +110,7 @@ export function saveGame(game: GameSnapshot): Promise<number> {
     const slot: Slot = { version: 1, sequence: next, writtenAt, checksum: checksum(payload), payload };
     const index = slots[next % slots.length];
     await setSlot(index, JSON.stringify(slot));
-    if (decode(await getSlot(index))?.slot.sequence !== next) throw new Error("Проверка сохранения не пройдена.");
+    if (decode(await getSlot(index))?.slot.sequence !== next) throw new Error("Save validation failed.");
     sequence = next;
     return writtenAt;
   });

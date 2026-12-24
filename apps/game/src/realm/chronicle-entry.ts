@@ -1,6 +1,8 @@
 import { atlas, cityWeatherDescriptions, cityWeatherNames, realmCaptureHeadline, realmChronicleWarEntry, realmDiplomaticIntel,
-  realmFactionIdentity, realmProvinceEventCatalog, realmVisibleLog, realmWarHeadline } from "@crownmere/simulation";
+  realmFactionIdentity, realmProvinceEventCatalog, realmVisibleLog, realmWarHeadline, tributeAmount } from "@crownmere/simulation";
 import type { Agreement, CityWeather, RealmLogEntry, RealmState } from "@crownmere/simulation";
+import { translate } from "../locales/messages";
+import { foreignActionNames } from "./DiplomacyTerms";
 
 export interface ChronicleStory {
   type: "weather" | "province" | "capture";
@@ -17,24 +19,24 @@ const names = new Set(places.values());
 const events = new Map(realmProvinceEventCatalog.map((event) => [event.kind, event]));
 const factionName = (id: number) => realmFactionIdentity(id)?.name ?? String(id);
 const agreements: Record<Agreement, string> = {
-  alliance: "оборонительный союз", trade: "торговый договор", passage: "право прохода",
-  nonaggression: "пакт о ненападении", peace: "мир", truce: "перемирие",
+  alliance: "a defensive alliance", trade: "a trade agreement", passage: "right of passage",
+  nonaggression: "a non-aggression pact", peace: "a peace treaty", truce: "a truce",
 };
 const weatherOpenings: Record<CityWeather, string> = {
-  drought: "установилась засуха. Дождей не было, и почва на полях пересохла.",
-  rain: "прошли долгожданные дожди. Земля напиталась влагой, а посевы пошли в рост.",
-  illness: "распространилась болезнь. Во многих дворах понадобилась помощь, и часть местной охраны выбыла из строя.",
-  storm: "разразился шторм. Волны ударили по причалу, а дождь напоил поля.",
-  fog: "сгустился туман. С городских стен и с дороги стало труднее видеть, что происходит вокруг.",
-  frost: "ударили заморозки. Землю прихватило холодом, и жители стали быстрее расходовать припасы.",
-  flood: "поднялась вода. Она затопила дороги, которыми пользовались обозы.",
-  tailwind: "подул попутный ветер. Торговые суда вышли в море под полными парусами.",
+  drought: "drought set in. Without rain, the soil in the fields dried out.",
+  rain: "the long-awaited rains arrived. The soil soaked up the water, and crops began to grow.",
+  illness: "illness spread. Many households needed help, and some local guards were unable to serve.",
+  storm: "a storm broke. Waves battered the dock, and rain soaked the fields.",
+  fog: "fog thickened. It became harder to see from the city walls and the road.",
+  frost: "frost set in. The ground hardened, and residents began using supplies faster.",
+  flood: "the water rose and flooded the roads used by supply trains.",
+  tailwind: "a fair wind picked up. Merchant ships put to sea under full sail.",
 };
 
 function where(city: string, owner: number | null, viewer: number): string {
-  if (owner === viewer) return `В наших землях, в провинции «${city}»,`;
+  if (owner === viewer) return `In our province of ${city},`;
   const identity = realmFactionIdentity(owner);
-  return identity ? `В провинции «${city}» державы «${identity.name}»` : `В провинции «${city}»`;
+  return identity ? `In ${city}, a province of ${identity.name},` : `In the province of ${city},`;
 }
 
 function weatherFor(entry: RealmLogEntry, message: string): CityWeather | undefined {
@@ -45,7 +47,7 @@ function weatherFor(entry: RealmLogEntry, message: string): CityWeather | undefi
 }
 
 function captureStory(entry: RealmLogEntry, viewer: number): ChronicleStory | undefined {
-  const legacyCity = /^(.+) меняет владельца\.$/.exec(entry.text)?.[1];
+  const legacyCity = /^(.+?) (?:changes hands|changes owner|changed hands|changes ownership)\.$/.exec(translate(entry.text, "en"))?.[1];
   const city = (entry.provinceId && places.get(entry.provinceId)) || (legacyCity && names.has(legacyCity) ? legacyCity : undefined);
   const capture = entry.capture;
   const to = capture?.to ?? (legacyCity ? entry.faction : null);
@@ -55,41 +57,42 @@ function captureStory(entry: RealmLogEntry, viewer: number): ChronicleStory | un
   const former = realmFactionIdentity(from);
   const patron = capture?.actor === viewer || capture?.to === viewer ? realmFactionIdentity(capture.actor) : undefined;
   const headline = realmCaptureHeadline(city, { to, cause });
-  const previous = from === null ? "До смены власти провинция была нейтральной."
-    : from === viewer && former ? `До этого провинция принадлежала нашей державе «${former.name}».`
-    : former ? `До этого провинция принадлежала державе «${former.name}».` : undefined;
-  const restoration = cause === "restoration" && patron ? `Восстановленная держава стала вассалом державы «${patron.name}».` : undefined;
-  const consequence = capture ? "Местные городские услуги приостановлены до следующего хода нового владельца." : undefined;
-  const title = cause === "restoration" ? "Восстановление державы" : cause === "bribery" ? "Подкуп города"
-    : cause === "surrender" ? "Сдача гарнизона" : cause === "assault" || cause === "unopposed" ? "Взятие города" : "Смена владельца";
+  const previous = from === null ? "The province was neutral before power changed hands."
+    : from === viewer && former ? `The province previously belonged to our realm, ${former.name}.`
+    : former ? `The province previously belonged to ${former.name}.` : undefined;
+  const restoration = cause === "restoration" && patron ? `The restored realm became a vassal of ${patron.name}.` : undefined;
+  const consequence = capture ? "City services are suspended until the new owner's next turn." : undefined;
+  const title = cause === "restoration" ? "Realm restoration" : cause === "bribery" ? "City bribery"
+    : cause === "surrender" ? "Garrison surrender" : cause === "assault" || cause === "unopposed" ? "City captured" : "Change of control";
   return { type: "capture", title, city, headline, lead: headline,
     details: [previous, restoration, consequence, entry.details].filter((item): item is string => Boolean(item)) };
 }
 
-const privateDiplomaticNotice = /^(?:Совет |Капитуляция · |Восстановление · |Дань с торговли |Установлена дань |Перехват торгового пути |Проход через земли |Выход к границе закрыт\.|Армия выведена |Армия ждёт |.+ → .+ · выплата |.+ пропускает выплату |Держава «.+» (?:согласилась вывести войска|отклонила ультиматум|требует вывода войск|не стала обострять конфликт))/;
+const privateDiplomaticNotice = /^(?:The Council |Council |Surrender · |Restoration · |Trade tribute |Vassal trade tribute |Trade route interception |Passage through the lands |The route to the border is closed\.|The army withdrew |The army is waiting |.+ → .+ · [Pp]ayment |.+ missed a payment |.+ (?:agreed to withdraw its troops|rejected the ultimatum|demands the withdrawal of|chose not to escalate))/;
 
 function directDiplomaticNotice(realm: RealmState, entry: RealmLogEntry): boolean {
   const { player } = realm;
-  const { faction, text, visibleTo } = entry;
+  const { faction, visibleTo } = entry;
+  const text = translate(entry.text, "en");
   if (faction === player) return true;
   if (visibleTo?.includes(player) && (visibleTo.length === 1 || privateDiplomaticNotice.test(text))) return true;
 
   const own = factionName(player);
   if (faction !== null) {
     const other = factionName(faction);
-    if (text === realmWarHeadline(faction, player) || text === `Держава «${own}» освобождена от вассальной зависимости.`
-      || text === `Держава «${other}» признала сюзеренитет державы «${own}».`) return true;
-    if ([`${other} и ${own}`, `${own} и ${other}`].some((pair) => text.startsWith(pair)
-      && /^(?: заключили (?:союз|мир|перемирие)| · (?:союз|договор) (?:расторгнут|расторгается с раунда \d+))\.$/.test(text.slice(pair.length)))) return true;
-    if (text === `Держава «${other}» добилась независимости.` || text === `${other} провозглашает независимость.`) {
+    if (text === realmWarHeadline(faction, player) || text === `The ${own} were released from vassalage.`
+      || text === `The ${other} recognized the ${own} as their suzerain.`) return true;
+    if ([`${other} and ${own}`, `${own} and ${other}`].some((pair) => text.startsWith(pair)
+      && /^(?: formed an alliance| agreed to a (?:peace treaty|truce)| · (?:alliance|treaty) (?:ended|ends in round \d+))\.$/.test(text.slice(pair.length)))) return true;
+    if (text === `The ${other} gained independence.` || text === `${other} declares independence.`) {
       return realm.diplomacy.history.some(({ kind, round, from, to }) => round === entry.round && from === faction && to === player
         && (kind === "independence-recognized" || kind === "rebel-independence"));
     }
   }
 
-  const pair = /^(.+) · (?:обязательства нарушены, )?объявлена война\.$/.exec(text)?.[1];
+  const pair = /^(.+) · (?:commitments breached, )?war declared\.$/i.exec(text)?.[1];
   return pair !== undefined && realm.factions.some(({ id }) => id !== player && (faction === null || faction === id)
-    && (pair === `${own} и ${factionName(id)}` || pair === `${factionName(id)} и ${own}`));
+    && (pair === `${own} and ${factionName(id)}` || pair === `${factionName(id)} and ${own}`));
 }
 
 type DiplomaticIntel = NonNullable<ReturnType<typeof realmDiplomaticIntel>>;
@@ -98,24 +101,24 @@ const fullReportEvent = (intel: DiplomaticIntel, event: DiplomaticEvent) => (int
 
 function reportText(intel: DiplomaticIntel, event: DiplomaticEvent): string | undefined {
   const { kind, treaty, from, to } = event;
-  const pair = `Державы «${factionName(from)}» и «${factionName(to)}»`;
-  if (kind === "war") return fullReportEvent(intel, event) ? realmWarHeadline(from, to) : `${pair} вступили в войну.`;
-  if (kind === "founding-war") return `${pair} воюют с начала кампании.`;
-  if (kind === "uprising" || kind === "independence-war") return `${pair} вступили в войну за независимость.`;
-  if (kind === "founding-truce") return `${pair} заключили перемирие.`;
+  const pair = translate(`${factionName(from)} and ${factionName(to)}`);
+  if (kind === "war") return fullReportEvent(intel, event) ? realmWarHeadline(from, to) : `${pair} went to war.`;
+  if (kind === "founding-war") return `${pair} have been at war since the start of the campaign.`;
+  if (kind === "uprising" || kind === "independence-war") return `${pair} entered a war of independence.`;
+  if (kind === "founding-truce") return `${pair} agreed to a truce.`;
   if (kind === "accepted" || kind === "founding-treaty") {
-    return treaty === "passage" ? `${pair} договорились о праве прохода.` : `${pair} заключили ${treaty ? agreements[treaty] : "соглашение"}.`;
+    return treaty === "passage" ? `${pair} agreed on right of passage.` : `${pair} signed ${translate(treaty ? agreements[treaty] : "an agreement")}.`;
   }
-  if (kind === "package-accepted") return `${pair} заключили соглашение.`;
+  if (kind === "package-accepted") return `${pair} reached an agreement.`;
   if (kind === "vassalage" || kind === "surrender" || kind === "restoration") {
-    return fullReportEvent(intel, event) ? `Держава «${factionName(to)}» признала сюзеренитет державы «${factionName(from)}».`
-      : `${pair} связаны вассалитетом.`;
+    return fullReportEvent(intel, event) ? `The ${factionName(to)} recognized the ${factionName(from)} as their suzerain.`
+      : `${pair} now have a suzerain–vassal relationship.`;
   }
   if (kind === "vassalage-released" || kind === "independence-recognized") {
-    return `${pair} больше не связаны вассальной зависимостью.`;
+    return `${pair} have ended their suzerain–vassal relationship.`;
   }
   if (kind === "termination" || kind === "alliance-refusal" || kind === "compact-breached" || kind === "compact-dissolved") {
-    return `${pair} прекращают действие ${treaty === "alliance" || kind === "alliance-refusal" ? "союза" : "договора"}.`;
+    return `${pair} are ending ${treaty === "alliance" || kind === "alliance-refusal" ? "their alliance" : "their treaty"}.`;
   }
 }
 
@@ -123,34 +126,28 @@ function reportDetails(intel: DiplomaticIntel, event: DiplomaticEvent): string |
   if (!fullReportEvent(intel, event) || event.kind !== "package-accepted") return;
   const compact = intel.compacts.find(({ id }) => id === event.id);
   return compact?.terms.map((term) => {
-    if (term.kind === "treaty") return `${agreements[term.treaty]} на ${roundSpan(term.duration)}`;
-    const transfer = `«${factionName(term.from)}» → «${factionName(term.to)}»`;
-    if (term.kind === "hostage") return `${transfer} · заложник на ${roundSpan(term.turns)}`;
-    const resource = term.resource === "food" ? "ед. продовольствия" : "золота";
-    return `${transfer} · ${term.gold} ${resource} за ход · ${turnSpan(term.turns)}`;
+    if (term.kind === "independence") return `The ${factionName(term.suzerain)} recognize the independence of the ${factionName(term.vassal)}.`;
+    if (term.kind === "treaty") return `${translate(agreements[term.treaty])} ${translate(`for ${translate(roundSpan(term.duration))}`)}`;
+    if (term.kind === "foreign-action") return `${translate(factionName(term.actor))} → ${translate(factionName(term.target))} · ${translate(foreignActionNames[term.action])}`;
+    const transfer = `«${translate(factionName(term.from))}» → «${translate(factionName(term.to))}»`;
+    if (term.kind === "hostage") return `${transfer} · Hostage for ${translate(roundSpan(term.turns))}`;
+    if (term.kind === "military-aid") return [transfer, translate("Military aid"), translate(places.get(term.cityId) ?? "Province"),
+      translate(`Against ${factionName(term.enemy)}`)].join(" · ");
+    return `${transfer} · ${translate(tributeAmount(term.gold, term.resource))} per turn · ${translate(turnSpan(term.turns))}`;
   }).join("\n");
 }
 
-const pluralRules = new Intl.PluralRules("ru");
-
-function roundSpan(value: number): string {
-  const form = pluralRules.select(value);
-  return `${value} ${form === "one" ? "раунд" : form === "few" ? "раунда" : "раундов"}`;
-}
-
-function turnSpan(value: number): string {
-  const form = pluralRules.select(value);
-  return `${value} ${form === "one" ? "ход" : form === "few" ? "хода" : "ходов"}`;
-}
+const roundSpan = (value: number) => `${value} ${value === 1 ? "round" : "rounds"}`;
+const turnSpan = (value: number) => `${value} ${value === 1 ? "turn" : "turns"}`;
 
 function partialRelationSummary(intel: DiplomaticIntel): string {
   const { parties: [a, b], status, treaties } = intel.pair;
-  const pair = `державами «${factionName(a)}» и «${factionName(b)}»`;
-  if (status === "war") return `Между ${pair} идёт война.`;
-  if (status === "truce") return `Между ${pair} действует перемирие.`;
-  if (intel.vassalage) return `Установлена вассальная связь между ${pair}.`;
-  if (treaties[0]) return `Соглашение между ${pair} · ${agreements[treaties[0].kind]}.`;
-  return `Между ${pair} сохраняется мир.`;
+  const pair = translate(`${factionName(a)} and ${factionName(b)}`);
+  if (status === "war") return `${pair} are at war.`;
+  if (status === "truce") return `${pair} have a truce.`;
+  if (intel.vassalage) return `A suzerain–vassal relationship exists between ${pair}.`;
+  if (treaties[0]) return `Agreement between ${pair} · ${translate(agreements[treaties[0].kind])}.`;
+  return `${pair} remain at peace.`;
 }
 
 export function chronicleEntries(realm: RealmState): { id: string; entry: RealmLogEntry }[] {
@@ -186,12 +183,12 @@ export function chronicleStory(entry: RealmLogEntry, viewer: number): ChronicleS
   if (entry.type === "capture") return captureStory(entry, viewer);
   if (entry.type !== "event" && entry.type !== "turn" && entry.type !== "income") return;
   const divider = entry.text.indexOf(" · ");
-  const prefix = divider < 0 ? "" : entry.text.slice(0, divider);
+  const prefix = divider < 0 ? "" : translate(entry.text.slice(0, divider), "en");
   const knownPrefix = names.has(prefix);
   const city = (entry.provinceId && places.get(entry.provinceId)) || (knownPrefix ? prefix : undefined);
   if (!city) return;
-  const message = knownPrefix ? entry.text.slice(divider + 3) : entry.text;
-  const locality = where(city, entry.faction, viewer);
+  const message = translate(knownPrefix ? entry.text.slice(divider + 3) : entry.text, "en");
+  const locality = translate(where(city, entry.faction, viewer));
   const catalogueEntry = entry.eventKind ? events.get(entry.eventKind) : realmProvinceEventCatalog.find(({ title }) => message.startsWith(`${title}.`));
   const weather = catalogueEntry ? undefined : weatherFor(entry, message);
   if (weather) {
@@ -199,19 +196,19 @@ export function chronicleStory(entry: RealmLogEntry, viewer: number): ChronicleS
     const header = `${title} · `;
     const report = message.startsWith(header) ? message.slice(header.length) : message === title ? "" : message;
     const effect = report || cityWeatherDescriptions[weather];
-    return { type: "weather", title, city, headline: `${city} · ${title}`, lead: `${locality} ${weatherOpenings[weather]}`,
+    return { type: "weather", title, city, headline: `${city} · ${title}`, lead: `${locality} ${translate(weatherOpenings[weather])}`,
       details: entry.details && entry.details !== effect ? [effect, entry.details] : [effect], artKind: `weather-${weather}` };
   }
-  const famine = message.startsWith("Голод · ");
-  const recovering = message.startsWith("Запасы еды пополнены.");
-  const growth = message.startsWith("Город вырос до уровня ");
+  const famine = message.startsWith("Famine · ");
+  const recovering = message.startsWith("Food stores replenished.") || message.startsWith("Food supplies replenished.");
+  const growth = message.startsWith("The city grew to level ") || message.startsWith("The city reached level ");
   const unrest = entry.eventKind === "civil-unrest";
-  const title = catalogueEntry?.title ?? (famine ? "Голод" : recovering ? "Запасы пополнены" : growth ? "Рост города" : unrest ? "Недовольство в городе" : "Вести из провинции");
-  const lead = famine ? `${locality} оскудели запасы. Жители не получили полный паёк.`
-    : recovering ? `${locality} снова есть чем накормить жителей.`
-    : growth ? `${locality} появились новые дворы, и город разросся.`
-    : unrest ? `${locality} всё чаще слышны жалобы на местную власть.`
-    : `${locality} произошло событие «${title}».`;
+  const title = catalogueEntry?.title ?? (famine ? "Famine" : recovering ? "Supplies replenished" : growth ? "City growth" : unrest ? "Unrest in the city" : "News from the province");
+  const lead = famine ? `${locality} food stores ran low. Residents received reduced rations.`
+    : recovering ? `${locality} there is enough food for residents again.`
+    : growth ? `${locality} new households sprang up, and the city expanded.`
+    : unrest ? `${locality} complaints about the local authorities are becoming more frequent.`
+    : `${locality} the event “${title}” occurred.`;
   if (!catalogueEntry && !famine && !recovering && !growth && !unrest) return;
   return { type: "province", title, city, headline: entry.text, lead,
     details: [entry.details, message].filter((item): item is string => Boolean(item)),

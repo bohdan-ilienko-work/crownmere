@@ -1,5 +1,5 @@
 {
-  "title": "Коронный плёс",
+  "title": "Crownmere",
   "version": "1.0",
   "document": "Crownmere-GDD.pdf",
   "sections": [
@@ -13,12 +13,12 @@
     22
   ],
   "status": "design_layout",
-  "scope": "Исходные координаты схемы. Дороги дают ускорение. По доступной земле можно передвигаться свободно.",
+  "scope": "Base map coordinates. Roads speed up movement. Forces can move freely across passable land.",
   "notIncluded": [
-    "Навигационная сетка и проверка габаритов",
-    "Высоты, скалы и финальные границы мелей и зарослей",
-    "Точные русла и стены городов",
-    "Декоративные объекты и модели"
+    "Navigation mesh and clearance checks",
+    "Elevation, cliffs, and final shoal and vegetation boundaries",
+    "Accurate riverbeds and city walls",
+    "Decorative props and models"
   ],
   "coordinates": {
     "unit": "campaign_step",
@@ -53,13 +53,13 @@
   "provinceRule": {
     "method": "nearest_gate_euclidean",
     "tieBreak": "lowest_province_id",
-    "clipping": "Полигоны построены в прямоугольнике мира. Для получения сухопутных владений вычитаются водные поверхности. Остров Маяка отдельный, в состав провинций не входит.",
-    "precision": "Границы округлены до 0,001 шага. При равном расстоянии использовать код провинции."
+    "clipping": "Polygons are drawn within the world bounds. Water surfaces are subtracted to produce land territories. Lighthouse Island stands alone and is excluded from province boundaries.",
+    "precision": "Boundaries are rounded to 0.001 steps. Use the province code to break distance ties."
   },
   "factions": [
     {
       "id": 1,
-      "name": "Жабы",
+      "name": "Toads",
       "banner": "#A4C94C",
       "capital": "P01",
       "startIfActive": [
@@ -69,7 +69,7 @@
     },
     {
       "id": 2,
-      "name": "Карпы",
+      "name": "Carps",
       "banner": "#ED6544",
       "capital": "P05",
       "startIfActive": [
@@ -79,7 +79,7 @@
     },
     {
       "id": 3,
-      "name": "Бобры",
+      "name": "Beavers",
       "banner": "#E7AA39",
       "capital": "P09",
       "startIfActive": [
@@ -89,7 +89,7 @@
     },
     {
       "id": 4,
-      "name": "Цапли",
+      "name": "Herons",
       "banner": "#64BCEB",
       "capital": "P13",
       "startIfActive": [
@@ -99,7 +99,7 @@
     },
     {
       "id": 5,
-      "name": "Тритоны",
+      "name": "Newts",
       "banner": "#B98AF0",
       "capital": "P17",
       "startIfActive": [
@@ -109,7 +109,7 @@
     },
     {
       "id": 6,
-      "name": "Выдры",
+      "name": "Otters",
       "banner": "#23B6A1",
       "capital": "P21",
       "startIfActive": [
@@ -119,7 +119,7 @@
     },
     {
       "id": 7,
-      "name": "Камышники",
+      "name": "Rushfolk",
       "banner": "#D2CE7A",
       "capital": "P28",
       "startIfActive": [
@@ -128,7 +128,7 @@
     },
     {
       "id": 8,
-      "name": "Косари",
+      "name": "Reapers",
       "banner": "#9EA8CF",
       "capital": "P48",
       "startIfActive": [
@@ -137,7 +137,7 @@
     },
     {
       "id": 9,
-      "name": "Островники",
+      "name": "Islanders",
       "banner": "#E596A8",
       "capital": "P25",
       "startIfActive": [
@@ -146,7 +146,7 @@
     },
     {
       "id": 10,
-      "name": "Омутники",
+      "name": "Poolfolk",
       "banner": "#C77555",
       "capital": "P37",
       "startIfActive": [
@@ -155,7 +155,7 @@
     },
     {
       "id": 11,
-      "name": "Плотники",
+      "name": "Damwrights",
       "banner": "#AC845A",
       "capital": "P40",
       "startIfActive": [
@@ -164,7 +164,7 @@
     },
     {
       "id": 12,
-      "name": "Полозы",
+      "name": "Runners",
       "banner": "#899EFF",
       "capital": "P35",
       "startIfActive": [
@@ -173,7 +173,7 @@
     },
     {
       "id": 13,
-      "name": "Рябинники",
+      "name": "Rowanfolk",
       "banner": "#BC8870",
       "capital": "P50",
       "startIfActive": [
@@ -182,7 +182,7 @@
     },
     {
       "id": 14,
-      "name": "Тиховоды",
+      "name": "Stillwaters",
       "banner": "#82C8AF",
       "capital": "P27",
       "startIfActive": [
@@ -191,7 +191,7 @@
     },
     {
       "id": 15,
-      "name": "Белокрылы",
+      "name": "Whitewings",
       "banner": "#D4DBEB",
       "capital": "P46",
       "startIfActive": [
@@ -200,7 +200,7 @@
     },
     {
       "id": 16,
-      "name": "Яркочешуй",
+      "name": "Brightscales",
       "banner": "#E6B689",
       "capital": "P60",
       "startIfActive": [
@@ -209,7 +209,7 @@
     },
     {
       "id": 17,
-      "name": "Короеды",
+      "name": "Barkfolk",
       "banner": "#9FAC6A",
       "capital": "P44",
       "startIfActive": [
@@ -218,7 +218,7 @@
     },
     {
       "id": 18,
-      "name": "Лунники",
+      "name": "Moonfolk",
       "banner": "#A9C0ED",
       "capital": "P53",
       "startIfActive": [
@@ -227,7 +227,7 @@
     },
     {
       "id": 19,
-      "name": "Вересковые",
+      "name": "Heatherfolk",
       "banner": "#C1A783",
       "capital": "P49",
       "startIfActive": [
@@ -236,7 +236,7 @@
     },
     {
       "id": 20,
-      "name": "Багряники",
+      "name": "Crimsons",
       "banner": "#C97189",
       "capital": "P38",
       "startIfActive": [
@@ -245,7 +245,7 @@
     },
     {
       "id": 21,
-      "name": "Ольховики",
+      "name": "Alderfolk",
       "banner": "#C8A56E",
       "capital": "P41",
       "startIfActive": [
@@ -254,7 +254,7 @@
     },
     {
       "id": 22,
-      "name": "Тростниковые",
+      "name": "Reedfolk",
       "banner": "#A6C6C9",
       "capital": "P45",
       "startIfActive": [
@@ -263,7 +263,7 @@
     },
     {
       "id": 23,
-      "name": "Темноводы",
+      "name": "Darkwaters",
       "banner": "#8D83B3",
       "capital": "P58",
       "startIfActive": [
@@ -272,7 +272,7 @@
     },
     {
       "id": 24,
-      "name": "Ракушники",
+      "name": "Shellfolk",
       "banner": "#E5BEAA",
       "capital": "P26",
       "startIfActive": [
@@ -280,11 +280,11 @@
       ]
     }
   ],
-  "neutralRule": "Не занятые активными фракциями города начинают нейтральными и сохраняют гарнизон своего типа.",
+  "neutralRule": "Cities outside the active factions start neutral and keep the garrison assigned to their settlement type.",
   "provinces": [
     {
       "id": "P01",
-      "name": "Тинный Двор",
+      "name": "Silt Court",
       "sector": 1,
       "type": "capital",
       "gate": [
@@ -328,7 +328,7 @@
     },
     {
       "id": "P02",
-      "name": "Осокино",
+      "name": "Sedgeham",
       "sector": 1,
       "type": "settlement",
       "gate": [
@@ -361,7 +361,7 @@
     },
     {
       "id": "P03",
-      "name": "Ивовый брод",
+      "name": "Willow Ford",
       "sector": 1,
       "type": "marketTown",
       "gate": [
@@ -394,7 +394,7 @@
     },
     {
       "id": "P04",
-      "name": "Медовая Кочка",
+      "name": "Honey Mound",
       "sector": 1,
       "type": "hamlet",
       "gate": [
@@ -423,7 +423,7 @@
     },
     {
       "id": "P05",
-      "name": "Златоплеск",
+      "name": "Goldwater",
       "sector": 2,
       "type": "capital",
       "gate": [
@@ -463,7 +463,7 @@
     },
     {
       "id": "P06",
-      "name": "Луска",
+      "name": "Luska",
       "sector": 2,
       "type": "settlement",
       "gate": [
@@ -496,7 +496,7 @@
     },
     {
       "id": "P07",
-      "name": "Соляные ряды",
+      "name": "Salt Row",
       "sector": 2,
       "type": "marketTown",
       "gate": [
@@ -533,7 +533,7 @@
     },
     {
       "id": "P08",
-      "name": "Кувшинки",
+      "name": "Water Lilies",
       "sector": 2,
       "type": "hamlet",
       "gate": [
@@ -562,7 +562,7 @@
     },
     {
       "id": "P09",
-      "name": "Плотинск",
+      "name": "Damhold",
       "sector": 3,
       "type": "capital",
       "gate": [
@@ -606,7 +606,7 @@
     },
     {
       "id": "P10",
-      "name": "Щепино",
+      "name": "Woodchip",
       "sector": 3,
       "type": "settlement",
       "gate": [
@@ -639,7 +639,7 @@
     },
     {
       "id": "P11",
-      "name": "Лесная биржа",
+      "name": "Timber Exchange",
       "sector": 3,
       "type": "marketTown",
       "gate": [
@@ -672,7 +672,7 @@
     },
     {
       "id": "P12",
-      "name": "Три Пня",
+      "name": "Three Stumps",
       "sector": 3,
       "type": "hamlet",
       "gate": [
@@ -701,7 +701,7 @@
     },
     {
       "id": "P13",
-      "name": "Высокая Заводь",
+      "name": "Highwater",
       "sector": 4,
       "type": "capital",
       "gate": [
@@ -745,7 +745,7 @@
     },
     {
       "id": "P14",
-      "name": "Белая Косица",
+      "name": "White Braid",
       "sector": 4,
       "type": "settlement",
       "gate": [
@@ -778,7 +778,7 @@
     },
     {
       "id": "P15",
-      "name": "Рисовый двор",
+      "name": "Rice Court",
       "sector": 4,
       "type": "marketTown",
       "gate": [
@@ -811,7 +811,7 @@
     },
     {
       "id": "P16",
-      "name": "Тёплый ил",
+      "name": "Warm Silt",
       "sector": 4,
       "type": "hamlet",
       "gate": [
@@ -840,7 +840,7 @@
     },
     {
       "id": "P17",
-      "name": "Мшистый Мыс",
+      "name": "Moss Cape",
       "sector": 5,
       "type": "capital",
       "gate": [
@@ -880,7 +880,7 @@
     },
     {
       "id": "P18",
-      "name": "Крапинка",
+      "name": "Speckle",
       "sector": 5,
       "type": "settlement",
       "gate": [
@@ -913,7 +913,7 @@
     },
     {
       "id": "P19",
-      "name": "Янтарный торг",
+      "name": "Amber Market",
       "sector": 5,
       "type": "marketTown",
       "gate": [
@@ -950,7 +950,7 @@
     },
     {
       "id": "P20",
-      "name": "Лисья Грива",
+      "name": "Fox Ridge",
       "sector": 5,
       "type": "hamlet",
       "gate": [
@@ -979,7 +979,7 @@
     },
     {
       "id": "P21",
-      "name": "Семиостровье",
+      "name": "Seven Isles",
       "sector": 6,
       "type": "capital",
       "gate": [
@@ -1023,7 +1023,7 @@
     },
     {
       "id": "P22",
-      "name": "Тихий Омут",
+      "name": "Still Pool",
       "sector": 6,
       "type": "settlement",
       "gate": [
@@ -1056,7 +1056,7 @@
     },
     {
       "id": "P23",
-      "name": "Рыбные ряды",
+      "name": "Fish Row",
       "sector": 6,
       "type": "marketTown",
       "gate": [
@@ -1089,7 +1089,7 @@
     },
     {
       "id": "P24",
-      "name": "Пушица",
+      "name": "Cottonsedge",
       "sector": 6,
       "type": "hamlet",
       "gate": [
@@ -2207,7 +2207,7 @@
     ]
   },
   "example": {
-    "name": "Ивовый мост",
+    "name": "Willow Bridge",
     "chapter": 18,
     "origin": [
       341,

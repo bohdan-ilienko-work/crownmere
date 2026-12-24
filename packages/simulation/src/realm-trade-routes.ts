@@ -303,11 +303,11 @@ function approachPoint(route: Pick<RealmTradeRoute, 'mode' | 'points'>, group: T
 
 function relationshipProblem(state: RealmState, faction: number, route: Pick<RealmTradeRoute, 'owner' | 'partnerId'>) {
   for (const other of partiesOf(route)) {
-    if (other === faction) return 'Ваш торговый путь под защитой.';
-    if (!realmFaction(state, other) || realmFaction(state, other)?.eliminated) return 'Держава выбыла.';
-    if (vassalageBetween(state.diplomacy, faction, other)) return 'Вассальная связь защищает этот путь.';
+    if (other === faction) return 'Your trade route is protected.';
+    if (!realmFaction(state, other) || realmFaction(state, other)?.eliminated) return 'The realm has been eliminated.';
+    if (vassalageBetween(state.diplomacy, faction, other)) return 'Vassalage protects this route.';
     const pair = getDiplomaticPair(state.diplomacy, faction, other);
-    if (pair?.treaties.some(({ kind }) => kind === 'alliance')) return 'Торговый путь союзника под защитой.';
+    if (pair?.treaties.some(({ kind }) => kind === 'alliance')) return 'Your ally\'s trade route is protected.';
   }
 }
 
@@ -325,32 +325,32 @@ export function realmTradeRouteOptions(state: RealmState, routeOrId: RealmTradeR
   const canAct = state.phase === 'orders' && !state.report && !state.pending;
   const canRelease = canAct && existing?.faction === state.turn;
   const no = (reason: string) => ({ tribute: reason, raid: reason, canRelease });
-  if (!canAct) return no('Дождитесь своего хода и завершите текущее событие.');
+  if (!canAct) return no('Wait for your turn and resolve the current event.');
   const route = typeof routeOrId === 'string' ? actualRoute(state, routeId) : routeOrId;
-  if (!route?.active) return no('Этот торговый путь сейчас закрыт.');
+  if (!route?.active) return no('This trade route is currently closed.');
   const relationship = route.protection ?? relationshipProblem(state, state.turn, route);
   if (relationship) return no(relationship);
-  if (existing) return no('Путь уже перехвачен.');
-  if (!groupId) return no(route.mode === 'sea' ? 'Выберите флот.' : 'Выберите полевую армию.');
+  if (existing) return no('The route has already been intercepted.');
+  if (!groupId) return no(route.mode === 'sea' ? 'Select a fleet.' : 'Select a field army.');
   const group = availableGroup(state, state.turn, groupId);
-  if (group?.mode !== route.mode) return no(route.mode === 'sea' ? 'Нужен действующий флот.' : 'Нужна действующая полевая армия.');
-  if (group.movement < CONTACT_COST) return no('Для перехвата нужно 10 ОП.');
-  if (state.tradeInterceptions?.some((claim) => claim.groupId === groupId)) return no('Отряд уже удерживает торговый путь.');
+  if (group?.mode !== route.mode) return no(route.mode === 'sea' ? 'An active fleet is required.' : 'An active field army is required.');
+  if (group.movement < CONTACT_COST) return no('Interception requires 10 MP.');
+  if (state.tradeInterceptions?.some((claim) => claim.groupId === groupId)) return no('The unit already controls a trade route.');
   const candidates = 'segments' in route ? route.segments.flatMap((points) => {
     const point = approachPoint({ mode: route.mode, points }, group);
     return point ? [point] : [];
   })
     .sort((a, b) => distance(a, group.point) - distance(b, group.point)) : [];
   const point = 'segments' in route ? candidates[0] : approachPoint(route, group);
-  if (!point) return no(`Подойдите к пути на расстояние до ${tradeInterceptRange[route.mode]} шагов.`);
-  return { canRelease, point, tribute: route.flow.gold > 0 ? undefined : 'На пути нет выручки.',
-    raid: route.flow.amount ? undefined : 'На пути нет товаров.' };
+  if (!point) return no(`Move within ${tradeInterceptRange[route.mode]} steps of the route.`);
+  return { canRelease, point, tribute: route.flow.gold > 0 ? undefined : 'The route generates no revenue.',
+    raid: route.flow.amount ? undefined : 'There are no goods on this route.' };
 }
 
 export function interceptRealmTradeRoute(state: RealmState, routeId: string, groupId: string, method: RealmTradeInterceptionMethod): string | undefined {
-  if (method !== 'tribute' && method !== 'raid') return 'Выберите дань или грабёж.';
+  if (method !== 'tribute' && method !== 'raid') return 'Choose tribute or raiding.';
   const options = realmTradeRouteOptions(state, routeId, groupId);
-  if (options[method] || !options.point) return options[method] ?? 'Перехват недоступен.';
+  if (options[method] || !options.point) return options[method] ?? 'Interception is unavailable.';
   const route = actualRoute(state, routeId)!;
   const group = route.mode === 'sea' ? state.fleets.find(({ id }) => id === groupId)! : state.armies.find(({ id }) => id === groupId)!;
   group.movement -= CONTACT_COST;
@@ -370,14 +370,14 @@ export function interceptRealmTradeRoute(state: RealmState, routeId: string, gro
       state.round, routeId);
     if (diplomaticStatus(state.diplomacy, state.turn, victim) !== 'war') newPeacetimeOffense = true;
   }
-  if (newPeacetimeOffense) changeRealmHonor(state, state.turn, diplomacy.honor, 'Перехват торговли в мирное время');
-  noteRealm(state, 'diplomacy', method === 'tribute' ? 'Перехват торгового пути · назначена дань.' : 'Перехват торгового пути · товары захватываются.',
+  if (newPeacetimeOffense) changeRealmHonor(state, state.turn, diplomacy.honor, 'Interception of trade in peacetime');
+  noteRealm(state, 'diplomacy', method === 'tribute' ? 'Trade route interception · Tribute imposed.' : 'Trade route interception · Goods are being seized.',
     state.turn, [state.turn, ...partiesOf(route)]);
 }
 
 export function releaseRealmTradeInterception(state: RealmState, routeId: string): string | undefined {
   const existing = state.tradeInterceptions?.find((claim) => claim.routeId === routeId && claim.faction === state.turn);
-  if (!existing) return 'Вы не удерживаете этот торговый путь.';
+  if (!existing) return 'This trade route is outside your control.';
   state.tradeInterceptions = state.tradeInterceptions!.filter((item) => item !== existing);
 }
 
@@ -392,17 +392,17 @@ export function reconcileRealmTradeInterceptions(state: RealmState) {
 export function realmVassalTradeLevy(state: RealmState, target: number, suzerain = state.turn): { percent: RealmVassalTradeRate; reason?: string } {
   const relation = vassalageBetween(state.diplomacy, target, suzerain);
   if (relation?.vassal !== target || relation.independenceSince !== undefined || state.tutorial) {
-    return { percent: 0, reason: 'Дань с торговли доступна только для вашего вассала.' };
+    return { percent: 0, reason: 'You can collect trade tribute only from your vassal.' };
   }
   return { percent: relation.tradeLevy ?? 0 };
 }
 
 export function setRealmVassalTradeLevy(state: RealmState, target: number, percent: RealmVassalTradeRate): string | undefined {
-  if (!realmVassalTradeRates.includes(percent)) return 'Выберите согласованный процент дани.';
+  if (!realmVassalTradeRates.includes(percent)) return 'Select an allowed tribute rate.';
   const { reason } = realmVassalTradeLevy(state, target);
   if (reason) return reason;
   vassalageBetween(state.diplomacy, target, state.turn)!.tradeLevy = percent;
-  noteRealm(state, 'diplomacy', percent ? `Установлена дань с торговли вассала · ${percent}%.` : 'Дань с торговли вассала отменена.',
+  noteRealm(state, 'diplomacy', percent ? `Vassal trade tribute set · ${percent}%.` : 'Vassal trade tribute canceled.',
     state.turn, [state.turn, target]);
 }
 
@@ -414,7 +414,7 @@ export function levyRealmTradeGold(state: RealmState, seller: number, gold: numb
   const due = Math.floor(Math.max(0, gold) * relation.tradeLevy / 100);
   if (!due) return 0;
   suzerain.gold += due;
-  noteRealm(state, 'diplomacy', `Дань с торговли · ${due} золота.`, seller, [seller, relation.suzerain]);
+  noteRealm(state, 'diplomacy', `Trade tribute · ${due} gold.`, seller, [seller, relation.suzerain]);
   return due;
 }
 
@@ -426,8 +426,8 @@ function takeFromRoute(state: RealmState, route: ActiveRoute, gold: number, amou
   const stolen = claim.method === 'raid' && route.flow.commodity && amount > 0 ? Math.max(1, Math.floor(amount * tradeInterceptCargoShare)) : 0;
   if (tribute) raider.gold += tribute;
   if (stolen && route.flow.commodity) tradeStock(state, raider.id)[route.flow.commodity] += stolen;
-  if (tribute || stolen) noteRealm(state, 'naval', tribute ? `Дань с торгового пути · ${tribute} золота.`
-    : `Грабёж торгового пути · ${commodityNames[route.flow.commodity!]} ${stolen} ед.`, raider.id, [raider.id, ...partiesOf(route)]);
+  if (tribute || stolen) noteRealm(state, 'naval', tribute ? `Trade route tribute · ${tribute} gold.`
+    : `Trade route raid · ${stolen} units of ${commodityNames[route.flow.commodity!]}.`, raider.id, [raider.id, ...partiesOf(route)]);
   return { gold: tribute, amount: stolen };
 }
 

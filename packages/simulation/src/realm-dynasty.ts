@@ -8,7 +8,7 @@ export type RealmDynastyRole = 'founder' | 'spouse' | 'son' | 'kin' | HeroProfes
 export const DYNASTY_ADULT_AGE = 18;
 
 export const rulerTemperamentNames: Readonly<Record<RulerTemperament, string>> = {
-  friendly: 'Дружелюбный', deceitful: 'Хитрый', honorable: 'Благородный', hotheaded: 'Вспыльчивый',
+  friendly: 'Friendly', deceitful: 'Deceitful', honorable: 'Honorable', hotheaded: 'Hotheaded',
 };
 
 const temperamentHonor: Readonly<Record<RulerTemperament, number>> = {
@@ -28,20 +28,20 @@ interface HouseNames {
 }
 
 const houses: Readonly<Record<number, HouseNames>> = {
-  1: { ruler: 'Гремень', temperament: 'honorable', names: ['Кувшинка', 'Тинник', 'Прыг', 'Лягуш'], heirAge: 18, rulerAge: 48 },
-  2: { ruler: 'Алый Плавник', temperament: 'hotheaded', names: ['Золотинка', 'Чешуй', 'Мелковод', 'Карасик'], heirAge: 14, rulerAge: 43 },
-  3: { ruler: 'Твердодуб', temperament: 'friendly', names: ['Ольха', 'Прут', 'Лозин', 'Сучок'], heirAge: 20, rulerAge: 50 },
-  4: { ruler: 'Сизокрыл', temperament: 'deceitful', names: ['Веяна', 'Дымок', 'Клин', 'Камыш'], heirAge: 12, rulerAge: 42 },
-  5: { ruler: 'Гребень', temperament: 'deceitful', names: ['Водоросль', 'Моховик', 'Ключик', 'Струй'], heirAge: 17, rulerAge: 45 },
-  6: { ruler: 'Быстрореч', temperament: 'friendly', names: ['Речица', 'Галечник', 'Угорёк', 'Вёрткий'], heirAge: 21, rulerAge: 49 },
-  7: { ruler: 'Рогозник', temperament: 'honorable', names: ['Рогозка', 'Тальник', 'Ручеёк', 'Пуховей'], heirAge: 16, rulerAge: 46 },
-  8: { ruler: 'Ветрогон', temperament: 'hotheaded', names: ['Лиманка', 'Илистый', 'Серокрыл', 'Взлёт'], heirAge: 18, rulerAge: 47 },
-  9: { ruler: 'Береговик', temperament: 'friendly', names: ['Галька', 'Нырок', 'Тихая Вода', 'Коряжник'], heirAge: 19, rulerAge: 44 },
+  1: { ruler: 'Gremen', temperament: 'honorable', names: ['Water Lily', 'Siltkin', 'Hop', 'Frogg'], heirAge: 18, rulerAge: 48 },
+  2: { ruler: 'Scarlet Fin', temperament: 'hotheaded', names: ['Goldspeck', 'Scale', 'Shallowwater', 'Crucian'], heirAge: 14, rulerAge: 43 },
+  3: { ruler: 'Hardoak', temperament: 'friendly', names: ['Alder', 'Rod', 'Willowswitch', 'Twig'], heirAge: 20, rulerAge: 50 },
+  4: { ruler: 'Greywing', temperament: 'deceitful', names: ['Veyana', 'Wisp', 'Wedge', 'Rush'], heirAge: 12, rulerAge: 42 },
+  5: { ruler: 'Crest', temperament: 'deceitful', names: ['Waterweed', 'Mossling', 'Springlet', 'Rill'], heirAge: 17, rulerAge: 45 },
+  6: { ruler: 'Swiftriver', temperament: 'friendly', names: ['Brooklet', 'Pebblebank', 'Eeling', 'Quickturn'], heirAge: 21, rulerAge: 49 },
+  7: { ruler: 'Cattail', temperament: 'honorable', names: ['Cattail Bud', 'Willowbrush', 'Brook', 'Downwind'], heirAge: 16, rulerAge: 46 },
+  8: { ruler: 'Windchaser', temperament: 'hotheaded', names: ['Estuary', 'Siltcoat', 'Ashwing', 'Uplift'], heirAge: 18, rulerAge: 47 },
+  9: { ruler: 'Shoreward', temperament: 'friendly', names: ['Pebble', 'Diver', 'Quiet Water', 'Driftwood'], heirAge: 19, rulerAge: 44 },
 };
 
 const otherFoundingRulers = [
-  'Глубоковод', 'Затёс', 'Медник', 'Краснояр', 'Тихореч', 'Белопёр', 'Яркий Гребень', 'Сухоствол',
-  'Лунный Плеск', 'Вересень', 'Багровик', 'Ольхостраж', 'Камышепёр', 'Черновод', 'Раковинник',
+  'Deepwater', 'Zatyos', 'Coppersmith', 'Redbank', 'Stillriver', 'Whitefeather', 'Bright Crest', 'Drytrunk',
+  'Moonsplash', 'Veresen', 'Crimsonshade', 'Alderwatch', 'Reedfeather', 'Blackwater', 'Shellwarden',
 ];
 
 export interface RealmHostageCustody {
@@ -120,14 +120,14 @@ export interface RealmRulerBattleLoss {
 
 const temperaments = Object.keys(temperamentHonor) as RulerTemperament[];
 const familyNames: readonly HouseNames['names'][] = [
-  ['Тёмница', 'Мутник', 'Камешек', 'Топляк'], ['Свиль', 'Лубок', 'Тёс', 'Брусок'],
-  ['Слюда', 'Вёртк', 'Пестрец', 'Витень'], ['Рябинка', 'Гроздь', 'Ягодник', 'Кистень'],
-  ['Заводь', 'Ручник', 'Отлив', 'Ил'], ['Зорька', 'Снежень', 'Сугроб', 'Седин'],
-  ['Искринка', 'Рыжень', 'Золотец', 'Листник'], ['Береста', 'Мох', 'Гнилуш', 'Пенёк'],
-  ['Луна', 'Полусвет', 'Затон', 'Тенёк'], ['Вересина', 'Цветик', 'Боровик', 'Стебель'],
-  ['Малина', 'Осенник', 'Краска', 'Жар'], ['Ольхина', 'Поросль', 'Ветка', 'Мостник'],
-  ['Соломинка', 'Прутик', 'Залом', 'Коромысло'], ['Мгла', 'Черныш', 'Глубень', 'Омутец'],
-  ['Жемчужина', 'Песчин', 'Окатыш', 'Гребешок'],
+  ['Darkwater', 'Murkwater', 'Little Stone', 'Sunken Log'], ['Burl', 'Barkstrip', 'Plank', 'Blockwood'],
+  ['Mica', 'Fleetturn', 'Dapple', 'Twiner'], ['Rowanberry', 'Cluster', 'Berrybush', 'Flail'],
+  ['Backwater', 'Brookward', 'Ebbtide', 'Silt'], ['Dawn', 'Snowfall', 'Snowdrift', 'Greylock'],
+  ['Sparklin', 'Russet', 'Goldleaf', 'Leafward'], ['Birchbark', 'Moss', 'Rotwood', 'Stump'],
+  ['Moon', 'Halflight', 'Stillpool', 'Shade'], ['Heath', 'Blossom', 'Pinewatch', 'Stalk'],
+  ['Raspberry', 'Autumnwood', 'Pigment', 'Ember'], ['Alderwood', 'Sapling', 'Branch', 'Bridgekeeper'],
+  ['Straw', 'Switch', 'Snag', 'Yoke'], ['Mist', 'Darkcoat', 'Deepwell', 'Eddylad'],
+  ['Pearl', 'Sandgrain', 'Riverstone', 'Little Crest'],
 ];
 
 function foundingHouse(id: number): HouseNames | undefined {
@@ -258,7 +258,7 @@ export function changeRealmHonor(state: RealmState, factionId: number, delta: nu
   const previous = dynasty.honor;
   dynasty.honor = Math.max(0, Math.min(100, previous + Math.trunc(delta)));
   const change = dynasty.honor - previous;
-  if (reason && change) note(state, factionId, `${reason} · честь ${change > 0 ? '+' : ''}${change}.`, true);
+  if (reason && change) note(state, factionId, `${reason} · Honor ${change > 0 ? '+' : ''}${change}.`, true);
   return dynasty.honor;
 }
 
@@ -277,9 +277,9 @@ export function isRealmHostageEligible(state: RealmState, factionId: number, mem
 
 export function quoteRealmHostage(state: RealmState, offeredByFaction: number, recipientFaction: number, memberId: string): string | null {
   if (offeredByFaction === recipientFaction || !livingFaction(state, offeredByFaction) || !livingFaction(state, recipientFaction)) {
-    return 'Для обмена нужны две действующие державы.';
+    return 'The exchange requires two active realms.';
   }
-  return isRealmHostageEligible(state, offeredByFaction, memberId) ? null : 'Этот родственник недоступен для передачи.';
+  return isRealmHostageEligible(state, offeredByFaction, memberId) ? null : 'This relative is unavailable for transfer.';
 }
 
 export function takeRealmHostage(state: RealmState, offeredByFaction: number, recipientFaction: number, memberId: string, releaseRound: number): boolean {
@@ -403,8 +403,8 @@ function ascend(state: RealmState, dynasty: RealmDynasty, ruler: RealmDynastyMem
   }
   fillVacancy(state, dynasty, ruler, vacancy);
   note(state, dynasty.factionId, heir
-    ? `${ruler.name} принимает регентство до совершеннолетия наследника (${heir.name}).`
-    : `${ruler.name} принимает титул сёгуна.`);
+    ? `${ruler.name} becomes regent until the heir (${heir.name}) comes of age.`
+    : `${ruler.name} takes the title of shogun.`);
 }
 
 function ascendSuccessor(state: RealmState, dynasty: RealmDynasty, vacancy?: string): void {
@@ -422,7 +422,7 @@ function ascendSuccessor(state: RealmState, dynasty: RealmDynasty, vacancy?: str
   }
   const kin = dynasty.members.find((member) => member.id !== dynasty.rulerId && member.role === 'kin'
     && isAlive(member) && isAdult(member) && !isHeld(member, state.round));
-  const base = foundingHouse(dynasty.factionId)?.names[3] ?? 'Омут';
+  const base = foundingHouse(dynasty.factionId)?.names[3] ?? 'Whirlpool';
   ascend(state, dynasty, kin ?? addMember(dynasty, unusedFamilyName(dynasty, base), 37, 'kin'), 'kin', vacancy);
 }
 
@@ -448,7 +448,7 @@ function die(state: RealmState, dynasty: RealmDynasty, member: RealmDynastyMembe
     }
     return;
   }
-  note(state, dynasty.factionId, cause === 'battle' ? `Сёгун ${member.name} погиб в бою.` : `Скончался сёгун ${member.name}.`);
+  note(state, dynasty.factionId, cause === 'battle' ? `Shogun ${member.name} died in battle.` : `Shogun ${member.name} has died.`);
   const regencyHeir = memberById(dynasty, dynasty.regency?.heirId);
   const sons = regencyHeir ? [regencyHeir] : sonsOf(dynasty, member.id);
   const eligible = sons.filter((son) => isAlive(son) && !isHeld(son, state.round));

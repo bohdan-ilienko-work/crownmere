@@ -72,7 +72,7 @@ export function stressFrame(battle: BattleState): StressFrame {
     mix(Math.round(unit.position[1] * 1000));
     mix(unit.strength); mix(unit.morale);
   }
-  const markers: BoardMarker[] = [{ id: 'stress-gate', point: city.gate, label: 'Ворота Ивового брода',
+  const markers: BoardMarker[] = [{ id: 'stress-gate', point: city.gate, label: "Willow Ford gate",
     kind: 'gate', color: '#EDD3A3', strength: battle.gateStrength }];
   for (const unit of battle.units) {
     if (!unit.strength) continue;

@@ -18,8 +18,8 @@ const CONTACT_COST = 10;
 const MAX_MOVEMENT = 100;
 const willowApproachFormation = [[60, -8], [60, 8], [78, 0], [92, 0]] as const;
 export const recruitOptions = {
-  L: { gold: 55, reserves: 12, name: "Лёгкие мечники" },
-  P: { gold: 65, reserves: 12, name: "Копейщики" },
+  L: { gold: 55, reserves: 12, name: "Light swordsmen" },
+  P: { gold: 65, reserves: 12, name: "Spearmen" },
 } as const;
 const cityIncome = {
   capital: [55, 8],
@@ -92,7 +92,7 @@ export function startCampaign(): Campaign {
     position: homeCity.gate, movement: MAX_MOVEMENT, bridgeHeld: false,
     willowGate: 100, willowGuard: 100, ordersUsed: [], nextUnit: 5, nextEncounter: 1,
     encounter: null, report: null, applied: [],
-    journal: ["Гулка и четыре отряда ждут у ворот Тинного Двора."],
+    journal: ["Gulka and four units wait at the gates of Silt Court."],
   };
 }
 
@@ -146,7 +146,7 @@ export function planMarch(campaign: Campaign, target: Point): MarchPlan | null {
     const movement = Math.max(0, campaign.movement - shortened.cost);
     return {
       target, route: shortened, stop: shortened.points.at(-1) ?? campaign.position, movement, encounter: null,
-      explanation: "До встречи нужно сохранить 10 ОП. Армия остановится на подходе.",
+      explanation: "Keep 10 MP in reserve for the encounter. The army will halt on the approach.",
     };
   }
   const clipped = limitRoute(route, campaign.movement);
@@ -154,7 +154,7 @@ export function planMarch(campaign: Campaign, target: Point): MarchPlan | null {
     target, route: clipped, stop: clipped.points.at(-1) ?? campaign.position,
     movement: Math.max(0, campaign.movement - clipped.cost - (encounter ? CONTACT_COST : 0)),
     encounter,
-    explanation: clipped.cost < route.cost - 0.001 ? "Очков пути хватит до отмеченной остановки." : undefined,
+    explanation: clipped.cost < route.cost - 0.001 ? "There are enough movement points to reach the marked stop." : undefined,
   };
 }
 
@@ -228,9 +228,9 @@ export function march(campaign: Campaign, target: Point): Campaign {
   const plan = planMarch(campaign, target);
   if (!plan || plan.route.cost <= 0) return campaign;
   const encounter = plan.encounter ? prepareEncounter(campaign, plan.encounter, plan.route) : null;
-  const notice = encounter?.type === "bridge" ? "Дозор Карпов перекрыл Ивовый мост."
-    : encounter?.type === "assault" ? "Гулка подошла к воротам Ивового брода."
-    : "Армия закончила переход.";
+  const notice = encounter?.type === "bridge" ? "A Carp patrol has blocked Willow Bridge."
+    : encounter?.type === "assault" ? "Gulka has reached the gates of Willow Ford."
+    : "The army has completed its march.";
   return {
     ...campaign, position: plan.stop, movement: plan.movement, encounter,
     nextEncounter: campaign.nextEncounter + Number(Boolean(encounter)),
@@ -265,9 +265,9 @@ export function applyBattle(campaign: Campaign, battle: BattleState, withdrawn =
   };
   const position = won ? encounter.place
     : Number.isFinite(landCost(encounter.fallback)) ? encounter.fallback : homeCity.gate;
-  const note = captured ? "Над Ивовым бродом поднято знамя Жаб."
-    : won ? "Дозор разбит. Ивовый мост открыт."
-    : "Армия Гулки отступила с потерями.";
+  const note = captured ? "The Toad banner flies above Willow Ford."
+    : won ? "The patrol has been defeated. Willow Bridge is open."
+    : "Gulka's army has retreated with losses.";
   return {
     ...campaign, report, position, encounter: null, movement: 0,
     units: units.filter(({ remaining }) => remaining > 0).map(({ id, kind, remaining }) => ({ id, kind, strength: remaining })),
@@ -301,19 +301,19 @@ export function endTurn(campaign: Campaign): Campaign {
     movement: MAX_MOVEMENT, ordersUsed: [],
     willowGate: Math.min(100, campaign.willowGate + 25),
     willowGuard: Math.min(100, campaign.willowGuard + 25),
-    journal: [`Раунд ${campaign.round + 1}. Казна ${income.net >= 0 ? "+" : ""}${income.net}, резервы +${income.reserves}.`, ...campaign.journal].slice(0, 20),
+    journal: [`Round ${campaign.round + 1}. Treasury ${income.net >= 0 ? "+" : ""}${income.net}, reserves +${income.reserves}.`, ...campaign.journal].slice(0, 20),
   };
 }
 
 export function recruitProblem(campaign: Campaign, cityId: string, kind: keyof typeof recruitOptions): string | null {
   const city = atlas.provinces.find(({ id }) => id === cityId);
-  if (!city || !campaign.cities.includes(cityId)) return "Город не принадлежит Жабам.";
-  if (campaign.encounter || campaign.report) return "Сначала завершите встречу.";
-  if (campaign.units.length > 0 && distance(campaign.position, city.gate) > 0.1) return "Гулка должна находиться у ворот.";
-  if (campaign.ordersUsed.includes(cityId)) return "Заказ уже использован в этом раунде.";
-  if (campaign.units.length >= (city.type === "capital" ? 6 : 7)) return "У ворот больше нет мест.";
+  if (!city || !campaign.cities.includes(cityId)) return "The town does not belong to the Toads.";
+  if (campaign.encounter || campaign.report) return "Resolve the encounter first.";
+  if (campaign.units.length > 0 && distance(campaign.position, city.gate) > 0.1) return "Gulka must be at the gates.";
+  if (campaign.ordersUsed.includes(cityId)) return "The order has already been used this round.";
+  if (campaign.units.length >= (city.type === "capital" ? 6 : 7)) return "There is no more room at the gates.";
   const price = recruitOptions[kind];
-  if (campaign.gold < price.gold || campaign.reserves < price.reserves) return "Недостаточно золота или резервов.";
+  if (campaign.gold < price.gold || campaign.reserves < price.reserves) return "Insufficient gold or reserves.";
   return null;
 }
 
@@ -325,6 +325,6 @@ export function recruit(campaign: Campaign, cityId: string, kind: keyof typeof r
     ...campaign, position: city.gate, gold: campaign.gold - price.gold, reserves: campaign.reserves - price.reserves,
     units: [...campaign.units, { id: `g${campaign.nextUnit}`, kind, strength: 100 }],
     ordersUsed: [...campaign.ordersUsed, cityId], nextUnit: campaign.nextUnit + 1, movement: 0,
-    journal: [`${city.name}: приняты ${price.name.toLowerCase()}.`, ...campaign.journal].slice(0, 20),
+    journal: [`${city.name} accepted ${price.name.toLowerCase()}.`, ...campaign.journal].slice(0, 20),
   };
 }

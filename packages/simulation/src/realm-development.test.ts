@@ -14,6 +14,7 @@ import {
 import { prepareRealmLandBattle, province, realmBattleTerrain, refreshRealmSight } from './realm-land';
 import { actRealm, createRealm, realmIncome, realmRecruitKinds } from './realm';
 import type { RealmAction, RealmState } from './realm';
+import { cityTrainingProjectEffect, realmTrainingQuote } from './realm-training';
 
 function act(state: RealmState, action: RealmAction) {
   if (action.type === 'end-turn' && state.turn === state.player) {
@@ -56,8 +57,8 @@ it('queues one upgrade, deducts materials immediately, and unlocks elite recruit
   const order = { type: 'build-city', cityId: 'P01', project: school } as const;
   expect(cityDevelopment(city()).level).toBe(3);
   expect(cityProjectQuote(city(), { kind: 'district', district: 'stables' })?.reason).toContain('4');
-  expect(cityRecruitmentRequirement(city(), 'H')).toBe('Школа мечников ур. 2');
-  expect(actRealm(state, { type: 'recruit', cityId: 'P01', kind: 'H' }).error).toContain('Школа мечников');
+  expect(cityRecruitmentRequirement(city(), 'H')).toBe('Sword school lvl. 2');
+  expect(actRealm(state, { type: 'recruit', cityId: 'P01', kind: 'H' }).error).toContain('Sword school');
   const before = state.factions[0];
   const price = cityProjectQuote(city(), school)!;
   state = act(state, order);
@@ -65,7 +66,7 @@ it('queues one upgrade, deducts materials immediately, and unlocks elite recruit
   expect(provinceStock(state.factions[0]).timber).toBe(provinceStock(before).timber - price.supplies.timber!);
   expect(provinceStock(state.factions[0]).iron).toBe(provinceStock(before).iron - price.supplies.iron!);
   expect(cityDevelopment(city()).project?.remainingTurns).toBe(3);
-  expect(actRealm(state, { type: 'build-city', cityId: 'P01', project: { kind: 'level' } }).error).toMatch(/уже/i);
+  expect(actRealm(state, { type: 'build-city', cityId: 'P01', project: { kind: 'level' } }).error).toContain('Work is underway');
   state = nextOwnTurn(JSON.parse(JSON.stringify(state)), 1);
   expect(cityDevelopment(city()).project?.remainingTurns).toBe(2);
   expect(cityRecruitmentRequirement(city(), 'H')).toBeDefined();
@@ -78,12 +79,12 @@ it('queues one upgrade, deducts materials immediately, and unlocks elite recruit
 });
 
 it.each([
-  ['RS', 4, { stables: 1 }, 'Конюшни', 105, 15, 9],
-  ['RW', 4, { stables: 1, forge: 1 }, 'Конюшни', 115, 16, 10],
-  ['RB', 5, { stables: 2 }, 'Конюшни', 115, 17, 10],
-  ['ENG', 3, { forge: 1 }, 'Оружейная', 90, 14, 7],
-  ['RAM', 5, { forge: 1, workshop: 1 }, 'Осадная мастерская', 110, 18, 10],
-  ['BAL', 6, { forge: 1, workshop: 2 }, 'Осадная мастерская', 143, 22, 12],
+  ['RS', 4, { stables: 1 }, 'Stables', 105, 15, 9],
+  ['RW', 4, { stables: 1, forge: 1 }, 'Stables', 115, 16, 10],
+  ['RB', 5, { stables: 2 }, 'Stables', 115, 17, 10],
+  ['ENG', 3, { forge: 1 }, 'Armory', 90, 14, 7],
+  ['RAM', 5, { forge: 1, workshop: 1 }, 'Siege workshop', 110, 18, 10],
+  ['BAL', 6, { forge: 1, workshop: 2 }, 'Siege workshop', 143, 22, 12],
 ] as const)('unlocks %s at the right district rank, charging the quoted recruitment and upkeep', (kind, level, districts, requirement, gold, reserves, upkeep) => {
   const state = createRealm({ player: 1, opponents: [4] });
   const city = state.cities.find(({ id }) => id === 'P01')!;
@@ -95,7 +96,7 @@ it.each([
   expect(denied.error).toContain(requirement);
   if (kind === 'RW') {
     city.development!.districts.stables = 1;
-    expect(actRealm(state, action).error).toContain('Оружейная');
+    expect(actRealm(state, action).error).toContain('Armory');
   }
   city.development!.level = level;
   Object.assign(city.development!.districts, districts);
@@ -113,12 +114,41 @@ it.each([
   expect(realmIncome(trained, 1).landUpkeep - realmIncome(state, 1).landUpkeep).toBe(upkeep);
 });
 
+it.each([
+  { kind: 'CAT', rank: 2, turns: 2, gold: 170, reserves: 24, upkeep: 13, materials: { timber: 10, iron: 4 } },
+  { kind: 'TREB', rank: 3, turns: 3, gold: 235, reserves: 32, upkeep: 18, materials: { timber: 16, iron: 7 } },
+] as const)('builds a $kind at the matching local workshop and preserves a paid order on reload', ({ kind, rank, turns, gold, reserves, upkeep, materials }) => {
+  const state = createRealm({ player: 1, opponents: [4] });
+  const city = state.cities.find(({ id }) => id === 'P01')!;
+  const owner = state.factions.find(({ id }) => id === 1)!;
+  city.development!.level = 6;
+  city.development!.districts = { ...city.development!.districts, forge: 1, workshop: rank - 1 };
+  const request = { type: 'recruit', kind } as const;
+  expect(realmTrainingQuote(state, city.id, request)).toMatchObject({ status: 'unavailable', requirement: { district: 'workshop', level: rank, current: rank - 1 } });
+  expect(cityTrainingProjectEffect(city, { kind: 'district', district: 'workshop' }).landUnlocks).toContain(kind);
+  city.development!.districts.workshop = rank;
+  expect(realmTrainingQuote(state, city.id, request)).toMatchObject({ status: 'start', gold, reserves, upkeep, turns, materials, slot: { kind: 'workshop' } });
+  const paid = act(state, { ...request, cityId: city.id });
+  expect(paid.factions.find(({ id }) => id === owner.id)).toMatchObject({
+    gold: owner.gold - gold, reserves: owner.reserves - reserves,
+    stock: { timber: provinceStock(owner).timber - materials.timber, iron: provinceStock(owner).iron - materials.iron },
+  });
+  let restored = JSON.parse(JSON.stringify(paid)) as RealmState;
+  for (let turn = 1; turn <= turns; turn++) {
+    restored = nextOwnTurn(restored, owner.id);
+    expect(restored.armies.find(({ id }) => id === city.armyId)!.units.some((unit) => unit.kind === kind)).toBe(turn === turns);
+  }
+  expect(realmIncome(restored, 1).landUpkeep - realmIncome(state, 1).landUpkeep).toBe(upkeep);
+});
+
 it('keeps First Bell and the upkeep of saved legacy units while recruiting specialists in the full campaign', () => {
   const regular = createRealm({ player: 1, opponents: [4] });
   const city = regular.cities.find(({ id }) => id === 'P01')!;
   const starting = regular.armies.find(({ id }) => id === city.armyId)!;
   expect(starting.units.map(({ kind }) => kind)).toEqual(['L', 'L', 'P', 'B']);
-  expect(realmRecruitKinds()).toEqual(['M', 'L', 'P', 'H', 'B', 'R', 'RS', 'RW', 'RB', 'ENG', 'S', 'RAM', 'BAL']);
+  expect(realmRecruitKinds()).toEqual(['M', 'L', 'P', 'H', 'B', 'R', 'RS', 'RW', 'RB', 'ENG', 'S', 'RAM', 'BAL', 'CAT', 'TREB']);
+  expect(realmRecruitKinds(true)).not.toContain('CAT');
+  expect(realmRecruitKinds(true)).not.toContain('TREB');
   city.development!.districts = { ...city.development!.districts, stables: 1, workshop: 1 };
   for (const kind of ['R', 'S'] as const) {
     const ordered = act(regular, { type: 'recruit', cityId: city.id, kind });
@@ -167,8 +197,8 @@ it('uses two working ports for commodities and requires an overseas treaty', () 
   state.armies.find(({ faction }) => faction === 1)!.position = province('P05').gate;
   state.fleets.find(({ faction }) => faction === 1)!.position = province('P17').dock!;
   refreshRealmSight(state);
-  expect(commodityTradeQuote(state, overseas)).toMatchObject({ voyage: { market: 'overseas' }, reason: 'Для заморской сделки нужен торговый договор.' });
-  expect(actRealm(state, overseas).error).toBe('Для заморской сделки нужен торговый договор.');
+  expect(commodityTradeQuote(state, overseas)).toMatchObject({ voyage: { market: 'overseas' }, reason: 'Overseas trade requires a trade agreement.' });
+  expect(actRealm(state, overseas).error).toBe('Overseas trade requires a trade agreement.');
   getDiplomaticPair(state.diplomacy, 1, 2)!.treaties.push({ kind: 'trade', signedRound: 1 });
   expect(commodityTradeQuote(state, overseas)).toMatchObject({ voyage: { market: 'overseas' }, reason: undefined });
   const quote = commodityTradeQuote(state, order)!;
@@ -178,7 +208,7 @@ it('uses two working ports for commodities and requires an overseas treaty', () 
   state = act(state, order);
   expect(state.factions.find(({ id }) => id === 1)).toMatchObject({ gold: buyer.gold - 17, stock: { food: provinceStock(buyer).food + 5 } });
   expect(state.factions.find(({ id }) => id === 5)).toMatchObject({ gold: seller.gold + 15, stock: { food: provinceStock(seller).food - 5 } });
-  expect(actRealm(state, order).error).toContain('уже провёл обмен');
+  expect(actRealm(state, order).error).toContain('already traded');
 });
 
 it('defends the level-six palace against a starting army and preserves its quarters after a siege', () => {

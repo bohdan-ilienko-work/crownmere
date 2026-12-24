@@ -5,45 +5,45 @@ export type HeroTrait = 'protector' | 'initiative' | 'careful' | 'underdog'
 export type HeroBranch = 'profession' | 'logistics'
 
 export const HERO_TRAITS: Readonly<Record<HeroTrait, string>> = {
-  protector: 'Заступник', initiative: 'Первый шаг', careful: 'Бережливый', underdog: 'Наперекор',
+  protector: 'Protector', initiative: 'First Move', careful: 'Frugal', underdog: 'Defiant',
 }
 
 const starters: Readonly<Record<number, Readonly<Record<HeroProfession, readonly [string, HeroTrait]>>>> = {
-  1: { general: ['Гулка', 'protector'], admiral: ['Буркун', 'careful'] },
-  2: { general: ['Багрец', 'initiative'], admiral: ['Искра', 'underdog'] },
-  3: { general: ['Клёпа', 'careful'], admiral: ['Сруб', 'protector'] },
-  4: { general: ['Сивер', 'underdog'], admiral: ['Вея', 'initiative'] },
-  5: { general: ['Завиток', 'protector'], admiral: ['Ряска', 'underdog'] },
-  6: { general: ['Ласка', 'initiative'], admiral: ['Плут', 'careful'] },
-  7: { general: ['Шорох', 'protector'], admiral: ['Осок', 'careful'] },
-  8: { general: ['Долгоклюв', 'initiative'], admiral: ['Отмель', 'underdog'] },
-  9: { general: ['Речегон', 'careful'], admiral: ['Волнорез', 'protector'] },
-  10: { general: ['Потай', 'underdog'], admiral: ['Глинник', 'careful'] },
-  11: { general: ['Заруб', 'protector'], admiral: ['Струж', 'initiative'] },
-  12: { general: ['Узор', 'initiative'], admiral: ['Скат', 'underdog'] },
-  13: { general: ['Ряб', 'careful'], admiral: ['Жарник', 'protector'] },
-  14: { general: ['Тишь', 'careful'], admiral: ['Невод', 'underdog'] },
-  15: { general: ['Снегокрыл', 'initiative'], admiral: ['Стужень', 'protector'] },
-  16: { general: ['Красноплав', 'protector'], admiral: ['Медник', 'initiative'] },
-  17: { general: ['Трутовик', 'underdog'], admiral: ['Заболонь', 'careful'] },
-  18: { general: ['Сумрак', 'careful'], admiral: ['Лунолик', 'underdog'] },
-  19: { general: ['Вереск', 'protector'], admiral: ['Сухоцвет', 'initiative'] },
-  20: { general: ['Багрян', 'initiative'], admiral: ['Киноварь', 'careful'] },
-  21: { general: ['Ольховец', 'protector'], admiral: ['Мостовик', 'underdog'] },
-  22: { general: ['Тростник', 'underdog'], admiral: ['Гибень', 'careful'] },
-  23: { general: ['Омрач', 'careful'], admiral: ['Подток', 'initiative'] },
-  24: { general: ['Перламутр', 'protector'], admiral: ['Прибой', 'underdog'] },
+  1: { general: ['Gulka', 'protector'], admiral: ['Burkun', 'careful'] },
+  2: { general: ['Redfin', 'initiative'], admiral: ['Spark', 'underdog'] },
+  3: { general: ['Klyopa', 'careful'], admiral: ['Loghold', 'protector'] },
+  4: { general: ['Siver', 'underdog'], admiral: ['Veya', 'initiative'] },
+  5: { general: ['Curl', 'protector'], admiral: ['Duckweed', 'underdog'] },
+  6: { general: ['Laska', 'initiative'], admiral: ['Rogue', 'careful'] },
+  7: { general: ['Rustle', 'protector'], admiral: ['Sedge', 'careful'] },
+  8: { general: ['Longbill', 'initiative'], admiral: ['Shoal', 'underdog'] },
+  9: { general: ['Riverchaser', 'careful'], admiral: ['Wavecutter', 'protector'] },
+  10: { general: ['Potay', 'underdog'], admiral: ['Clayward', 'careful'] },
+  11: { general: ['Zarub', 'protector'], admiral: ['Struzh', 'initiative'] },
+  12: { general: ['Pattern', 'initiative'], admiral: ['Ray', 'underdog'] },
+  13: { general: ['Ryab', 'careful'], admiral: ['Emberheart', 'protector'] },
+  14: { general: ['Stillness', 'careful'], admiral: ['Netter', 'underdog'] },
+  15: { general: ['Snowwing', 'initiative'], admiral: ['Frostheart', 'protector'] },
+  16: { general: ['Redscale', 'protector'], admiral: ['Coppersmith', 'initiative'] },
+  17: { general: ['Tindercap', 'underdog'], admiral: ['Sapwood', 'careful'] },
+  18: { general: ['Dusk', 'careful'], admiral: ['Moonface', 'underdog'] },
+  19: { general: ['Heather', 'protector'], admiral: ['Everlast', 'initiative'] },
+  20: { general: ['Crimson', 'initiative'], admiral: ['Cinnabar', 'careful'] },
+  21: { general: ['Alderkin', 'protector'], admiral: ['Bridgeward', 'underdog'] },
+  22: { general: ['Reed', 'underdog'], admiral: ['Giben', 'careful'] },
+  23: { general: ['Duskfall', 'careful'], admiral: ['Undercurrent', 'initiative'] },
+  24: { general: ['Nacre', 'protector'], admiral: ['Surf', 'underdog'] },
 }
 const professions: readonly HeroProfession[] = ['general', 'admiral']
-const nicknames = ['Плеск', 'Омут', 'Клевер', 'Ключ']
+const nicknames = ['Splash', 'Whirlpool', 'Clover', 'Keystone']
 const traitOrder: readonly HeroTrait[] = ['protector', 'initiative', 'careful', 'underdog']
 
 function founderFor(id: number): typeof starters[number] | undefined {
   if (starters[id]) return starters[id]
   const community = realmUprisingIdentity(id)
   if (!community) return
-  const firstNames = ['Зоревик', 'Кречет', 'Щитень', 'Рубежник', 'Полынь', 'Туманник']
-  const seaNames = ['Соль', 'Перекат', 'Прилив', 'Омутник', 'Чайка', 'Ветер']
+  const firstNames = ['Dawnspear', 'Gyrfalcon', 'Shieldback', 'Frontier', 'Wormwood', 'Mistwalker']
+  const seaNames = ['Salt', 'Ripple', 'Tide', 'Poolward', 'Gull', 'Wind']
   return { general: [firstNames[community.number % firstNames.length], 'underdog'],
     admiral: [seaNames[community.number % seaNames.length], 'careful'] }
 }
@@ -97,7 +97,7 @@ export function createHeroRoster(activeFactionIds: readonly number[]): HeroRoste
 function newHero(roster: HeroRoster, factionId: number, profession: HeroProfession): Hero {
   const key = `${factionId}/${profession}`
   const sequence = roster.nextName[key] ?? 0
-  const title = profession === 'general' ? 'Полководец' : 'Адмирал'
+  const title = profession === 'general' ? 'General' : 'Admiral'
   const suffix = Math.floor((sequence - 1) / nicknames.length) + 1
   const index = Math.max(0, sequence - 1) % nicknames.length
   const reserveName = `${title} ${nicknames[index]}${suffix > 1 ? ` ${suffix}` : ''}`

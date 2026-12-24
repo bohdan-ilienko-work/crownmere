@@ -20,7 +20,7 @@ describe('Crownmere heroes', () => {
   it('credits a qualifying defensive victory once and restricts skills to the commander’s free turn', () => {
     const initial = createHeroRoster([1, 2, 6])
     const gulka = assignHero(initial, frog)!
-    expect(gulka.name).toBe('Гулка')
+    expect(gulka.name).toBe('Gulka')
     const result = defense('defense')
     expect(awardBattleExperience(initial, result)[0]).toMatchObject({ gained: 3, traitCompleted: true })
     const loaded = JSON.parse(JSON.stringify(initial)) as typeof initial
@@ -65,7 +65,7 @@ describe('Crownmere heroes', () => {
     const roster = createHeroRoster([1])
     const gulka = assignHero(roster, frog)!
     const reserve = assignHero(roster, { ...frog, groupId: 'other' })!
-    expect(reserve.name).toBe('Полководец Плеск')
+    expect(reserve.name).toBe('General Splash')
     expect(releaseHero(roster, 'other', 1)).toBe(reserve)
     expect(heroAvailability(reserve, 1)).toBe('recovering')
     expect(heroAvailability(reserve, 2)).toBe('ready')

@@ -7,113 +7,113 @@ type WeatherDetails = Pick<CodexArticle, "facts" | "paragraphs" | "keywords">;
 const fact = (label: string, value: string) => ({ label, value });
 const weatherDetails: Record<CityWeather, WeatherDetails> = {
   drought: {
-    keywords: ["сухой сезон", "недород", "орошение", "голод"],
-    facts: [fact("Длительность", "До 2 раундов"), fact("Обычный урожай", "50% без каналов · 72% при I уровне · 94% при II уровне"),
-      fact("Развитие города", "−3 пункта роста за раунд при достатке еды")],
+    keywords: ["dry season", "crop failure", "irrigation", "famine"],
+    facts: [fact("Duration", "Up to 2 rounds"), fact("Normal harvest", "50% without canals · 72% at level I · 94% at level II"),
+      fact("City development", "−3 growth points per round when food is sufficient")],
     paragraphs: [
-      "Засуха действует в конкретной провинции и затрагивает урожай её владельца. Сначала к основному урожаю прибавляется еда от рабочих каналов, затем результат умножается на коэффициент засухи и округляется вниз. Дополнительная продукция уникального продовольственного района прибавляется после этого расчёта.",
-      "Орошение работает при целостности каналов от 50%. Разрушенные каналы сначала восстановите. Если даже с каналами урожая не хватит, проверьте общие запасы державы и при необходимости закупите продовольствие. При нехватке еды действует отдельный штраф голода, а развитие города приостанавливается.",
+      "Drought affects the harvest in its province. Working canals first add food to the base harvest, then the drought multiplier applies and the result rounds down. Extra output from a unique food district is added afterward.",
+      "Irrigation works when canal integrity is at least 50%. Restore ruined canals first. If the harvest still falls short, check shared stores and buy food if needed. Food shortages impose a separate hunger penalty and halt city development.",
     ],
   },
   rain: {
-    keywords: ["дождь", "урожай", "орошение", "рост"],
-    facts: [fact("Длительность", "1 раунд"), fact("Урожай", "+3 еды и ещё 1 за каждый рабочий уровень орошения в продовольственной провинции · +2 еды в остальных"),
-      fact("Развитие города", "+8 пунктов роста при достатке еды")],
-    paragraphs: ["Добавка к урожаю поступает в запас державы вместе с обычной выработкой. Прирост развития начисляется городу с продовольствием и без осады. Если шкала заполнилась и активного строительного проекта нет, город может перейти на следующий уровень."],
+    keywords: ["rain", "harvest", "irrigation", "growth"],
+    facts: [fact("Duration", "1 round"), fact("Harvest", "+3 food and +1 per working irrigation level in food-producing provinces · +2 food elsewhere"),
+      fact("City development", "+8 growth points when food is sufficient")],
+    paragraphs: ["Extra harvest enters the realm’s stores alongside ordinary output. Cities with food and no siege gain development. When the meter fills and no project is active, a city can advance to the next level."],
   },
   illness: {
-    keywords: ["болезнь", "гарнизон", "лекарь", "население"],
-    facts: [fact("Длительность", "1 раунд"), fact("Гарнизон", "−5 пунктов численности каждому действующему отряду при начале болезни"),
-      fact("Развитие города", "−7 пунктов роста до других поправок"), fact("Довольствие", "−2 лояльности · +6 недовольства")],
+    keywords: ["illness", "garrison", "healer", "population"],
+    facts: [fact("Duration", "1 round"), fact("Garrison", "−5 strength points for each active unit at the onset of illness"),
+      fact("City development", "−7 growth points before other modifiers"), fact("Public satisfaction", "−2 loyalty · +6 unrest")],
     paragraphs: [
-      "Болезнь снижает темп изменения населения на 1 процентный пункт. При нехватке еды сначала применяется штраф голода. Больной гарнизон пропускает обычное восстановление. Действующий лекарь помогает восстановить гарнизон, если у города есть еда и осада снята.",
+      "Illness reduces population change by one percentage point. If food is scarce, the hunger penalty applies first. An ill garrison misses ordinary recovery. A physician helps it recover when the city has food and is free of siege.",
     ],
   },
   storm: {
-    keywords: ["буря", "причал", "ремонт порта", "морская торговля"],
-    facts: [fact("Где и когда", "Прибрежная провинция · 1 раунд"), fact("Состояние причала", "−36 или −62 процентных пункта при начале шторма"),
-      fact("Урожай", "+2 еды")],
+    keywords: ["tempest", "dock", "port repair", "maritime trade"],
+    facts: [fact("Where and when", "Coastal province · 1 round"), fact("Pier condition", "−36 or −62 percentage points at the onset of a storm"),
+      fact("Harvest", "+2 food")],
     paragraphs: [
-      "При целостности причала от 45% до 79% пропускная способность порта уменьшается вдвое. Ниже 45% морские рейсы порта закрываются. Урон остаётся после шторма, поэтому закажите ремонт в городских работах.",
-      "Из-за шторма целый причал может опуститься до 64% или 38%. Работы по ремонту прерываются при осаде города или морской блокаде порта.",
+      "At 45–79% pier integrity, port capacity is halved. Below 45%, sea routes close. Damage persists after the storm, so order repairs through city projects.",
+      "A storm can reduce an intact pier to 64% or 38% integrity. Repairs are interrupted by a land siege or naval blockade.",
     ],
   },
   fog: {
-    keywords: ["туман войны", "дальность обзора", "разведка", "побережье"],
-    facts: [fact("Где и когда", "Провинции у рек и портов · 1–2 раунда"), fact("Дальность обзора", `${Math.round(provinceWeatherRules.fogSightFactor * 100)}% от обычной`)],
+    keywords: ["fog of war", "sight range", "scouting", "coast"],
+    facts: [fact("Where and when", "Provinces near rivers or ports · 1–2 rounds"), fact("Sight range", `${Math.round(provinceWeatherRules.fogSightFactor * 100)}% of normal range`)],
     paragraphs: [
-      "Туман сужает обзор городов, армий и агентов в провинции. На море он действует на корабли в непосредственной близости от её причала.",
-      "Границы тумана привязаны к местности. При планировании марша учитывайте непроверенные подходы и держите разведчиков ближе к цели.",
+      "Fog reduces the sight of cities, armies and agents in the province. At sea it affects ships close to the pier.",
+      "Fog boundaries are tied to the terrain. Consider unexplored approaches when planning a march and keep scouts close to the objective.",
     ],
   },
   frost: {
-    keywords: ["холод", "зима", "пайки", "голод"],
-    facts: [fact("Где и когда", "Северные внутренние провинции · 2–3 раунда"), fact("Расход продовольствия", `+${provinceWeatherRules.frostFood} еды за раунд`),
-      fact("Развитие города", `−${Math.abs(provinceWeatherRules.frostGrowth)} пункта роста за раунд при достатке еды`)],
-    paragraphs: ["Дополнительный расход покрывается из общих запасов державы, поэтому холод в нескольких провинциях действует одновременно. Если еды не хватает, рост уступает место штрафу голода. Проверьте запас перед ходом и пополните его, пока работает торговля."],
+    keywords: ["cold", "winter", "rations", "famine"],
+    facts: [fact("Where and when", "North inland provinces · 2–3 rounds"), fact("Food consumption", `+${provinceWeatherRules.frostFood} food per round`),
+      fact("City development", `−${Math.abs(provinceWeatherRules.frostGrowth)} growth points per round when food is sufficient`)],
+    paragraphs: ["Extra consumption comes from shared stores, so cold in several provinces adds up. If food runs out, hunger replaces growth. Check stocks before ending the turn and replenish them while trade is open."],
   },
   flood: {
-    keywords: ["разлив реки", "наводнение", "налоги", "наземная торговля"],
-    facts: [fact("Где и когда", "Провинции вдоль рек · 1–2 раунда"),
-      ...provinceFloodSeverities.map(({ title, percent }) => fact(`${title} паводок`, `−${percent}% налогового дохода`)),
-      fact("Наземная торговля", "Торговые обозы обходят затопленные дороги")],
+    keywords: ["river overflow", "flood", "taxes", "land trade"],
+    facts: [fact("Where and when", "Provinces along rivers · 1–2 rounds"),
+      ...provinceFloodSeverities.map(({ title, percent }) => fact(`${title} flood`, `−${percent}% tax income`)),
+      fact("Land trade", "Caravans avoid flooded roads")],
     paragraphs: [
-      "Каждый паводок имеет свою силу. Она сохраняется до окончания разлива. Падение дохода считается от суммы после применения налоговой ставки, включая облагаемый вклад городских построек. При выключенных налогах этот вычет равен нулю.",
-      "Паводок убирает из торговой сети дороги через затопленную провинцию. Если у обозов сохранилась подходящая дорога, маршрут прокладывается в обход. Для портового города остаётся возможность отправлять грузы морем через открытый причал.",
+      "Each flood has its own severity, which persists until it ends. The income loss is calculated after tax rates, including taxable city building contributions. With taxes disabled, the deduction is zero.",
+      "Flooding removes roads through the affected province from the trade network. Caravans take an alternative route if one remains. A port city can still ship cargo through an open pier.",
     ],
   },
   tailwind: {
-    keywords: ["ветер", "парус", "рейс", "порт"],
-    facts: [fact("Где и когда", "Прибрежная провинция · 1 раунд"),
-      fact("Доход от рейса", `+${Math.round((provinceWeatherRules.tailwindTradeFactor - 1) * 100)}% на действующем морском рейсе`)],
-    paragraphs: ["Благоприятный ветер усиливает выручку рейса через открытый порт с учётом состояния причала. Если гавань повреждена до закрытия, заблокирована или рейс отменён, сначала восстановите торговое сообщение."],
+    keywords: ["wind", "sail", "voyage", "port"],
+    facts: [fact("Where and when", "Coastal province · 1 round"),
+      fact("Voyage revenue", `+${Math.round((provinceWeatherRules.tailwindTradeFactor - 1) * 100)}% on an active sea voyage`)],
+    paragraphs: ["Favourable wind increases revenue on an open sea route, accounting for pier integrity. If the harbour is damaged shut, blockaded or the voyage cancelled, restore trade first."],
   },
 };
 
 export function codexWeatherDetails(kind: CityWeather): WeatherDetails {
   const details = weatherDetails[kind];
-  return { ...details, keywords: ["климат", "погода", ...(details.keywords ?? [])] };
+  return { ...details, keywords: ["climate", "weather", ...(details.keywords ?? [])] };
 }
 
 const eventDetails: Record<string, string> = {
-  fair: "Монеты от купцов сразу идут в казну. Выручка торговых рядов отражается отдельной местной надбавкой в ведомости владельца.",
-  "granary-fire": "Пожар берёт продовольствие из общих запасов державы. Если они были малы, проверьте грядущий расход еды в городах.",
-  "broken-dike": "Сначала падает уже набранный прогресс развития. Пока поля восстанавливаются, недостающее продовольствие могут покрывать урожай других провинций и запасы державы.",
-  "good-catch": "Первый улов поступает на склад, а прибавку к следующим уловам можно учесть при планировании пайков и поставок.",
-  migrants: "Резерв поступает в общий набор державы. Прибавка к развитию помогает принимающему городу, если у него достаточно еды и осада снята.",
-  "new-seam": "Первую партию руды можно сразу пустить на найм и постройки. Последующие партии появляются в ведомости владельца в течение срока события.",
-  "mine-collapse": "Обвал сокращает добычу рудной провинции. Если руда нужна для заказа войск или строительства, проверьте общий запас и действующие поставки.",
-  "old-quarry": "Камень из старой выработки поступает в общий запас и сразу доступен для городских работ.",
-  landslide: "Марш сокращается для своих сухопутных армий, чей ход начался в этой провинции. В следующих приказах учитывайте запас очков передвижения на обход.",
-  "fallen-forest": "Поднятая древесина доступна сразу, а временный рост добычи отражается в последующих ведомостях. Этот запас можно пустить на постройки или корабли.",
-  "timber-blight": "Временный недобор древесины относится к этой провинции. Остальные владения и торговые поставки продолжают пополнять общий запас.",
-  "spawning-ban": "В казармах и гражданских кварталах по-прежнему нужны пайки. Из-за меньшего улова и повышенного расхода на время запрета может потребоваться еда из общих запасов.",
-  "broken-pier": "Если целостность опустилась ниже 80%, сокращается пропускная способность порта. При значении ниже 45% рейсы закрываются. Закажите ремонт в городских работах.",
-  "harbor-hands": "Быстрый ремонт может снова открыть рейсы, если целостность причала достигла 45%. Бонус к передвижению получит свой флот, начинающий ход у причала.",
-  "recruitment-feast": "Добровольцы пополняют резерв державы и усиливают уже существующие отряды гарнизона.",
-  "lost-supply-wagon": "Недостача списывается из общих запасов. Проверьте, остались ли материалы для следующих заказов и хватит ли еды на пайки.",
-  "wall-subsidence": "Потеря прочности отражается на воротах при следующем штурме. Ворота постепенно восстанавливаются в ход владельца после снятия осады.",
-  "guild-repairs": "Бригада ускоряет обычный ремонт, пока город свободен от осады. Прочность ворот восстанавливается до их предела.",
-  "bad-water": "Снабжение проверяется из общего запаса державы. Пополните его, чтобы повышенный расход не перешёл в голод и не ослабил охрану дальше.",
-  "food-preservation": "Город возвращает сэкономленные пайки в доступный запас державы. Экономия не может превышать обычные расходы города.",
-  "tax-strike": "Потери от спора отражаются в доходе и развитии города. Смена налоговой ставки отдельно меняет условия для жителей и не прекращает уже начавшееся событие.",
-  "night-resupply": "Запасы получает держава защитников, а пополнение достаётся её местному гарнизону. Осадное положение сохраняется.",
-  "stray-shot": "Повреждение начинается сразу и сохраняется до ремонта. При осаде обычное восстановление ворот приостановлено.",
-  "master-builder": "Скидка применяется к цене работ при их запуске. Ускорение действует и на уже идущую стройку. При сухопутной осаде работы ждут её снятия.",
-  "master-hydrology": "Прибавка к урожаю помогает пережить плохую погоду. Работа мастера ограничена сроком договора, а строительство и ремонт постоянных каналов доступны через городские работы.",
-  "master-medicine": "Лекарь помогает ослабленному болезнью гарнизону, если у города есть еда и нет осады. Временная прибавка к развитию относится к тому же городу.",
-  "master-routes": "Очки передвижения начисляются своим армиям, встречающим новый ход в провинции мастера. Для быстрой переброски завершите предыдущий переход в этой провинции.",
-  "master-pilot": "Пользу получит свой флот, который встретил начало хода у причала. Флот в море получает обычный запас очков передвижения.",
-  "master-steward": "Дополнительное золото поступает через ведомость владельца, а экономия еды помогает общему запасу державы.",
-  "master-mason": "Ремонт ворот ускоряется в городе без осады. Скидка на стройку учитывается, когда начинается проект.",
-  "master-forge": "Дополнительная руда поступает в запас державы даже при другой специализации провинции. Восстановление гарнизона ускоряется в городе, где наняли мастера.",
-  "master-carpentry": "Древесина поступает в общий запас. Скидка применяется к цене проекта при запуске работ в принявшем мастера городе.",
-  "master-quarry": "Добытый камень доступен всей державе, а ускоренный ремонт ворот действует на месте. Во время осады ремонт приостанавливается.",
-  "master-shipwright": "Состояние причала улучшается при оплате. Затем мастер ускоряет местные городские работы и помогает флотам, которые встречают ход у этого порта.",
-  "master-provisioner": "Первый обоз поступает при оплате. На последующих ходах местный урожай растёт, а город расходует меньше еды из запасов державы.",
-  "master-infantry": "В бою бонус получают ополчение, мечники, копейщики и тяжёлая пехота державы, где бы они ни сражались. После истечения срока эффект перестаёт применяться в новых боях.",
-  "master-archery": "Бонус применяется при расчёте начального духа и защиты пеших и конных лучников всей державы. Общая численность отрядов остаётся прежней.",
-  "master-cavalry": "Бонус действует в боях конницы ближнего боя, включая копейную конницу и конных мечников. Для конных лучников нужен мастер стрельбы.",
+  fair: "Merchants’ coins go straight to the treasury. Revenue from trading stalls appears as a separate local bonus in the owner’s accounts.",
+  "granary-fire": "The fire draws food from the realm’s shared stores. If stocks were low, check the cities’ upcoming food costs.",
+  "broken-dike": "Accumulated development progress falls first. While fields recover, harvests from other provinces and shared stores can cover the food shortfall.",
+  "good-catch": "The first catch enters storage. Future catches can help supply rations and deliveries.",
+  migrants: "Recruits join the realm’s common reserve. The development bonus helps the receiving city if it has enough food and is free of siege.",
+  "new-seam": "The first ore shipment can immediately fund recruitment and construction. Later shipments appear in the owner’s accounts for the event’s duration.",
+  "mine-collapse": "The collapse reduces ore production in this province. Check shared stocks and active deliveries before ordering troops or construction.",
+  "old-quarry": "Stone from the old quarry enters shared storage and is immediately available for city projects.",
+  landslide: "Movement is reduced for friendly land armies starting their turn in this province. Allow movement points for detours.",
+  "fallen-forest": "Recovered timber is available immediately, and temporarily higher output appears in later accounts. Spend it on buildings or ships.",
+  "timber-blight": "The temporary timber shortfall affects this province. Other holdings and trade deliveries continue to replenish shared stocks.",
+  "spawning-ban": "Barracks and civilian districts still need rations. Lower catches and higher consumption may require food from shared stores during the ban.",
+  "broken-pier": "Below 80% integrity, port capacity falls. Below 45%, routes close. Order repairs in city projects.",
+  "harbor-hands": "Quick repairs can reopen routes if pier integrity reaches 45%. Friendly fleets starting their turn at the pier receive a movement bonus.",
+  "recruitment-feast": "Volunteers replenish the realm’s reserve and strengthen existing garrison units.",
+  "lost-supply-wagon": "The loss is deducted from shared stores. Check materials for future orders and food for rations.",
+  "wall-subsidence": "Lost integrity affects the gates in the next assault. Gates recover gradually on the owner’s turn after the siege ends.",
+  "guild-repairs": "The crew speeds up ordinary repairs while the city is free of siege. Gate health recovers up to its maximum.",
+  "bad-water": "Supply is checked against the realm’s shared stock. Replenish it to prevent extra consumption from turning into hunger and weakening the guard.",
+  "food-preservation": "The city returns saved rations to the realm’s available stock. Savings cannot exceed the city’s normal consumption.",
+  "tax-strike": "The dispute reduces income and city growth. Changing the tax rate separately affects residents and does not end the event.",
+  "night-resupply": "The defenders’ realm receives supplies and its local garrison receives reinforcements. The siege continues.",
+  "stray-shot": "Damage occurs immediately and remains until repaired. Ordinary gate recovery is suspended during a siege.",
+  "master-builder": "The discount applies when work begins. The speed bonus also applies to ongoing construction. During a land siege, work waits until it ends.",
+  "master-hydrology": "The harvest bonus helps weather poor conditions. The master’s work lasts only for the contract; permanent canals can be built and repaired through city projects.",
+  "master-medicine": "The physician helps a garrison weakened by illness if the city has food and is not besieged. The temporary development bonus applies to the same city.",
+  "master-routes": "Movement points go to friendly armies starting a turn in the master’s province. End the previous march there for a faster transfer.",
+  "master-pilot": "Friendly fleets starting their turn at the pier benefit. Fleets at sea receive ordinary movement points.",
+  "master-steward": "Extra gold enters the owner’s accounts, while saved food benefits the realm’s shared stock.",
+  "master-mason": "Gate repairs accelerate in a city free of siege. The construction discount is applied when a project starts.",
+  "master-forge": "Extra ore enters the realm’s stock even if the province has another specialty. Garrison recovery is faster in the city that hired the master.",
+  "master-carpentry": "Timber enters shared storage. The discount applies when work begins in the city hosting the master.",
+  "master-quarry": "Quarried stone is available to the whole realm, while faster gate repairs apply locally. Repairs stop during a siege.",
+  "master-shipwright": "Pier integrity improves upon payment. The master then speeds up local projects and helps fleets starting their turn at this port.",
+  "master-provisioner": "The first convoy arrives upon payment. On later turns the local harvest grows and the city consumes less food from shared stores.",
+  "master-infantry": "Militia, swordsmen, spearmen and heavy infantry receive the combat bonus throughout the realm. It stops applying to new battles when the contract expires.",
+  "master-archery": "The bonus affects starting morale and defence of foot and mounted archers across the realm. Unit size remains unchanged.",
+  "master-cavalry": "The bonus applies to melee cavalry, including lance riders and mounted swordsmen. Horse archers need an archery master.",
 };
 
 const events = new Map(realmProvinceEventCatalog.map(event => [event.kind, event]));
@@ -124,11 +124,11 @@ export function codexEventNotes(kind: string): string[] {
   const notes = Object.hasOwn(eventDetails, kind) ? [eventDetails[kind]] : [];
   const mixed = event.effects.some(effect => immediateProvinceEffects.includes(effect.kind));
   if ("cost" in event) {
-    notes.push(mixed ? "Временные бонусы начинают действовать со следующего собственного хода. Эффекты из строки «Сразу» применяются в момент оплаты."
-      : "Временные бонусы начинают действовать со следующего собственного хода.");
+    notes.push(mixed ? "Temporary bonuses take effect on your next turn. Effects listed under “Immediate” apply when you pay."
+      : "Temporary bonuses take effect on your next turn.");
   } else if (event.turns > 0) {
-    notes.push(mixed ? "Эффекты из строки «Сразу» применяются один раз. Срок временных изменений отсчитывается с текущего хода владельца."
-      : "Срок отсчитывается с текущего хода владельца.");
+    notes.push(mixed ? "Effects listed under “Immediate” apply once. The duration of temporary changes is counted from the owner’s current turn."
+      : "The duration is counted from the owner’s current turn.");
   }
   return notes;
 }

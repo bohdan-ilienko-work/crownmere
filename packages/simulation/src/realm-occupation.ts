@@ -127,7 +127,7 @@ function acceptSurrender(state: RealmState, city: RealmCity, occupation: RealmOc
   }
   city.servicesBlocked = true;
   city.servicesTurn = 0;
-  noteRealm(state, 'diplomacy', `Капитуляция · ${factionName(subject)} становится вассалом державы «${factionName(occupation.faction)}».`,
+  noteRealm(state, 'diplomacy', `Surrender · ${factionName(subject)} becomes a vassal of ${factionName(occupation.faction)}.`,
     occupation.faction, [occupation.faction, subject]);
   evictRealmGuests(state);
 }
@@ -156,7 +156,7 @@ function annexRealmCity(state: RealmState, city: RealmCity, occupation: RealmOcc
   provision.growth = 0;
   if (loot.dockDamage) provision.dockCondition = cityPortCondition(city) - loot.dockDamage;
   city.garrison = makeGarrison(city.id, 30, city.development, city.capitalSeat);
-  noteRealm(state, 'capture', `Разграбление · ${province(city.id).name} · добыча ${loot.gold} золота, потеряно жителей ${loot.populationLoss}.`,
+  noteRealm(state, 'capture', `Sack · ${province(city.id).name} · ${loot.gold} gold looted, ${loot.populationLoss} inhabitants lost.`,
     occupation.faction, [occupation.faction, ...(occupation.defender === null ? [] : [occupation.defender])], undefined, { provinceId: city.id });
 }
 
@@ -216,19 +216,19 @@ function restoreVassal(state: RealmState, city: RealmCity, suzerain: number, sub
     city.armyId = garrison.id;
   }
   initializeRealmDynasties(state);
-  noteRealm(state, 'diplomacy', `Восстановление · ${factionName(subject)} возвращается в провинцию ${province(city.id).name} как вассал.`,
+  noteRealm(state, 'diplomacy', `Restoration · ${factionName(subject)} returns to ${province(city.id).name} as a vassal.`,
     suzerain, [suzerain, subject]);
 }
 
 export function resolveRealmOccupation(state: RealmState, action: Extract<RealmAction, { type: 'resolve-occupation' }>): string | undefined {
   const occupation = realmOccupationDecision(state);
-  if (!occupation || occupation.id !== action.id || occupation.faction !== state.turn || state.report) return 'Сначала закройте отчёт о победе и выберите действующее решение.';
+  if (!occupation || occupation.id !== action.id || occupation.faction !== state.turn || state.report) return 'Close the victory report and select an available decision first.';
   const city = state.cities.find(({ id }) => id === occupation.cityId);
-  if (!city || city.owner !== (occupation.secured ? occupation.faction : occupation.defender)) return 'Владение этой провинцией уже изменилось.';
-  if (action.choice === 'vassalize' && !canVassalize(state, occupation.faction, occupation.defender, occupation.secured)) return 'Вассализация недоступна.';
-  if (action.choice === 'plunder' && !occupation.canPlunder) return 'Разграбление недоступно.';
+  if (!city || city.owner !== (occupation.secured ? occupation.faction : occupation.defender)) return 'Ownership of this province has already changed.';
+  if (action.choice === 'vassalize' && !canVassalize(state, occupation.faction, occupation.defender, occupation.secured)) return 'Vassalization is unavailable.';
+  if (action.choice === 'plunder' && !occupation.canPlunder) return 'Sacking is unavailable.';
   if (action.choice === 'restore' && (action.subject === undefined || !historicFactions(state, city, occupation.faction).includes(action.subject))) {
-    return 'Восстановление этой державы недоступно.';
+    return 'Restoring this realm is unavailable.';
   }
   const attacker = state.armies.find(({ id, faction }) => id === occupation.attackerId && faction === occupation.faction);
   delete state.occupation;
@@ -244,7 +244,7 @@ export function resolveRealmOccupation(state: RealmState, action: Extract<RealmA
 }
 
 export function restoreRealmVassal(state: RealmState, action: Extract<RealmAction, { type: 'restore-vassal' }>): string | undefined {
-  if (!realmRestorationCandidates(state, state.turn, action.cityId).includes(action.subject)) return 'Восстановление этой державы недоступно.';
+  if (!realmRestorationCandidates(state, state.turn, action.cityId).includes(action.subject)) return 'Restoring this realm is unavailable.';
   const city = state.cities.find(({ id }) => id === action.cityId)!;
   restoreVassal(state, city, state.turn, action.subject, nextRealmId(state, 'restoration'));
 }

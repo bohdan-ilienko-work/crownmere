@@ -90,7 +90,7 @@ it('raids built irrigation once, loses agricultural benefit and restores it thro
   next = act(next, raid);
   expect(cityIrrigationCondition(target())).toBe(0);
   expect(cityHarvest(target())).toBeLessThan(harvest);
-  expect(actRealm(next, raid).error).toMatch(/каналов/);
+  expect(actRealm(next, raid).error).toMatch(/canals|channels/);
   clearRealmSiege(next, next.armies.find(({ id }) => id === besieger.id)!);
   next.turn = 2;
   target().servicesBlocked = false;

@@ -1,6 +1,7 @@
 import { atlas, crossings, landCost, landscape, tributaryWidth, willowThickets, worldCoastlines, type Point } from '@crownmere/simulation';
 import { distance, isWithin, joinRing, offset, rng, type BoardBounds } from './geometry';
 import type { GroundPlant, PlantKind } from './tactical-plant-models';
+import { planBanks } from './tactical-banks';
 
 type EdgeKind = 'road' | 'crossing' | 'water' | 'forest';
 type Distances = Record<EdgeKind, number>;
@@ -16,7 +17,7 @@ const edgeGrid = 10;
 const edgePadding = 7;
 const colonyGrid = 10.2;
 const flowerKinds: readonly BloomKind[] = ['daisy', 'clover', 'poppy', 'daisy', 'bluebell', 'heather'];
-const bloomKinds = new Set<PlantKind>(flowerKinds);
+const bloomKinds = new Set<GroundPlant['kind']>(flowerKinds);
 
 function randomAt(x: number, y: number, salt: number) {
   return rng(Math.imul(x, 1750417) ^ Math.imul(y, 5260343) ^ salt);
@@ -53,7 +54,7 @@ function distanceToEdge(point: Point, { from, to, halfWidth }: Edge) {
   return Math.hypot(point[0] - (from[0] + dx * along), point[1] - (from[1] + dy * along)) - halfWidth;
 }
 
-function edgeLookup(bounds: BoardBounds) {
+export function tacticalTerrainEdges(bounds: BoardBounds) {
   const index = new Map<number, Edge[]>();
   const tileId = (x: number, y: number) => x + y * 2048;
   for (const edge of edges) {
@@ -162,10 +163,11 @@ function plantOccupancy() {
 
 export function planTacticalPlants(bounds: BoardBounds, exclusions?: (point: Point) => boolean, elevation?: (point: Point) => number):
   { cover: GroundPlant[]; detail: GroundPlant[] } {
-  const nearbyEdges = edgeLookup(bounds);
+  const nearbyEdges = tacticalTerrainEdges(bounds);
   const flowerAt = flowerLookup();
   const cover: Candidate[] = [];
   const detail: Candidate[] = [];
+  const scenery: Candidate[] = [];
   const within = (point: Point) => isWithin(point, bounds, -0.3);
 
   function siteAt(point: Point): PlantSite | undefined {
@@ -187,13 +189,13 @@ export function planTacticalPlants(bounds: BoardBounds, exclusions?: (point: Poi
       && exclusions(offset(point, 1.35, 0, random() * Math.PI * 2)));
     const blossom = flowerAt(point);
     const edgeGrowth = local.water < 3.8 || local.forest < 2.9 || border;
-    const density = terrain === 1.5 ? (detailed ? 0.09 : 0.18)
+    const density = terrain === 1.5 ? (detailed ? 0.23 : 0.29)
       : (detailed ? 0.35 : 0.59) + pastureAt(point) * 0.35 + (edgeGrowth ? 0.07 : 0) + (blossom && detailed ? 0.15 : 0);
     if (random() > density) return;
     const kind = plantKind(local, soil, border, blossom, detailed, random);
     const angle = random() * Math.PI * 2;
     const bush = kind === 'bramble' || kind === 'shrub';
-    let scale = (0.72 + random() * 0.65) * (detailed ? 0.92 : 1.09);
+    let scale = (0.79 + random() * 0.77) * (detailed ? 0.94 : 1.19);
     if (terrain === 1.5) scale *= 0.91;
     if (bush) {
       if (local.road < 1.47 || local.crossing < 4 || local.water < 0.7) return;
@@ -209,7 +211,8 @@ export function planTacticalPlants(bounds: BoardBounds, exclusions?: (point: Poi
       if (bush && variation > 0.36) return;
       if (variation > 0.30) scale *= 0.81;
     }
-    return { plant: { kind, point, scale, angle, seed: Math.floor(random() * 0x7fffffff) }, priority: random() };
+    const base = local.water < 1.7 ? .111 : .056;
+    return { plant: { kind, point, scale, angle, base, seed: Math.floor(random() * 0x7fffffff) }, priority: random() };
   }
 
   for (let x = Math.floor(bounds.minX / stride); x * stride < bounds.maxX; x++) {
@@ -217,7 +220,7 @@ export function planTacticalPlants(bounds: BoardBounds, exclusions?: (point: Poi
       const random = randomAt(x, y, 83261);
       const point: Point = [(x + 0.06 + random() * 0.88) * stride, (y + 0.06 + random() * 0.88) * stride];
       const patch = sample(point, random, false);
-      if (patch) cover.push(patch);
+      if (patch) (random() < .21 ? scenery : cover).push(patch);
       const buds = randomAt(x, y, 33097);
       const second: Point = [(x + 0.05 + buds() * 0.90) * stride, (y + 0.05 + buds() * 0.90) * stride];
       if (patch && distance(second, point) < 0.49) continue;
@@ -227,8 +230,8 @@ export function planTacticalPlants(bounds: BoardBounds, exclusions?: (point: Poi
   }
   const area = (bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY);
   const claim = plantOccupancy();
-  const groundCover = choosePlants(cover, Math.min(800, Math.ceil(area * 0.092))).filter(claim);
-  const fineDetail = choosePlants(detail, Math.min(1090, Math.ceil(area * 0.09))).filter(claim);
+  const groundCover = choosePlants(cover, Math.min(935, Math.ceil(area * 0.12))).filter(claim);
+  const fineDetail = choosePlants(detail, Math.min(1400, Math.ceil(area * 0.105))).filter(claim);
   const companions: Candidate[] = [];
   for (const { kind, point, seed, scale } of [...groundCover, ...fineDetail]) {
     if (kind === 'bramble' || kind === 'shrub' || kind === 'fern') continue;
@@ -245,6 +248,7 @@ export function planTacticalPlants(bounds: BoardBounds, exclusions?: (point: Poi
       if (!site || site.terrain !== 1 || ((kind === 'reed' || kind === 'rush') && site.local.water > 2.5)) continue;
       const shoot = {
         point: center,
+        base: site.local.water < 1.7 ? .111 : .056,
         kind,
         scale: scale * ((flower ? 0.83 : 0.62) + random() * 0.22),
         angle: bearing + random(),
@@ -253,12 +257,48 @@ export function planTacticalPlants(bounds: BoardBounds, exclusions?: (point: Poi
       companions.push({ plant: shoot, priority: random() });
     }
   }
-  const detailBudget = Math.min(1500, Math.ceil(area * 0.145));
+  const detailBudget = Math.min(2050, Math.ceil(area * 0.18));
   // Give clumps across the arena the same chance to fill the detail budget.
   companions.sort((a, b) => a.priority - b.priority);
   for (const { plant } of companions) {
     if (fineDetail.length >= detailBudget) break;
     if (claim(plant)) fineDetail.push(plant);
+  }
+  // The reserved sites passed the same terrain checks as plants. Keep rare finds
+  // small and close to old routes, where someone might have passed through.
+  const outcrops: GroundPlant[] = [];
+  const litter: GroundPlant[] = [];
+  const stories: GroundPlant[] = [];
+  for (const { plant } of scenery.sort((a, b) => a.priority - b.priority)) {
+    const { point, seed, angle } = plant;
+    const random = rng(seed ^ 39812);
+    const local = nearbyEdges(point);
+    if (local.water < 1.91 || local.road < 1.18) continue;
+    const pick = random();
+    const woodland = local.forest < 4.6;
+    const high = elevation && elevation(point) > 2.4;
+    const storiesNearRoad = local.road < 4.6;
+    let kind: GroundPlant['kind'];
+    let batch = litter;
+    if (woodland && pick < .32) kind = 'fungi';
+    else if (pick < (storiesNearRoad ? .068 : .018)) {
+      kind = pick < .01 ? 'bones' : random() < .47 ? 'firepit' : 'shield';
+      batch = stories;
+    } else if (pick < (storiesNearRoad ? .21 : .072)) kind = 'tracks';
+    else if (pick < (high ? .65 : .26)) { kind = 'rocks'; batch = outcrops; }
+    else kind = 'gravel';
+    if (batch.length >= (batch === outcrops ? 108 : batch === stories ? 9 : 295)) continue;
+    const scale = kind === 'rocks' ? (high || woodland ? 1.04 : .69) + random() * .52 : .86 + random() * .34;
+    const reach = 1.29 * scale;
+    if (local.road < reach || local.water < reach + 1.3
+      || exclusions?.(offset(point, reach, 0, angle)) || exclusions?.(offset(point, -reach, 0, angle))) continue;
+    if (claim(plant)) batch.push({ ...plant, kind, scale, base: .099 + random() * .009 });
+  }
+  groundCover.push(...outcrops);
+  fineDetail.push(...stories, ...litter);
+  for (const bank of planBanks(bounds, nearbyEdges, exclusions)) {
+    groundCover.push(...bank.main);
+    fineDetail.push(...bank.fine);
   }
   return { cover: groundCover, detail: fineDetail };
 }

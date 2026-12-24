@@ -83,8 +83,8 @@ export function advanceRealmUprisings(state: RealmState, owner: number): void {
     for (const unit of city.garrison) unit.strength = Math.round(unit.strength * 0.76);
     city.unrest = 38;
     city.uprisingCooldownThrough = state.round + eligibilityDelay;
-    noteRealm(state, 'event', `${province(city.id).name} · мятежники вышли из города и собираются взять его.`, id,
-      [owner, id, ...(former && former !== owner ? [former] : [])], 'Мятежное войско действует за городскими стенами. Если оно возьмёт город, появится независимая держава.');
+    noteRealm(state, 'event', `${province(city.id).name} · rebels have left the city and are preparing to seize it.`, id,
+      [owner, id, ...(former && former !== owner ? [former] : [])], 'A rebel army is operating outside the walls. If it takes the city, an independent realm will emerge.');
   }
 }
 
@@ -117,7 +117,7 @@ export function recognizeRealmCommunity(state: RealmState, faction: number, city
   city.unrest = 0;
   initializeRealmDynasties(state);
   recordDiplomaticEvent(state.diplomacy, 'rebel-independence', faction, uprising.against, undefined, city.id);
-  noteRealm(state, 'diplomacy', `${name(faction)} провозглашает независимость.`, faction, state.diplomacy.factionIds);
+  noteRealm(state, 'diplomacy', `${name(faction)} declares independence.`, faction, state.diplomacy.factionIds);
 }
 
 export function reconcileRealmUprisings(state: RealmState): void {
@@ -132,7 +132,7 @@ export function reconcileRealmUprisings(state: RealmState): void {
     faction.eliminated = true;
     changed = true;
     if (state.turn !== faction.id) state.queue = state.queue.filter(id => id !== faction.id);
-    noteRealm(state, 'event', `${province(uprising.cityId).name} · мятежное войско распалось.`, faction.id, [uprising.against]);
+    noteRealm(state, 'event', `${province(uprising.cityId).name} · the rebel army dispersed.`, faction.id, [uprising.against]);
   }
   if (changed) {
     advanceDiplomacy(state.diplomacy, state.round, state.factions.filter(faction => !faction.eliminated).map(faction => faction.id));

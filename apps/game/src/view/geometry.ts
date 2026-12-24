@@ -1,9 +1,11 @@
+import type { Material } from '@babylonjs/core/Materials/material';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { Scene } from '@babylonjs/core/scene';
 import type { Point } from '@crownmere/simulation';
+import { infantryLegAttribute } from './infantry-gait';
 
 export interface BoardBounds {
   minX: number;
@@ -64,9 +66,16 @@ export class Surface {
   private positions: number[] = [];
   private colors: number[] = [];
   private indices: number[] = [];
+  private gaitLegs?: { from: number; to: number; side: number; hip: number; foot: number; mounted: boolean }[];
   private translucent = false;
 
   constructor(private readonly bounds?: BoardBounds, private readonly elevation?: (point: Point) => number) {}
+
+  gaitLeg(side: number, hip: number, foot: number, mounted: boolean, draw: () => void) {
+    const from = this.positions.length / 3;
+    draw();
+    (this.gaitLegs ??= []).push({ from, to: this.positions.length / 3, side, hip, foot, mounted });
+  }
 
   triangle(a: Vertex, b: Vertex, c: Vertex, shade: Color, opacity = 1) {
     const { bounds } = this;
@@ -88,6 +97,24 @@ export class Surface {
     }
     for (let index = 1; index < vertices.length - 1; index += 1) {
       this.indices.push(start, start + index, start + index + 1);
+    }
+  }
+
+  // One indexed fan with a transparent rim. Batch these on their own
+  // surface so opaque foliage keeps depth writes and regular culling.
+  softSpot(center: Point, radius: number, height: number, shade: Color, opacity: number) {
+    if (this.bounds && !isWithin(center, this.bounds, -radius)) return;
+    this.translucent = true;
+    const start = this.positions.length / 3;
+    const { r, g, b } = color(shade);
+    const [x, y] = center;
+    this.positions.push(x, height, -y);
+    this.colors.push(r, g, b, opacity);
+    for (let i = 0; i < 8; i++) {
+      const angle = i * Math.PI / 4;
+      this.positions.push(x + radius * Math.cos(angle), height, -y - radius * Math.sin(angle) * 0.88);
+      this.colors.push(r, g, b, 0);
+      this.indices.push(start, start + 1 + i, start + 1 + (i + 1) % 8);
     }
   }
 
@@ -181,7 +208,7 @@ export class Surface {
     if (topRadius > 0) this.disc(center, topRadius, top, shade, sides);
   }
 
-  mesh(name: string, scene: Scene, material: StandardMaterial) {
+  mesh(name: string, scene: Scene, material: Material) {
     const mesh = new Mesh(name, scene);
     if (!this.indices.length) return mesh;
     const normals: number[] = [];
@@ -192,6 +219,17 @@ export class Surface {
     data.indices = this.indices;
     data.normals = normals;
     data.applyToMesh(mesh);
+    if (this.gaitLegs) {
+      const weights = new Float32Array(this.positions.length / 3 * 2);
+      for (const { from, to, side, hip, foot, mounted } of this.gaitLegs) {
+        for (let vertex = from; vertex < to; vertex++) {
+          const height = this.positions[vertex * 3 + 1];
+          weights[vertex * 2] = side * Math.max(0, Math.min(1, (hip - height) / (hip - foot)));
+          weights[vertex * 2 + 1] = Number(mounted);
+        }
+      }
+      mesh.setVerticesData(infantryLegAttribute, weights, false, 2);
+    }
     mesh.hasVertexAlpha = this.translucent;
     mesh.material = material;
     mesh.isPickable = false;
