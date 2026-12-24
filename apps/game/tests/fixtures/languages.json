@@ -1,0 +1,20 @@
+{
+  "en": {
+    "name": "English",
+    "settings": "Settings",
+    "heading": "War for the Capital",
+    "newCampaign": "New Campaign"
+  },
+  "uk": {
+    "name": "Українська",
+    "settings": "Налаштування",
+    "heading": "Війна за столицю",
+    "newCampaign": "Нова кампанія"
+  },
+  "ru": {
+    "name": "Русский",
+    "settings": "Настройки",
+    "heading": "Война за столицу",
+    "newCampaign": "Новая кампания"
+  }
+}

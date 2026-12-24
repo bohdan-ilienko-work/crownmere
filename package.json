@@ -10,6 +10,7 @@
     "preview": "pnpm --filter @crownmere/game preview",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @crownmere/simulation test",
+    "test:client": "pnpm --filter @crownmere/game test",
     "mobile:sync": "pnpm build && pnpm --filter @crownmere/game exec cap sync",
     "mobile:ios": "pnpm mobile:sync && pnpm --filter @crownmere/game exec cap open ios",
     "mobile:android": "pnpm mobile:sync && pnpm --filter @crownmere/game exec cap open android"

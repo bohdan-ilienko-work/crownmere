@@ -96,6 +96,13 @@ pnpm build
 
 Open the address printed by Vite. The web client stores campaigns in IndexedDB. Add `?lab` for repeatable diagnostics with 120, 240, or 480 combatants and results export. Add `?scenario=willow` to open the original crossing prototype, which has its own save.
 
+Run the browser tests with Playwright.
+
+```sh
+pnpm --filter @crownmere/game exec playwright install --with-deps chromium
+pnpm test:client
+```
+
 ## Mobile Projects
 
 ```sh
