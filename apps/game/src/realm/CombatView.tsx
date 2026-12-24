@@ -14,6 +14,7 @@ import type {
   BattleTerrain, NavalBattleState, NavalOrder, Point, RealmCityDamage, SettlementPlan,
 } from "@crownmere/simulation";
 import { Icon } from "../icons";
+import { translateContext } from "../locales/messages";
 import { UnitPortrait } from "./UnitPortrait";
 import { Board } from "../view/Board";
 import type { BoardDeploymentZone, BoardMarker, BoardSelection } from "../view/Board";
@@ -865,7 +866,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
               setBoxSelection(!boxSelection);
               setBuildTool(undefined);
               controls.message("");
-            }}><span className="combat-box-mark" aria-hidden="true" />Select</button>
+            }}><span className="combat-box-mark" aria-hidden="true" />{translateContext("battle.box-select")}</button>
           {!water && selected && <>
             <button type="button" className="combat-formation-command" title={nextFormation === "wedge" ? wedgeDescription : undefined}
               onClick={() => configure({ type: "formation", formation: nextFormation }, nextFormation === "wedge" ? wedgeUnits.map(({ id }) => id) : selection)}>

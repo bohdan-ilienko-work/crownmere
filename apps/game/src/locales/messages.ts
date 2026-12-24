@@ -1,17 +1,32 @@
 import { currentLanguage, type Language } from "./language";
+import contextLabels from "./context-labels.json";
 import counts from "./counts.json";
 import legacyCatalog from "./legacy-ru.json";
 
 type Translation = readonly [russian: string, ukrainian: string];
 type LegacyTranslation = readonly [english: string, ukrainian: string];
 type Catalog = Record<string, Translation>;
-const sources = import.meta.glob<Catalog>(["./*.json", "!./legacy-ru.json", "!./content-training.json", "!./page.json", "!./counts.json"], {
+const sources = import.meta.glob<Catalog>(["./*.json", "!./legacy-ru.json", "!./content-training.json", "!./page.json",
+  "!./counts.json", "!./context-labels.json"], {
   eager: true, import: "default",
 });
 const { "./atlas.json": atlas, "./core.json": core, "./catalog-additions.json": additions, ...sections } = sources;
 const normalize = (text: string) => text.trim().replace(/\s+/gu, " ");
-const messages = new Map([...Object.values(sections), atlas, core, additions].flatMap((catalog) =>
-  Object.entries(catalog ?? {}).map(([source, translation]) => [normalize(source), translation] as const)));
+// Keep the template order stable when patterns have the same weight.
+const orderedCatalogs = { ...sections, "./atlas.json": atlas, "./core.json": core, "./catalog-additions.json": additions };
+const messages = new Map<string, Translation>();
+for (const [file, catalog] of Object.entries(orderedCatalogs)) {
+  for (const [source, translation] of Object.entries(catalog ?? {})) {
+    const key = normalize(source);
+    if (import.meta.env.DEV) {
+      const previous = messages.get(key);
+      if (previous && (previous[0] !== translation[0] || previous[1] !== translation[1])) {
+        throw new Error(`Conflicting translations for "${key}" in ${file}.`);
+      }
+    }
+    messages.set(key, translation);
+  }
+}
 const legacy = new Map<string, LegacyTranslation>(Object.entries(legacyCatalog).map(([source, translation]) =>
   [normalize(source), [translation[0], translation[1]]]));
 const cyrillic = /\p{Script=Cyrillic}/u;
@@ -108,4 +123,8 @@ export function translate(text: string, language = currentLanguage()): string {
   if (cache.size >= 3000) cache.clear();
   cache.set(text, result);
   return result;
+}
+
+export function translateContext(key: keyof typeof contextLabels, language = currentLanguage()): string {
+  return contextLabels[key][language];
 }

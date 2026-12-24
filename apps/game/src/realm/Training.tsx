@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { translate } from "../locales/messages";
+import { translate, translateContext } from "../locales/messages";
 import type { ReactNode } from "react";
 import {
   atlas, cityPortCondition, commodityNames, dispatchTargetBlocked, dispatchTravel, districtNames,
@@ -24,7 +24,7 @@ type Destination = { army: RealmArmy };
 type Offer = { request: CityTrainingRequest; city?: RealmCity; quote?: CityTrainingQuote; travel: number };
 const ships = Object.keys(realmShipyardRules) as ShipKind[];
 const shipRoles = { boat: "Coastal transport", swift: "Fast scout", barge: "Heavy transport" };
-const statuses = { waiting: "Queued", active: "Training", paused: "Paused", ready: "Done" };
+const statuses = { waiting: "Queued", paused: "Paused", ready: "Done" };
 const jobName = (request: CityTrainingRequest) => request.type === "ship" ? NAVAL_SHIPS[request.kind].name : LAND_UNITS[request.kind].name;
 const slotName = ({ kind }: CityTrainingSlot) => kind === "general" ? "Fortress" : kind === "shipyard" ? "Shipyard" : districtNames[kind];
 const cost = ({ gold, reserves, materials }: RealmTrainingPayment) => [
@@ -46,11 +46,13 @@ function Details({ offer, field, project }: { offer: Offer; field: boolean; proj
   const ready = quote.readyTurn;
   const target = request.type !== "ship" && LAND_UNITS[request.kind];
   const upkeep = source ? `${realmRecruitOptions[source.kind].upkeep} → ${quote.upkeep}` : quote.upkeep;
+  const activity = request.type === "ship" ? "Construction"
+    : request.type === "retrain" ? "Retraining" : translateContext("recruitment.training");
   return <>
     <p className="training-date">{field ? provinceName(city.id) + " · " : ""}
       {ready && field ? `Joins the army ${eta(quote.turns + travel)} · Turn ${ready + travel}`
         : ready ? `Ready · turn ${ready}` : quote.status === "waiting" ? "Awaiting start" : "Recruitment closed"}</p>
-    <p>{request.type === "ship" ? "Construction" : request.type === "retrain" ? "Retraining" : "Training"} · {`${quote.turns} turns`}
+    <p>{activity} · {`${quote.turns} turns`}
       {field && (travel ? ` + ${travel} turns to march` : " · near army")}
       {quote.slot && " · " + slotName(quote.slot)}</p>
     <p>{cost(quote)}{` · upkeep ${upkeep}`}</p>
@@ -73,9 +75,10 @@ function QueueRow({ realm, session, order, city, army }: Base & { order: CityTra
   const gate = atlas.provinces.find(({ id }) => id === city.id)!.gate;
   const trip = target && dispatchTravel(realm, gate, target);
   const routeProblem = target && (dispatchTargetBlocked(realm, target) ?? (!trip ? "No route to army." : undefined));
+  const status = order.status === "active" ? translateContext("recruitment.training") : statuses[order.status];
   return <article>
     <UnitPortrait kind={request.kind} faction={realm.player} />
-    <div><b>{jobName(request)} · {statuses[order.status]}</b>
+    <div><b>{jobName(request)} · {status}</b>
       <p>{request.type === "retrain" ? "Retraining" : request.type === "ship" ? "Construction" : "Recruitment"} · {provinceName(city.id)}
         {order.slot && " · " + slotName(order.slot)}{` · ${order.remainingTurns} turns left`}</p>
       {order.reason && <p className="training-reason">{order.reason}</p>}

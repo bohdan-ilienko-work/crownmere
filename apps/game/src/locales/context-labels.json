@@ -1,0 +1,27 @@
+{
+  "performance.run": {
+    "en": "Run",
+    "ru": "Запустить",
+    "uk": "Запустити"
+  },
+  "battle.box-select": {
+    "en": "Select",
+    "ru": "Выделить",
+    "uk": "Виділити"
+  },
+  "battle-report.troops": {
+    "en": "Troops",
+    "ru": "Бойцы",
+    "uk": "Бійці"
+  },
+  "battle-report.retreat": {
+    "en": "Retreat",
+    "ru": "Отступление",
+    "uk": "Відступ"
+  },
+  "recruitment.training": {
+    "en": "Training",
+    "ru": "Подготовка",
+    "uk": "Підготовка"
+  }
+}

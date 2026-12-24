@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BATTLE_TICK_MS } from '@crownmere/simulation';
 import { currentLanguage } from '../locales/language';
+import { translateContext } from '../locales/messages';
 import { Board } from '../view/Board';
 import { RENDER_PROFILES, percentile, type RenderMetrics, type RenderProfile } from '../view/diagnostics';
 import { STRESS_BOUNDS, STRESS_TICKS, stressBattle, stressFrame, stressStep, type StressFrame, type StressPopulation } from '../view/stressScenario';
@@ -166,7 +167,7 @@ export function PerformanceLab() {
         <label className="perf-toggle"><input type="checkbox" checked={adaptive}
           onChange={(event) => { setAdaptive(event.target.checked); restart(); }} /> Adaptive resolution</label>
         <div className="perf-actions">
-          <Button primary disabled={!ready} onClick={() => setPlaying((value) => !value)}>{playing ? "Pause" : frame.tick ? "Continue" : "Run"}</Button>
+          <Button primary disabled={!ready} onClick={() => setPlaying((value) => !value)}>{playing ? "Pause" : frame.tick ? "Continue" : translateContext("performance.run")}</Button>
           <Button onClick={restart}>Restart</Button>
         </div>
         <Button onClick={saveReport} disabled={!metrics && !simMetrics.ticks}>Download metrics</Button>

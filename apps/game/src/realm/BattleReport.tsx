@@ -5,7 +5,7 @@ import victory from "../assets/battle-report/victory.webp";
 import defeat from "../assets/battle-report/defeat.webp";
 import { Icon } from "../icons";
 import { useLanguage } from "../locales/language";
-import { translate } from "../locales/messages";
+import { translate, translateContext } from "../locales/messages";
 import { battleReportOutcome, chronicleBattleLocation } from "./battle-report";
 import type { BattleOutcome, BattleReportLocation, BattleSideSummary, OutcomeUnit } from "./battle-report";
 import { UnitPortrait } from "./UnitPortrait";
@@ -37,7 +37,7 @@ function SideCard({ side, summary, outcome, location, active, onSelect, panelId,
   const tag = location.observing ? side === "attacker" ? "Attacking side" : "Defending side"
     : friendly ? "Your side" : "Enemy side";
   const roster = outcome.naval ? summary : summary.personnel;
-  const primary = outcome.naval ? "Ships" : "Troops";
+  const primary = outcome.naval ? "Ships" : translateContext("battle-report.troops");
   const thirdLabel = outcome.naval ? "Hull damage" : "Routed";
   const thirdValue = outcome.naval
     ? summary.conditionBefore ? number.format(Math.round((summary.conditionLost ?? 0) * 100 / summary.conditionBefore)) + "%" : "—"
@@ -108,7 +108,7 @@ export function BattleReport({ outcome, location, footer, onClose }: {
   const panelId = useId();
   const language = useLanguage();
   const number = new Intl.NumberFormat(language);
-  const grade = outcome.title;
+  const grade = outcome.grade === "withdrawal" ? translateContext("battle-report.retreat", language) : outcome.title;
   const theme = outcome.grade === "draw" ? "draw" : outcome.won ? "victory" : "defeat";
   const leader = location[side];
   const units = outcome.units.filter((unit) => unit.side === side);
