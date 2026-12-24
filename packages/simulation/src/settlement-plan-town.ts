@@ -115,7 +115,7 @@ export function settlementTownPlanner({ site, cityId, profile, insideLots, sides
   }
 
   function fillStreetFronts() {
-    const approaches = roads.filter(({ from, to }) => from === cityId);
+    const approaches = roads.filter(({ from, to }) => from === cityId || to === cityId);
     const localStreets = lanes.filter(({ centerline }) => centerline.length >= 2 && centerline
       .some((point) => distance(point, gate) < courtWidth * 0.7 + 7));
     const streets = [...approaches, ...localStreets];
