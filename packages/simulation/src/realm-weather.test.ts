@@ -176,7 +176,7 @@ it('closes road trade across a flood region and takes the reported gold from act
     expect(flooded.levelIncome).toBe(cityTaxableDevelopmentIncome(city));
   }
   const notice = advanceRealmProvinceEvents(state, 1).find(({ kind }) => kind === 'weather-flood');
-  expect(notice?.text).toContain(`${severity.percent}%`);
+  expect(notice?.details).toContain(`${severity.percent}%`);
   const restored = JSON.parse(JSON.stringify(state)) as RealmState;
   expect(realmProvinceWeatherStatus(restored, city.id)).toEqual(status);
   const legacy = { ...restored, eventSeed: undefined };
