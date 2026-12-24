@@ -7,14 +7,17 @@ async function openTaxes(page: Page) {
   return page.getByRole("dialog", { name: "Taxes" });
 }
 
-test("loads a manual campaign save with the tax policy the player set", async ({ page }) => {
-  const campaignName = "Reed Court tax test";
+async function startCampaign(page: Page, name?: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "New Campaign", exact: true }).click();
-  await page.getByRole("textbox", { name: "Name", exact: true }).fill(campaignName);
+  if (name) await page.getByRole("textbox", { name: "Name", exact: true }).fill(name);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByRole("dialog", { name: "First turn" }).getByRole("button", { name: "To map" }).click();
+}
 
+test("loads a manual campaign save with the tax policy the player set", async ({ page }) => {
+  const campaignName = "Reed Court tax test";
+  await startCampaign(page, campaignName);
   const taxes = await openTaxes(page);
   await expect(taxes.getByRole("button", { name: /^Normal / })).toHaveAttribute("aria-pressed", "true");
   await taxes.getByRole("button", { name: /^Low / }).click();
@@ -44,6 +47,30 @@ test("loads a manual campaign save with the tax policy the player set", async ({
   await expect(page.getByRole("region", { name: "Campaign map" })).toBeVisible();
   const resumedTaxes = await openTaxes(page);
   await expect(resumedTaxes.getByRole("button", { name: /^Low / })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("pans the campaign map with both the keyboard and pointer drag", async ({ page }) => {
+  await startCampaign(page);
+  const map = page.getByRole("region", { name: "Campaign map" });
+  const canvas = map.getByLabel(/^Realm map\. Arrow keys/);
+  const capital = map.locator('[data-marker-id="P01"]');
+  await expect(capital).toBeVisible();
+  const leftEdge = () => capital.evaluate((label) => label.getBoundingClientRect().left);
+  const initialLeft = await leftEdge();
+
+  await canvas.press("ArrowRight");
+  await expect.poll(leftEdge).toBeLessThan(initialLeft - 20);
+  const pannedLeft = await leftEdge();
+
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error("Campaign canvas is unavailable");
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 70, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(leftEdge).toBeGreaterThan(pannedLeft + 35);
 });
 
 test("accepts a movement order on the battlefield for a selected unit", async ({ page }) => {
