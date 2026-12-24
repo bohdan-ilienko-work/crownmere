@@ -4,13 +4,14 @@ import { canEnterLand } from './diplomacy';
 import { factionTraditionBonus } from './faction-traditions';
 import { clipFleetRoute, FLEET_CONTACT_RANGE, FLEET_MOVEMENT, waterLineCost } from './naval-navigation';
 import type { Fleet, WaterRouteOptions } from './naval-navigation';
+import { regroupRealmAgents } from './realm-agents';
+import { cityFieldCapacity } from './realm-development';
 import { atWar, clipRealmLandMarch, distance, planRealmMarchJourney, province, realmArmyInContact, realmLandRouteContact } from './realm-land';
 import { allowsRealmDock, realmArmyOnLand } from './realm-model';
 import type { RealmArmy, RealmMarchOrder, RealmMarchPlan, RealmState } from './realm-model';
 import { interruptRealmFleetPassage, interruptRealmPassage, realmPassageLocked } from './realm-passage';
-import { applyLandMarch } from './realm';
 import { planRealmSeaPassage, realmWaterRestrictions, synchronizeRealmCargo } from './realm-transport';
-import { noteRealm, realmPorts } from './realm-turn';
+import { clearRealmSiege, leaveRealmCity, noteRealm, realmPorts, removeRealmArmy } from './realm-turn';
 
 const EPSILON = 0.000001;
 const LAND_MARCH_MOVEMENT = 100;
@@ -66,6 +67,52 @@ function travelLegs(route: LandRoute, movement: number, fullMovement: number, cl
     turn++;
   }
   return legs;
+}
+
+function capacity(state: RealmState, cityId: string | null): number {
+  const city = cityId ? state.cities.find(({ id }) => id === cityId) : undefined;
+  return city ? cityFieldCapacity(city) : 8;
+}
+
+export function applyLandMarch(state: RealmState, army: RealmArmy, plan: RealmMarchPlan): string | undefined {
+  const destination = state.cities.find((city) => city.owner === state.turn && distance(province(city.id).gate, plan.stop) < 0.0001);
+  if (destination) {
+    if (destination.siegeArmyId) return 'The city is under siege. Defeat the besiegers first.';
+    const stationed = state.armies.find((other) => other.id === destination.armyId);
+    if ((stationed?.units.length ?? 0) + army.units.length > capacity(state, destination.id)) {
+      return 'The garrison has no room for the whole army. Send an individual unit.';
+    }
+    if (stationed && stationed !== army) {
+      if (stationed.faction !== army.faction || stationed.cityId !== destination.id) return 'The garrison is unavailable.';
+      stationed.units.push(...army.units);
+      stationed.retreated ||= army.retreated;
+      stationed.movement = 0;
+      regroupRealmAgents(state, army, stationed);
+      if (army.agentSabotageTurn) stationed.agentSabotageTurn = Math.max(stationed.agentSabotageTurn ?? 0, army.agentSabotageTurn);
+      for (const other of state.armies) if (other.dispatch?.destinationArmyId === army.id) other.dispatch.destinationArmyId = stationed.id;
+      for (const city of state.cities) for (const { request } of city.training ?? []) {
+        if (request.type === 'recruit' && request.destinationArmyId === army.id) request.destinationArmyId = stationed.id;
+      }
+      removeRealmArmy(state, army);
+      noteRealm(state, 'march', `${province(destination.id).name} · troops joined the garrison.`, stationed.faction, [stationed.faction]);
+      return;
+    }
+  }
+  if (state.armies.some((other) => realmArmyOnLand(other) && other.id !== army.id && distance(plan.stop, other.position) < 0.1)) return 'Another army occupies this location.';
+  clearRealmSiege(state, army);
+  leaveRealmCity(state, army);
+  const previous = plan.route.points.at(-2) ?? army.position;
+  const lastLength = distance(previous, plan.stop);
+  if (lastLength > 0.000001) army.lastApproach = [(plan.stop[0] - previous[0]) / lastLength, (plan.stop[1] - previous[1]) / lastLength];
+  army.marchPath = [...plan.route.points];
+  army.position = plan.stop;
+  army.movement = plan.movement;
+  if (destination) {
+    army.cityId = destination.id;
+    destination.armyId = army.id;
+  }
+  noteRealm(state, 'march', destination ? `${province(destination.id).name} · the army joined the garrison.`
+    : army.units.length === 1 ? 'The unit has completed its march.' : 'The army has completed its march.', army.faction, [army.faction]);
 }
 
 function passableLandOwner(state: RealmState, army: RealmArmy, route?: LandRoute): number | undefined {
