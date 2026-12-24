@@ -1,109 +1,26 @@
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
-  actRealm, advanceRealmBot, battleConstructionQuote, battleDeploymentZone, BATTLE_TICK_MS, cityCount, configureBattleDeployment, createBattle, createNavalBattle, createRealm, deployBattleUnit, deployBattleWallUnit,
-  deployNavalShip, deploymentZoneFits, isBattleConfigurationOrder, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalDeploymentZone, navalTerrain,
-  clearLegacyIndependenceWars, realmBattleTerrain, resetBattleDeployment, resetNavalDeployment,
-  realmFactionIdentity, realmPassageDecision, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
+  actRealm, battleConstructionQuote, BATTLE_TICK_MS, configureBattleDeployment, createRealm, deployBattleUnit, deployBattleWallUnit,
+  deployNavalShip, isBattleConfigurationOrder, issueBattleOrder, issueGroupBattleMove, issueGroupNavalMove, issueNavalOrder, navalTerrain,
+  clearLegacyIndependenceWars, realmBattleTerrain, stepBattle, stepNavalBattle, trainingInterruptedBy, withdrawBattleSide, withdrawNavalSide,
 } from "@crownmere/simulation";
 import type { BattleOrder, BattleSide, NavalOrder, Point, RealmAction, RealmConfig, RealmState } from "@crownmere/simulation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Combat, CombatControls } from "./CombatView";
-import { createCheckpointStore } from "./checkpoints";
-import type { CampaignIdentity, CampaignSaveSummary } from "./checkpoints";
-import { migrateCampaignRealm } from "./migrate";
+import { useEffect, useRef, useState } from "react";
+import type { CombatControls } from "./CombatView";
+import type { Combat } from "./combat-view-model";
+import type { CampaignSaveSummary } from "./checkpoints";
 import { cue } from "./audio";
-import { observedMarches } from "./observed-marches";
-import type { MarchPlayback } from "./observed-marches";
-import type { BotUpdate, BotWork } from "./realm-bot.worker";
-
-const marchDurationMs = 360;
-const quickMarchMs = 165;
-const frameAllowanceMs = 45;
-const marchGapMs = 60;
-const marchBudgetMs = 2200;
-const recentSaveKey = "crownmere.recent-campaign-save";
-
-interface RealmSnapshot {
-  campaignId?: string;
-  campaign?: CampaignIdentity;
-  practice?: boolean;
-  tactical?: { id: string; title: string };
-  realm: RealmState;
-  combat: Combat | null;
-  opening: Combat | null;
-  lastBattle: { opening: Combat; ending: Combat; encounter: NonNullable<RealmState["pending"]> } | null;
-  hints: boolean;
-  tutorialMarks: string[];
-}
+import {
+  cloneView, copyCombat, defaultCampaignName, newCampaignId, recentSaveKey, realmCheckpointStore, restoreSavedDeployment,
+  setupCombat, storedRecentSave,
+} from "./realm-snapshot";
+import type { RealmSnapshot } from "./realm-snapshot";
+import { useRealmBotMarches } from "./useRealmBotMarches";
 
 export type CampaignResumeResult = "loaded" | "recovered" | "damaged" | "incompatible" | "missing" | "error";
 
-function defaultCampaignName({ realm }: RealmSnapshot): string {
-  if (realm.tutorial) return "Training";
-  const name = realmFactionIdentity(realm.player)?.name ?? "Campaign";
-  return `${name} · ${realm.campaignStart?.mode === "random" ? "Random Start" : "Scenario Campaign"}`;
-}
-
-function isSnapshot(raw: unknown): raw is RealmSnapshot {
-  if (!raw || typeof raw !== "object" || !("realm" in raw)) return false;
-  const snapshot = raw as RealmSnapshot;
-  return snapshot.realm?.format === 1 && Array.isArray(snapshot.realm.factions) && Array.isArray(snapshot.realm.cities)
-    && (!snapshot.combat || snapshot.realm.pending?.id === snapshot.combat.state.id);
-}
-const store = createCheckpointStore<RealmSnapshot>({
-  validate: isSnapshot,
-  encounter: (state) => state.realm.pending?.id,
-  campaignId: (state) => state.campaignId,
-  identify: (state) => state.campaign,
-  adopt: (state, campaign) => ({ ...state, campaign, campaignId: campaign.id }),
-  describe: ({ realm }) => ({ player: realm.player, round: realm.round, cities: cityCount(realm, realm.player) }),
-  defaultName: defaultCampaignName,
-  migrate(state, previous) {
-    const realm = migrateCampaignRealm(state.realm, previous.map, previous.rules);
-    return realm ? { ...state, realm, lastBattle: null } : null;
-  },
-});
-const newCampaignId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-function storedRecentSave() {
-  try { return localStorage.getItem(recentSaveKey); }
-  catch { return null; }
-}
-const copyCombat = (combat: Combat) => JSON.parse(JSON.stringify(combat)) as Combat;
 const opposite = (side: BattleSide) => side === "attacker" ? "defender" : "attacker";
-
-function setupCombat(realm: RealmState): Combat | null {
-  const match = realm.pending;
-  if (!match || match.phase === "choice") return null;
-  const stage = match.phase === "auto" ? "active" : "deployment";
-  return match.kind === "land"
-    ? { kind: "land", stage, auto: match.phase === "auto", state: createBattle(match.battle) }
-    : { kind: "naval", stage, auto: match.phase === "auto", state: createNavalBattle(match.spec) };
-}
-
-function restoreSavedDeployment(combat: Combat | null): boolean {
-  if (!combat || combat.stage !== "deployment") return false;
-  const land = combat.kind === "land" ? combat.state : null;
-  const naval = combat.kind === "naval" ? combat.state : null;
-  const units = land?.units ?? naval?.ships ?? [];
-  const initial = land?.spec.units ?? naval?.spec.ships ?? [];
-  const zones = (["attacker", "defender"] as const).map((side) =>
-    land ? battleDeploymentZone(land.spec, side) : navalDeploymentZone(naval!.spec, side));
-  const invalid = units.some((unit) => {
-    if ("wallStationId" in unit && unit.wallStationId) return false;
-    const original = initial.find(({ id }) => id === unit.id)?.position;
-    const moved = original && (original[0] !== unit.position[0] || original[1] !== unit.position[1]);
-    return moved && !deploymentZoneFits(zones[unit.side === "attacker" ? 0 : 1], unit.position);
-  });
-  if (!invalid) return false;
-  if (combat.kind === "land") resetBattleDeployment(combat.state);
-  else resetNavalDeployment(combat.state);
-  return true;
-}
-
-function cloneView(snapshot: RealmSnapshot): RealmSnapshot {
-  return { ...snapshot, combat: snapshot.combat ? { ...snapshot.combat } : null };
-}
 
 export function useRealm(reducedMotion = false) {
   const current = useRef<RealmSnapshot | null>(null);
@@ -113,14 +30,6 @@ export function useRealm(reducedMotion = false) {
   const recent = useRef<string | null>(null);
   const revision = useRef(0);
   const savedRevision = useRef(0);
-  const marchViewport = useRef<((path: readonly Point[]) => boolean) | undefined>(undefined);
-  const stationary = useRef(reducedMotion);
-  stationary.current = reducedMotion;
-  const skippedMarchRound = useRef<string | null>(null);
-  const finishMarch = useRef<(() => void) | undefined>(undefined);
-  const [botMarch, setBotMarch] = useState<{ hidden: readonly string[]; playback: readonly MarchPlayback[] }>();
-  const [skipRound, setSkipRound] = useState<string | null>(null);
-  const registerMarchViewport = useCallback((probe?: (path: readonly Point[]) => boolean) => { marchViewport.current = probe; }, []);
   const [snapshot, render] = useState<RealmSnapshot | null>(null);
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -154,7 +63,7 @@ export function useRealm(reducedMotion = false) {
     const at = revision.current;
     if (!manual && at === savedRevision.current) return true;
     try {
-      remember(await (manual ? store.writeManual(state, label) : store.write(state)));
+      remember(await (manual ? realmCheckpointStore.writeManual(state, label) : realmCheckpointStore.write(state)));
       if (!manual && current.current?.campaign?.id === state.campaign.id) savedRevision.current = at;
       return true;
     } catch {
@@ -168,7 +77,7 @@ export function useRealm(reducedMotion = false) {
     const encounter = state.realm.pending?.id;
     if (persist && state.campaign && encounter && previous && !previous.realm.pending
       && previous.campaign?.id === state.campaign.id) {
-      void store.beforeEncounter(previous, encounter).catch(() => undefined);
+      void realmCheckpointStore.beforeEncounter(previous, encounter).catch(() => undefined);
     }
     current.current = state;
     if (state.campaign) revision.current++;
@@ -221,7 +130,7 @@ export function useRealm(reducedMotion = false) {
 
   useEffect(() => {
     let closed = false;
-    void store.list().then((result) => {
+    void realmCheckpointStore.list().then((result) => {
       if (closed) return;
       library.current = result.saves;
       recent.current = storedRecentSave();
@@ -259,148 +168,7 @@ export function useRealm(reducedMotion = false) {
   const combat = snapshot?.combat;
   const combatStage = combat?.stage;
 
-  const botTurn = open && realm && realm.turn !== realm.player && !realm.pending && !realm.report && !realm.occupation && !realmPassageDecision(realm)
-    && !realm.diplomacy.pending && !realm.diplomacy.negotiation && realm.phase !== "finished" ? `${snapshot.campaignId}/${realm.round}` : null;
-
-  function skipBotMarches() {
-    if (!botTurn) return;
-    skippedMarchRound.current = botTurn;
-    setSkipRound(botTurn);
-    finishMarch.current?.();
-  }
-
-  useEffect(() => {
-    const starting = current.current?.realm;
-    if (!botTurn || !starting) return;
-    let latest = starting;
-    let worker: Worker | undefined;
-    let fallback: ReturnType<typeof setTimeout> | undefined;
-    let marchTimer: ReturnType<typeof setTimeout> | undefined;
-    let marchFrame: number | undefined;
-    let completeMarch: (() => void) | undefined;
-    let remainingPlayback = marchBudgetMs;
-    let closed = false;
-
-    function acceptsMoves(state: RealmState) {
-      return state.turn !== state.player && !state.pending && !state.report && !state.occupation && !realmPassageDecision(state) && !state.diplomacy.pending && !state.diplomacy.negotiation
-        && state.phase !== "finished";
-    }
-
-    function accept(progressed: RealmState) {
-      const currentGame = current.current;
-      if (closed || !active.current || !currentGame || currentGame.realm !== latest || !acceptsMoves(latest)) return false;
-      latest = progressed;
-      publish({ ...currentGame, realm: progressed });
-      return true;
-    }
-
-    function mayObserve() {
-      return skippedMarchRound.current !== botTurn && !stationary.current && !document.hidden && Boolean(marchViewport.current);
-    }
-
-    function dispatch() {
-      worker?.postMessage({ realm: latest, observeMarches: mayObserve() } satisfies BotWork);
-    }
-
-    function displayUpdate(data: BotUpdate, nextBatch: () => void) {
-      if (!data.advanced || closed || current.current?.realm !== latest || !acceptsMoves(latest)) return;
-      const advance = () => {
-        if (accept(data.realm) && data.done && acceptsMoves(latest)) nextBatch();
-      };
-      const seen = mayObserve() ? (data.marches ?? []).flatMap(({ spans, ...group }) => {
-        const available = spans.filter((path) => marchViewport.current?.(path));
-        if (!available.length) return [];
-        return [{ ...group, paths: available.length > 2 ? [available[0], available[available.length - 1]] : available }];
-      }) : [];
-      if (!seen.length) { advance(); return; }
-      if (data.beforeMarch && !accept(data.beforeMarch)) return;
-
-      const hidden = seen.map(({ id }) => id);
-      function finish() {
-        clearTimeout(marchTimer);
-        if (marchFrame !== undefined) cancelAnimationFrame(marchFrame);
-        completeMarch = undefined;
-        if (finishMarch.current === finish) finishMarch.current = undefined;
-        setBotMarch(undefined);
-        advance();
-      }
-      completeMarch = finish;
-      finishMarch.current = finish;
-      function startFrame(index: number) {
-        if (closed || current.current?.realm !== latest || !mayObserve()) { finish(); return; }
-        const durationMs = remainingPlayback >= marchDurationMs + frameAllowanceMs ? marchDurationMs : quickMarchMs;
-        const frameMs = durationMs + frameAllowanceMs;
-        const playback = seen.flatMap(({ paths, ...group }) => {
-          const path = paths[index];
-          return path && marchViewport.current?.(path) ? [{ ...group, path, durationMs }] : [];
-        });
-        if (!playback.length) { finish(); return; }
-        remainingPlayback = Math.max(0, remainingPlayback - frameMs);
-        setBotMarch({ hidden, playback });
-        function settleFrame() {
-          if (index === 0 && mayObserve() && seen.some(({ paths }) => paths.length > 1)) {
-            setBotMarch({ hidden, playback: [] });
-            marchTimer = setTimeout(() => startFrame(1), marchGapMs);
-          } else finish();
-        }
-        // Let the board draw its first frame before the hold time, with a bound for a stalled scene.
-        const maximumHoldMs = frameMs + 450;
-        const deadline = performance.now() + maximumHoldMs;
-        marchTimer = setTimeout(finish, maximumHoldMs);
-        marchFrame = requestAnimationFrame(() => {
-          marchFrame = requestAnimationFrame(() => {
-            marchFrame = undefined;
-            clearTimeout(marchTimer);
-            marchTimer = setTimeout(settleFrame, Math.max(0, Math.min(frameMs, deadline - performance.now())));
-          });
-        });
-      }
-      startFrame(0);
-    }
-
-    function enterFallback() {
-      fallback = setTimeout(function next() {
-        if (closed || !acceptsMoves(latest)) return;
-        const progressed = advanceRealmBot(latest);
-        if (progressed === latest) return;
-        displayUpdate({ realm: progressed, done: true, advanced: true,
-          marches: mayObserve() ? observedMarches(latest, progressed) : undefined }, () => {
-          fallback = setTimeout(next, 40);
-        });
-      }, 35);
-    }
-
-    function onFailure() {
-      worker?.terminate();
-      worker = undefined;
-      completeMarch?.();
-      enterFallback();
-    }
-
-    function onVisibility() {
-      if (document.hidden) completeMarch?.();
-    }
-    document.addEventListener("visibilitychange", onVisibility);
-
-    try {
-      worker = new Worker(new URL("./realm-bot.worker.ts", import.meta.url), { type: "module" });
-      worker.addEventListener("message", ({ data }: MessageEvent<BotUpdate>) => displayUpdate(data, dispatch));
-      worker.addEventListener("error", (event) => { event.preventDefault(); onFailure(); }, { once: true });
-      dispatch();
-    } catch {
-      onFailure();
-    }
-    return () => {
-      closed = true;
-      worker?.terminate();
-      clearTimeout(fallback);
-      clearTimeout(marchTimer);
-      if (marchFrame !== undefined) cancelAnimationFrame(marchFrame);
-      if (finishMarch.current === completeMarch) finishMarch.current = undefined;
-      document.removeEventListener("visibilitychange", onVisibility);
-      setBotMarch(undefined);
-    };
-  }, [botTurn]);
+  const botMarches = useRealmBotMarches({ open, snapshot, current, active, publish, reducedMotion });
 
   useEffect(() => {
     if (!open || !playing || combatStage !== "active" || !match || !realm) return;
@@ -510,7 +278,7 @@ export function useRealm(reducedMotion = false) {
     if (switching.current) return "error";
     switching.current = true;
     try {
-      const result = await store.read(saveId);
+      const result = await realmCheckpointStore.read(saveId);
       if (result.kind === "loaded") {
         const { value, time, recovered } = result.checkpoint;
         if (recovered && !recover) return "recovered";
@@ -637,7 +405,7 @@ export function useRealm(reducedMotion = false) {
 
   return {
     snapshot, realm, ready, open, playing, save, loadIssue, notice, controls, message, send, finish, trainingDecision,
-    botMarch, registerMarchViewport, canSkipBotMarches: Boolean(botTurn && !reducedMotion && botTurn !== skipRound), skipBotMarches,
+    ...botMarches,
     goToMenu, continueGame, saveManual, saves, latest: saves.find(({ id }) => id === recentSave) ?? saves[0],
     startGame(config: RealmConfig, name?: string) {
       if (switching.current) return;

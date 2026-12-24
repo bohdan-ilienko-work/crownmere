@@ -1,29 +1,30 @@
-import { Forecast } from "./BattleWeather";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  atlas, availableSkills, BATTLE_COMMANDER_GUARD, BATTLE_TICK_MS, cityDevelopment, cityGateCapacity, cityIrrigationCondition, cityProduction, cityProvision, commodityNames,
-  diplomaticStatus, forecastRealmIncome, forecastRealmTrade, heroForGroup, imperialCapitalId, LAND_UNITS,
+  atlas, availableSkills, BATTLE_COMMANDER_GUARD, cityDevelopment, cityGateCapacity, cityIrrigationCondition, cityProduction, cityProvision, commodityNames,
+  diplomaticStatus, forecastRealmTrade, heroForGroup, imperialCapitalId, LAND_UNITS,
   NAVAL_SHIPS, nextRealmOpener, realmAssaultProblem, realmSortieProblem, realmCityCanEnterWithoutBattle, realmCityDamage, realmCityKind, realmCityYield, realmDiplomacyActor,
   planRealmAgentMarch, REALM_AGENT_RULES, realmAgentList, realmArmyLoyalty, realmCityTaxes, realmTaxRateNames,
   realmIrrigationRaidProblem, realmPortBlockaders,
   realmFleetCargo, realmFleetTransportCapacity, realmFleetTransportLoad, realmPassageDecision, realmPassageLocked, realmOccupationDecision, realmRestorationCandidates, realmTradeRoutes, tradeInterceptRange,
   forecastRealmMarch, forecastRealmFleetMarch,
-  provinceCommodities, provinceSpecialty, provinceStock, realmCitiesIntel, realmSightAreas, realmProvinceEventChoices,
-  realmVictoryProvinces, realmVictoryRounds, tacticalToWorld, unitExperienceRanks, willowBridge, willowFord, worldIslands, worldTerrainVersion,
+  provinceSpecialty, realmCitiesIntel, realmSightAreas, realmProvinceEventChoices,
+  realmVictoryProvinces, realmVictoryRounds, unitExperienceRanks, willowBridge, willowFord, worldTerrainVersion,
 } from "@crownmere/simulation";
-import type { BattleReinforcement, Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simulation";
+import type { Point, RealmAction, RealmAgent, RealmState } from "@crownmere/simulation";
 import toadWarlord from "../assets/toad-warlord.webp";
 import { Icon } from "../icons";
 import { currentLanguage } from "../locales/language";
 import { translate } from "../locales/messages";
 import { UnitPortrait } from "./UnitPortrait";
 import { BATTLE_APPROACH_MS, Board } from "../view/Board";
-import type { BoardMarker, BoardSelection, CampaignCityProfile } from "../view/Board";
-import { battleFaction, CombatView, friendlyBattleWaves, remainingTime } from "./CombatView";
-import type { CombatLocation } from "./CombatView";
+import type { BoardSelection, CampaignCityProfile } from "../view/Board";
+import { CombatView, remainingTime } from "./CombatView";
+import { CampaignBattleDecision, campaignCombatLocation } from "./CampaignBattleDecision";
+import { CampaignTreasury } from "./CampaignTreasury";
 import { ArchivedBattleReport, BattleReport } from "./BattleReport";
-import { battleReasons, battleReportLabel, chronicleBattleLocation, outcome } from "./battle-report";
+import { battleReasons, outcome } from "./battle-report";
 import { campaignBattleMonuments } from "./battle-monuments";
+import { campaignMapMarkers } from "./campaign-map-markers";
 import { Commander, Council, IncomingCouncil } from "./Council";
 import { PassageDecision, TradeRoutes, routeDistance } from "./CampaignRoutes";
 import { CampaignArtwork } from "./CampaignArtwork";
@@ -75,48 +76,6 @@ const numbers = {
 const fmt = (value: number) => numbers[currentLanguage()].format(value);
 const cityLabel = { capital: "Capital port", settlement: "Free settlement", marketTown: "Trading town", hamlet: "Hamlet" };
 const pointDistance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const compass = ["North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"];
-
-function retreatHeading(from: Point, to: Point) {
-  const angle = (Math.round(Math.atan2(to[0] - from[0], from[1] - to[1]) * 180 / Math.PI) + 360) % 360;
-  return `${compass[Math.round(angle / 45) % compass.length]} · ${angle}°`;
-}
-
-function locationFor(encounter: NonNullable<RealmState["pending"]>, player: number): CombatLocation {
-  const reliefSide = encounter.kind === "land" ? encounter.playerReliefSide : undefined;
-  const playerSide: CombatLocation["playerSide"] = reliefSide ?? (encounter.attackerFaction === player ? "attacker" : "defender");
-  const view = {
-    attacker: encounter.attackerFaction,
-    defender: encounter.defenderFaction,
-    playerSide,
-    playerFaction: player,
-    reliefOnly: Boolean(reliefSide),
-  };
-  if (encounter.kind === "naval") return {
-    ...view, field: encounter.spec.field,
-    label: battleReportLabel({ ...encounter, cityId: encounter.portId }),
-  };
-  return {
-    ...view, field: encounter.field, label: battleReportLabel(encounter),
-    gate: encounter.battle.gate ? { point: tacticalToWorld(encounter.battle.gate.position, encounter.field) } : undefined,
-  };
-}
-
-function ReliefBriefingRow({ wave, location, from }: { wave: BattleReinforcement; location: CombatLocation; from: Point }) {
-  const faction = wave.faction ?? battleFaction(wave.side, location);
-  const names = new Map<string, number>();
-  for (const unit of wave.units) {
-    const name = unit.commander ? "Bodyguard" : LAND_UNITS[unit.kind].name;
-    names.set(name, (names.get(name) ?? 0) + 1);
-  }
-  return <div className="combat-relief-row" data-allied={wave.allied || undefined}>
-    {wave.allied ? <Crest id={faction} /> : <Icon name="flag" />}
-    <span><b>{wave.name}{wave.allied ? `  · ${factionName(faction)} · AI` : ""}</b>
-      <small>{[...names].map(([name, count]) => `${translate(name)} ×${count}`).join(" · ")}</small>
-      <small>{retreatHeading(from, tacticalToWorld(wave.units[0].position, location.field))}</small>
-    </span><b>in {Math.ceil(wave.arrivalTick * BATTLE_TICK_MS / 1000)} s</b>
-  </div>;
-}
 
 const tutorialHints = {
   port: "Silt Court provides 55 gold and 8 reserves. An open trade voyage adds 25 gold. The treasury lists income separately.",
@@ -255,7 +214,7 @@ export function RealmView({ realm, session, settings, toggle, onTraining, traini
   const marchLegs = useMemo(() => plans.filter(p => !selected || p.id === selected.id).flatMap(p => p.legs), [plans, selected]);
   const combat = session.snapshot?.combat;
   const tactical = session.snapshot?.tactical;
-  const location = match ? locationFor(match, realm.player) : undefined;
+  const location = match ? campaignCombatLocation(match, realm.player) : undefined;
   if (location && tactical) location.label = tactical.title;
   const combatOutcome = combat && location ? outcome(combat, location) : null;
   const lastBattle = session.snapshot?.lastBattle;
@@ -448,52 +407,13 @@ export function RealmView({ realm, session, settings, toggle, onTraining, traini
     }, BATTLE_APPROACH_MS);
   }
 
-  const cityMarkers: BoardMarker[] = atlas.provinces.map((entry) => {
-    const report = cityIntel[entry.id];
-    const owner = report?.owner;
-    return {
-      id: entry.id, point: entry.gate, label: report?.status === "live" && report.details?.sieged ? `${entry.name} · siege` : entry.name,
-      kind: "city", color: owner === undefined ? "#879F95" : factionColor(owner), faction: owner, imperial: entry.id === imperialCapitalId,
-      selected: focus.id === entry.id, intel: report?.status === "live" ? undefined : report?.status ?? "unknown",
-      prominent: Boolean(entry.dock) || worldIslands.some(({ id }) => id === entry.landmassId),
-    };
+  const markers = campaignMapMarkers({
+    realm, cityIntel, visibleGroups, marchTrails, botMarch: session.botMarch, monuments, agents,
+    focus: {
+      city: focus.id, group: selectedId, agent: focusedAgent?.id,
+      monument: overlay?.kind === "battle-monument" ? overlay.id : undefined,
+    },
   });
-  const rebelArmies = new Set(realm.factions.flatMap(({ uprising }) =>
-    uprising && uprising.foundedRound === undefined ? [uprising.armyId] : []));
-  const hiddenMarches = new Set(session.botMarch?.hidden);
-  const groupMarkers: BoardMarker[] = visibleGroups
-    .filter(({ id }) => !hiddenMarches.has(id))
-    .map((group) => ({
-      id: group.id, point: group.position, label: heroForGroup(realm.heroes, group.id)?.name ?? (rebelArmies.has(group.id) ? "Rebels" : group.type === "army" ? "Army" : "Fleet"),
-      kind: group.type, color: factionColor(group.faction), faction: group.faction, selected: group.id === selectedId,
-      count: group.type === "army" ? group.units.length : group.ships.length, ...marchTrails.get(group.id),
-    }));
-  const marchingMarkers: BoardMarker[] = (session.botMarch?.playback ?? []).map(({ id, faction, kind, path, durationMs }) => ({
-    id: `observed-march-${id}`, point: path[path.length - 1], previousPoint: path[0], movementPath: path, observedMarchMs: durationMs,
-    faction, kind, color: factionColor(faction), label: kind === "army" ? "Army marching" : "Fleet sailing",
-  }));
-  const records = visibility.filter((entry) => !entry.visible && entry.kind !== "garrison" && !hiddenMarches.has(entry.id));
-  const monumentMarkers: BoardMarker[] = monuments.map(({ id, point, report, round }) => {
-    const winner = report.winner === null ? null : report[report.winner];
-    const place = chronicleBattleLocation(report, realm.player, round).label;
-    const factions = translate(`${factionName(report.attacker)} against ${factionName(report.defender)}`);
-    return {
-      id, point, label: `Memorial · round ${round}`, kind: "battle-monument", monumentAtSea: report.kind === "naval",
-      color: factionColor(winner), selected: overlay?.kind === "battle-monument" && overlay.id === id,
-      tooltip: [translate(place), translate(`Round ${round}`), factions,
-        translate(report.winner === null ? "Draw" : `Winner · ${factionName(winner)}`)].join("\n"),
-    };
-  });
-  const markers: BoardMarker[] = [...cityMarkers, ...groupMarkers, ...marchingMarkers,
-    ...monumentMarkers,
-    ...agents.filter(({ armyId, transit, detainedBy }) => !armyId && !transit && detainedBy === undefined)
-      .map((agent): BoardMarker => ({ id: agent.id, point: agent.position, kind: "agent", sign: agentSigns[agent.kind],
-        label: REALM_AGENT_RULES[agent.kind].name, color: agent.faction === realm.player ? "#D5B8FF" : factionColor(agent.faction),
-        selected: focusedAgent?.id === agent.id })),
-    ...records.map((record): BoardMarker => ({ id: `echo-${record.id}`, point: record.position, label: `Trail · round ${record.round}`, kind: "landmark", color: "#AEB5A4" })),
-    { id: "willow-bridge", point: willowBridge, label: "Willow Bridge", kind: "landmark", color: "#E2C283" },
-    { id: "willow-ford", point: willowFord, label: "Ford", kind: "landmark", color: "#8DBCB2" },
-  ];
 
   const activeOverlay = match || incident || occupation || realmDiplomacyActor(realm) === realm.player
     ? null : overlay;
@@ -504,8 +424,6 @@ export function RealmView({ realm, session, settings, toggle, onTraining, traini
   const lastSaved = session.save.time ? new Date(session.save.time).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : "";
   const saveLabel = session.save.error ? (lastSaved ? `Saved to ${lastSaved}` : "Save error") : session.save.time ? "Saved" : "Saving…";
 
-  const treasury = activeOverlay?.kind === "ledger"
-    ? incomeView === "previous" ? player.ledger : forecastRealmIncome(realm, realm.player) : null;
   const focusedHero = activeOverlay?.kind === "hero" ? realm.heroes.heroes.find(({ id }) => id === activeOverlay.id) : undefined;
   const serviceCity = activeOverlay?.kind === "service" ? realm.cities.find(({ id }) => id === activeOverlay.id) : undefined;
   const roster = activeOverlay?.kind === "roster" ? groupList.find(({ id }) => id === activeOverlay.id) : undefined;
@@ -892,65 +810,10 @@ export function RealmView({ realm, session, settings, toggle, onTraining, traini
       }}><span>End turn</span><Icon name="arrow" /></Button>
     </footer>
 
-    {match && location && !combat && !approachingBattle && (match.kind === "land" && match.playerReliefSide
-      ? <Dialog title={"Help ally?"} blocked>
-        <p><Crest id={battleFaction(location.playerSide, location)} /> {factionName(battleFaction(location.playerSide, location))} · {location.label}</p>
-        <Forecast weather={match.battle.weather} naval={false} />
-        <p>AI will command. Participating armies spend their remaining movement and may suffer losses.</p>
-        {friendlyBattleWaves(match.battle, location).filter(({ faction }) => faction === realm.player).map((wave) =>
-          <ReliefBriefingRow key={wave.armyId} wave={wave} location={location} from={match.point} />)}
-        {session.notice && <p role="status">{session.notice}</p>}
-        <div className="action-stack">
-          <Button primary onClick={() => openBattle("auto")}>Send help <Icon name="flag" /></Button>
-          <Button onClick={() => session.send({ type: "answer-battle", choice: "decline-relief" })}>Stay put</Button>
-        </div>
-      </Dialog> : <Dialog title={location.label} blocked>
-      <p><Crest id={location.attacker} /> {factionName(location.attacker)} · <Crest id={location.defender} /> {factionName(location.defender)}</p>
-      <Forecast weather={match.kind === "naval" ? match.spec.weather : match.battle.weather} naval={match.kind === "naval"} />
-      <p>{match.kind === "naval" ? "Hold the advantage in the circle for 20 seconds or disable the enemy fleet."
-        : match.mode === "assault" ? match.battle.siege?.walls?.length
-          ? location.playerSide === "attacker"
-            ? "Tap gates to strike, or select infantry and tap a wall to deploy a ladder. Nearby engineers double the speed. Hold the square for 10 seconds."
-            : match.battle.siege.wallPositions.length
-              ? "Select infantry and tap the wall. Infantry delay climbers, while archers gain range from elevation. Defend the citadel square."
-              : "Defend the gates and hold the citadel square."
-          : match.battle.siege?.entries.some(({ kind }) => kind === "ladder")
-          ? location.playerSide === "attacker" ? "Choose gates or ladders. After the breach, hold the citadel square for 10 seconds."
-            : "Infantry can man wall posts. Tap a post marker and defend the citadel square."
-          : match.battle.settlement
-          ? location.playerSide === "attacker" ? "Break the gates and hold the citadel area for 10 seconds."
-            : "Defend the gates and citadel area."
-          : "Gates separate the courtyard from the field. Once inside, hold the courtyard for 10 seconds."
-          : match.mode === "sortie" ? "Sortie. A garrison victory lifts the siege. Surviving defenders return to the city."
-          : "The side with combat-ready units holds the field."}</p>
-      {match.kind === "land" && friendlyBattleWaves(match.battle, location).map((wave) =>
-        <ReliefBriefingRow key={wave.armyId} wave={wave} location={location} from={match.point} />)}
-      {session.notice && <p role="status">{session.notice}</p>}
-      <div className="action-stack">
-        <div className="realm-segments">
-          <Button primary onClick={() => openBattle("manual")}>Manual battle <Icon name="sword" /></Button>
-          <Button onClick={() => openBattle("auto")}>Auto-resolve</Button>
-        </div>
-        {match.kind === "land" && match.mode === "assault" && match.attackerFaction === realm.player && <div className="realm-segments">
-          <Button onClick={() => session.send({ type: "reconsider-assault", choice: "siege" })}>
-            {realm.armies.find(({ id }) => id === match.attackerId)?.siegeCityId ? "Continue siege" : "Begin siege"}
-          </Button>
-          <Button onClick={() => session.send({ type: "reconsider-assault", choice: "withdraw" })}>Retreat</Button>
-        </div>}
-        {match.reliefPortId && match.attackerFaction === realm.player && <Button
-          onClick={() => session.send({ type: "answer-battle", choice: "retreat" })}>Retreat from port</Button>}
-        {match.defenderFaction === realm.player && match.canRetreat.length > 1 && <label className="retreat-picker">
-          Withdrawal direction
-          <select value={retreatIndex} onChange={(event) => setRetreatChoice({ battle: match.id, index: Number(event.target.value) })}>
-            {match.canRetreat.map((point, index) => <option key={index} value={index}>{retreatHeading(match.defenderPosition, point)}{index === 0 ? " · default" : ""}</option>)}
-          </select>
-        </label>}
-        {match.defenderFaction === realm.player && <Button disabled={!match.canRetreat.length}
-          title={match.canRetreat.length ? "Withdraw 24 steps" : "Route closed or right already used"}
-          onClick={() => session.send({ type: "answer-battle", choice: "retreat", target: match.canRetreat[retreatIndex] ?? match.canRetreat[0] })}>Withdraw</Button>}
-        {match.defenderFaction === realm.player && !match.canRetreat.length && <small>Route closed or withdrawal right already used.</small>}
-      </div>
-    </Dialog>)}
+    {match && location && !combat && !approachingBattle &&
+      <CampaignBattleDecision match={match} location={location} realm={realm} notice={session.notice}
+        openBattle={openBattle} send={session.send} retreatIndex={retreatIndex}
+        onRetreatIndex={(index) => setRetreatChoice({ battle: match.id, index })} />}
 
     {!incident && realm.campaignStart && !realm.campaignStart.briefingRead && realm.round === 1 && canAct && !match && !realm.report
       && <CampaignOpening start={realm.campaignStart} diplomacy={realm.diplomacy} player={realm.player}
@@ -989,7 +852,7 @@ export function RealmView({ realm, session, settings, toggle, onTraining, traini
     </Dialog>}
 
     {replayOpen && lastBattle && <BattleReplay opening={lastBattle.opening} ending={lastBattle.ending}
-      location={locationFor(lastBattle.encounter, realm.player)} onClose={() => setReplayOpen(false)} reducedMotion={settings.reducedMotion} />}
+      location={campaignCombatLocation(lastBattle.encounter, realm.player)} onClose={() => setReplayOpen(false)} reducedMotion={settings.reducedMotion} />}
 
     {realm.phase === "finished" && !realm.report && <Dialog title={realm.winner === realm.player ? "Imperial capital held" : "Campaign ended"} blocked>
       <p>{victor ? `${factionName(victor.id)} won in round ${realm.round}.` : "Your realm lost its last territory."}</p>
@@ -1040,39 +903,8 @@ export function RealmView({ realm, session, settings, toggle, onTraining, traini
       <div className="setup-row"><Button onClick={() => setOverlay(null)}>To map</Button><Button primary onClick={() => { send({ type: "end-turn" }); setOverlay(null); }}>End turn</Button></div>
     </Dialog>}
     {activeOverlay?.kind === "taxes" && <TaxPolicy realm={realm} session={session} initialCityId={activeOverlay.cityId} close={() => setOverlay(null)} />}
-    {activeOverlay?.kind === "ledger" && treasury && <Dialog title={"Treasury"} onClose={() => setOverlay(null)}>
-      {!realm.tutorial && <Button onClick={() => setOverlay({ kind: "taxes" })}><Icon name="coin" /> Taxes</Button>}
-      <div className="realm-segments">
-        <Button aria-pressed={incomeView === "forecast"} onClick={() => setIncomeView("forecast")}>Next turn</Button>
-        <Button disabled={!player.ledger} aria-pressed={incomeView === "previous"} onClick={() => setIncomeView("previous")}>Last ledger</Button>
-      </div>
-      <p>{incomeView === "forecast" ? "Next payment under current conditions." : `Payment for round ${treasury.round ?? realm.round}.`}</p>
-      <dl className="realm-data">
-        <div><dt>City income</dt><dd>+{treasury.gold - (treasury.levelIncome ?? 0)}</dd></div>
-        {!!treasury.levelIncome && <div><dt>City growth</dt><dd>+{treasury.levelIncome}</dd></div>}
-        {!!treasury.supportGold && <div><dt>Support for small realms</dt><dd>{`+${treasury.supportGold} gold · +${treasury.supportReserves ?? 0} res.`}</dd></div>}
-        <div><dt>Voyages</dt><dd>+{treasury.portIncome}</dd></div>
-        <div><dt>Trade agreement</dt><dd>+{treasury.treatyIncome}</dd></div><div><dt>Army upkeep</dt><dd>−{treasury.landUpkeep}</dd></div>
-        {!!treasury.tributePaid && <div><dt>Treaty payments</dt><dd>−{treasury.tributePaid}</dd></div>}
-        <div><dt>Fleet upkeep</dt><dd>−{treasury.fleetUpkeep}</dd></div><div><dt>Gold</dt><dd>{treasury.net >= 0 ? "+" : ""}{treasury.net}</dd></div>
-        <div><dt>Reserves</dt><dd>+{treasury.reserves}</dd></div>
-      </dl>
-      {!realm.tutorial && <dl className="realm-data" aria-label={"Stockpiles and production"}>
-        {provinceCommodities.map((commodity) => <div key={commodity}>
-          <dt>{commodityNames[commodity]}</dt>
-          <dd>{provinceStock(player)[commodity]}{treasury.production ? `  · +${treasury.production[commodity]} per turn` : ""}</dd>
-        </div>)}
-        {!!treasury.foodUse && <div><dt>City food consumption</dt><dd>−{treasury.foodUse}</dd></div>}
-        {!!treasury.foodTributePaid && <div><dt>Contract deliveries</dt><dd>−{treasury.foodTributePaid} units</dd></div>}
-        {provinceCommodities.map((kind) => !!treasury.materialTributePaid?.[kind] && <div key={kind}>
-          <dt>Contract deliveries · {commodityNames[kind]}</dt><dd>−{treasury.materialTributePaid[kind]} units</dd>
-        </div>)}
-        {!!treasury.foodShortage && <div><dt>Food shortage</dt><dd>{treasury.foodShortage}</dd></div>}
-      </dl>}
-      {incomeView === "previous" && treasury.voyages?.map((voyage) => <p key={voyage.portId}>
-        {provinceName(voyage.portId)} · {voyage.income ? `+${voyage.income} gold` : "Voyage unpaid"}
-      </p>)}
-    </Dialog>}
+    {activeOverlay?.kind === "ledger" && <CampaignTreasury realm={realm} player={player} incomeView={incomeView}
+      onIncomeView={setIncomeView} onTaxes={() => setOverlay({ kind: "taxes" })} onClose={() => setOverlay(null)} />}
     {activeOverlay?.kind === "victory" && <Dialog title={"Imperial capital"} onClose={() => setOverlay(null)} compact>
       <p>{`Hold the palace and at least ${realmVictoryProvinces} provinces, including the capital, for ${realmVictoryRounds} full rounds in a row.`}</p>
       <Button onClick={() => {

@@ -1,18 +1,13 @@
 import { CombatWeather } from "./BattleWeather";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  atlas, battleArcherInMelee, battleDeploymentZone, battleDurationTicks, battleLadderQuote, battleUnitAttackRange, battleUnitCanAct, battleUnitCanChangeSpacing,
-  battleUnitCanReceiveOrders, battleUnitCanRemount, battleUnitCanUseWedge, battleUnitCombatKind, battleUnitElevation, battleUnitFigureLimit, battleUnitFormation, battleUnitIsMounted,
-  battleUnitFootCohort, battleUnitMountedFigures,
-  battleUnitMeleeOpponent, battleUnitPace, battleUnitSpacing, battleUnitVisibleTo, battleWeaponStructureRange, BATTLE_CONSTRUCTIONS,
-  BATTLE_ENGINEER_SUPPLIES, BATTLE_TICK_MS, COURTYARD_RADIUS, deploymentZoneFits, isBattleConfigurationOrder, LAND_UNITS,
-  landUnitCanAttackWallSection, landUnitCanClimb, landUnitCanDismount,
-  navalBattleDurationTicks, navalDeploymentZone, NAVAL_SHIPS, settlementWallMaterial, settlementWallNames, siegeWeaponProfile, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
+  battleDeploymentZone, battleDurationTicks, battleLadderQuote, battleUnitAttackRange,
+  battleUnitCanReceiveOrders, battleUnitCombatKind, battleUnitElevation, battleUnitFootCohort, battleWeaponStructureRange,
+  BATTLE_CONSTRUCTIONS, BATTLE_ENGINEER_SUPPLIES, BATTLE_TICK_MS, deploymentZoneFits,
+  landUnitCanAttackWallSection, landUnitCanClimb, navalBattleDurationTicks, navalDeploymentZone,
+  siegeWeaponProfile, tacticalSettlementTerrain, tacticalToWorld, worldToTactical,
 } from "@crownmere/simulation";
-import type {
-  battleConstructionQuote, BattleConfigurationOrder, BattleOrder, BattleReinforcement, BattleSide, BattleSpec, BattleState, BattleUnit, BattleWindow,
-  BattleTerrain, NavalBattleState, NavalOrder, Point, RealmCityDamage, SettlementPlan,
-} from "@crownmere/simulation";
+import type { battleConstructionQuote, BattleConfigurationOrder, BattleOrder, BattleUnit, NavalOrder, Point } from "@crownmere/simulation";
 import { Icon } from "../icons";
 import { translateContext } from "../locales/messages";
 import { UnitPortrait } from "./UnitPortrait";
@@ -21,7 +16,7 @@ import type { BoardDeploymentZone, BoardMarker, BoardSelection } from "../view/B
 import { Button, Crest, Dialog, factionColor, factionName } from "./ui";
 import { landUnitRole } from "./landUnitRoles";
 import { unitExperienceLabel } from "./unitExperienceLabel";
-import { battleSiegeSites, battleTowerSites, battleUnitWallView, battleWallSectionSites, canDefendWall, nearestBattleWallPosts, nearestSiegeWallSection,
+import { battleSiegeSites, battleTowerSites, battleWallSectionSites, canDefendWall, nearestBattleWallPosts, nearestSiegeWallSection,
   siegeActionFor, siegeDamageNotice, siegeMarkerId, siegeSiteMarkers, wallRepulseNotice } from "./battleSiege";
 import type { SiegeSite, WallPost } from "./battleSiege";
 import { battleMountMarkers } from "./battleMountMarkers";
@@ -29,285 +24,21 @@ import { splitMountedMarkers } from "./battleMountedMarkers";
 import { cue } from "./audio";
 import { ManualSaveAction } from "./ManualSaveAction";
 
-export type Combat =
-  | { kind: "land"; state: BattleState; stage: "deployment" | "active"; auto: boolean }
-  | { kind: "naval"; state: NavalBattleState; stage: "deployment" | "active"; auto: boolean };
+import { alliedBattleAnnotations, BattleReinforcements } from "./BattleReinforcements";
+import { battleSettlementMarkers, battleStructureMarkers } from "./battle-board-markers";
+import { combatUnits, pendingCombatAction, recentMoraleNotice, remainingTime } from "./combat-view-model";
+import type { Combat, CombatLocation } from "./combat-view-model";
+
+export { alliedBattleAnnotations, BattleReinforcements, friendlyBattleWaves } from "./BattleReinforcements";
+export { battleSettlementMarkers, battleStructureMarkers } from "./battle-board-markers";
+export { battleFaction, remainingTime } from "./combat-view-model";
+export type { Combat, CombatLocation } from "./combat-view-model";
 
 type Construction = Extract<BattleOrder, { type: "build" }>["structure"];
 type SiegeTarget = { id: string; kind: "wall" | "tower"; preview?: boolean };
 const constructionTools = ["stakes", "earthwork"] as const;
 const formationNames = { line: "Line", column: "Column", wedge: "Wedge" } as const;
 const wedgeDescription = "A wedge deals 20% more damage on the first hit after charging across open ground. It turns more slowly and takes 15% more damage from arrows. A head-on charge against prepared spearmen gains no bonus.";
-type UnitView = {
-  id: string;
-  type: string;
-  label: string;
-  side: BattleSide;
-  faction: number | null;
-  allied?: boolean;
-  point: Point;
-  strength: number;
-  morale?: number;
-  battles?: number;
-  canAct: boolean;
-  figures?: number;
-  commander?: string;
-  routed?: boolean;
-  heading?: number;
-  moving?: boolean;
-  yieldingTo?: string;
-  path?: readonly Point[];
-  shipWeight?: number;
-  shipTask?: string;
-  cover?: "forest" | "ambush";
-  cavalry?: boolean;
-  canUseWedge?: boolean;
-  formation?: BattleUnit["formation"];
-  pace?: BattleUnit["pace"];
-  spacing?: BattleUnit["spacing"];
-  canChangeSpacing?: boolean;
-  hasMount?: boolean;
-  canRemount?: boolean;
-  riders?: number;
-  onFoot?: number;
-  availableMounts?: number;
-  fatigue?: number;
-  dismounted?: boolean;
-  closeCombat?: boolean;
-  meleeTargetId?: string;
-  wall?: ReturnType<typeof battleUnitWallView>;
-};
-
-export interface CombatLocation {
-  field: BattleWindow;
-  label: string;
-  attacker: number | null;
-  defender: number | null;
-  playerSide: BattleSide;
-  playerFaction?: number;
-  reliefOnly?: boolean;
-  gate?: { point: Point };
-}
-
-
-export function remainingTime(tick: number) {
-  const seconds = Math.max(0, Math.ceil(tick * BATTLE_TICK_MS / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-export function battleFaction(side: BattleSide, location: CombatLocation): number | null {
-  return side === "attacker" ? location.attacker : location.defender;
-}
-
-export function friendlyBattleWaves(spec: BattleSpec, location: CombatLocation): readonly BattleReinforcement[] {
-  return spec.reinforcements?.filter((wave) => wave.side === location.playerSide && wave.units.length > 0) ?? [];
-}
-
-function reliefName(wave: BattleReinforcement, location: CombatLocation): string {
-  if (location.reliefOnly && wave.faction === location.playerFaction) return "Your reinforcements";
-  return wave.allied ? `${factionName(wave.faction ?? battleFaction(wave.side, location))} · Allies` : wave.name;
-}
-
-const recentArrivalTicks = 120;
-
-function reliefAt(state: BattleState, location: CombatLocation) {
-  return friendlyBattleWaves(state.spec, location).flatMap((wave) => {
-    if (state.unavailableReinforcements?.includes(wave.armyId)) return [];
-    const units = state.units.filter((unit) => unit.reinforcementArmyId === wave.armyId);
-    const arrived = Boolean(units.length || state.arrivedReinforcements?.includes(wave.armyId));
-    const arrival = arrived ? state.logs.find((event) => event.type === "reinforcement-arrived" && event.armyId === wave.armyId) : undefined;
-    const active = units.filter(({ strength }) => strength > 0);
-    const recent = Boolean(arrival && state.tick - arrival.tick < recentArrivalTicks);
-    if (arrived && !recent && !(wave.allied && active.length)) return [];
-    return [{ wave, active, arrived, recent, arrivalTick: arrival?.tick ?? wave.arrivalTick }];
-  });
-}
-
-export function alliedBattleAnnotations(state: BattleState, location: CombatLocation, land: Parameters<typeof battleUnitWallView>[2]): BoardMarker[] {
-  return reliefAt(state, location).flatMap(({ wave, active, arrived }) => {
-    const unit = active.find(({ commander }) => commander) ?? active[0];
-    if (!wave.allied || !arrived || !unit) return [];
-    const faction = unit.faction ?? wave.faction ?? battleFaction(wave.side, location);
-    return [{ id: `allied/${wave.armyId}`, kind: "landmark", point: tacticalToWorld(unit.position, location.field),
-      faction, color: factionColor(faction), annotation: true, prominent: true,
-      label: `${reliefName(wave, location)} · AI`, elevation: battleUnitWallView(state, unit, land)?.elevation }];
-  });
-}
-
-export function BattleReinforcements({ state, location, onFocus }: {
-  state: BattleState; location: CombatLocation; onFocus: (point: Point, units: readonly BattleUnit[]) => void;
-}) {
-  const [roster, setRoster] = useState<string>();
-  const relief = reliefAt(state, location);
-  const latest = relief.filter(({ recent }) => recent).sort((a, b) => b.arrivalTick - a.arrivalTick)[0];
-  if (!relief.length) return null;
-  return <div className="combat-relief-stack" role="group" aria-label={"Reinforcements"}>
-    {latest && <span className="combat-relief-announcement" role="status">{latest.wave.allied ? "Allies have arrived" : "Reinforcements have arrived"} · {latest.wave.name}</span>}
-    {relief.map(({ wave, active, arrived, arrivalTick }) => {
-      const faction = wave.faction ?? battleFaction(wave.side, location);
-      const secondsLeft = Math.ceil((wave.arrivalTick - state.tick) * BATTLE_TICK_MS / 1000);
-      const arrival = arrived ? `Arrived · ${remainingTime(arrivalTick)}` : secondsLeft > 0 ? `In ${secondsLeft} s` : "Approaching";
-      const showRoster = wave.allied && active.length > 0;
-      return <div className="combat-relief-group" data-allied={wave.allied || undefined} key={wave.armyId}>
-        <button type="button" className="combat-objective combat-relief" data-allied={wave.allied || undefined}
-          aria-label={`Camera: ${reliefName(wave, location)}${wave.allied ? ` · ${wave.name}` : ""}`}
-          onClick={() => onFocus(active[0]?.position ?? wave.units[0].position, active)}>
-          {wave.allied ? <Crest id={faction} /> : <Icon name="flag" />}
-          <span><b>{reliefName(wave, location)}</b>
-            <small>{arrival}{wave.allied ? " · AI" : ` · ${active.length || wave.units.length} units`}</small></span>
-        </button>
-        {showRoster && <button type="button" className="combat-relief-roster-toggle" aria-label={`Allied forces: ${wave.name}`}
-          title={"Allied forces"} aria-expanded={roster === wave.armyId}
-          onClick={() => setRoster((current) => current === wave.armyId ? undefined : wave.armyId)}>{active.length}</button>}
-        {showRoster && roster === wave.armyId && <ul className="combat-relief-roster" aria-label={`Allied units: ${wave.name}`}>
-          {active.map((unit) => <li key={unit.id}>
-            <UnitPortrait kind={unit.kind} faction={unit.faction ?? faction} commander={unit.commander?.name} />
-            <span><b>{unit.commander ? `Bodyguard · ${unit.commander.name}` : LAND_UNITS[unit.kind].name}</b>
-              <small>{unit.routed ? "Routing" : `Strength ${unit.strength}%`} · AI</small></span>
-          </li>)}
-        </ul>}
-      </div>;
-    })}
-  </div>;
-}
-
-export function battleStructureMarkers(state: BattleState, location: CombatLocation): BoardMarker[] {
-  const structures = (state.structures ?? []).map<BoardMarker>(({ id, kind, side, position, facing, radius }) => {
-    const point = tacticalToWorld(position, location.field);
-    const edge = tacticalToWorld([position[0] + radius, position[1]], location.field);
-    const diameter = 2 * Math.abs(edge[0] - point[0]);
-    const faction = battleFaction(side, location);
-    return { id: `fortification/${id}`, point, kind: "structure", structure: kind, structureWidth: diameter,
-      structureDepth: diameter, heading: Math.atan2(facing[0], -facing[1]), faction, color: factionColor(faction) };
-  });
-  for (const { id, entry, progress, required } of state.ladders ?? []) {
-    const point = tacticalToWorld(entry.outside, location.field);
-    const top = tacticalToWorld(entry.position, location.field);
-    const height = (entry.elevation ?? 3) + 0.42;
-    structures.push({ id: `timber/${id}`, point, kind: "structure", structure: "ladder",
-      ladder: { top, exit: tacticalToWorld(entry.inside, location.field), height, progress: progress / required }, color: "#b7834e",
-      structureDepth: Math.hypot(top[0] - point[0], top[1] - point[1], height),
-      heading: Math.atan2(top[0] - point[0], point[1] - top[1]) });
-  }
-  return structures;
-}
-
-export function battleSettlementMarkers(settlement?: SettlementPlan, breached = false, damage?: RealmCityDamage): BoardMarker[] {
-  if (!settlement) return [];
-  const { buildings, citadel, cityId, districts, level } = settlement;
-  const damaged = (site: keyof RealmCityDamage) => damage?.[site] ? " · damaged" : "";
-  const annotations: BoardMarker[] = [{ id: `${cityId}/citadel`, kind: "landmark", point: citadel.origin,
-    label: `Citadel · lvl. ${level}${damage?.keep ? " · damaged" : ""}`,
-    color: damage?.keep ? "#e6a180" : "#dcb472", annotation: true, prominent: true, labelAnchor: "above", elevation: buildings.find(({ kind }) => kind === "hall")?.height },
-  ...districts.map(({ kind, name, center }): BoardMarker => ({ id: `${cityId}/${kind}`, kind: "landmark", point: center,
-    label: damage?.[kind] ? `${name} · damaged` : name, color: damage?.[kind] ? "#e6a180" : "#a88761", annotation: true }))];
-  if (settlement.fortifications?.rank) {
-    const { rank, layers } = settlement.fortifications;
-    const material = layers?.find(({ id }) => id === "outer")?.material ?? settlementWallMaterial(cityId, level, rank, "outer");
-    annotations.push({ id: `${cityId}/perimeter`, kind: "landmark", point: settlement.fortifications.label,
-      label: `${settlementWallNames[material]} · level ${rank}${damage?.walls ? " · damage" : ""}`,
-      color: damage?.walls ? "#e6a180" : "#c6a378", annotation: true });
-  }
-  const { port, unique } = settlement;
-  if (port) annotations.push({ id: `${cityId}/port`, kind: "landmark", point: port.center,
-    label: `${port.condition < 45 ? "Port closed" : ["", "Pier", "Port", "Harbor"][port.level]} · level ${port.level}${damage?.port ? " · damage" : ""}`,
-    color: damage?.port ? "#e6a180" : "#77beba", annotation: true });
-  if (unique?.center && unique.level) annotations.push({ id: `${cityId}/unique`, kind: "landmark", point: unique.center,
-    label: `${unique.name} · level ${unique.level}${damage?.unique ? " · damage" : ""}`,
-    color: damage?.unique ? "#e6a180" : "#ecac55", annotation: true });
-  const market = settlement.markets?.at(0);
-  const stall = !market && buildings.find(({ kind }) => kind === "market");
-  if (market) {
-    annotations.push({ id: `${cityId}/market`, kind: "landmark", point: market.center,
-      label: `Market · lvl. ${settlement.marketLevel ?? 1}${damaged("market")}`,
-      color: damage?.market ? "#e6a180" : "#a88761", annotation: true });
-  } else if (stall) {
-    const [a, , b] = stall.footprint;
-    annotations.push({ id: `${cityId}/market`, kind: "landmark", point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-      label: "Market", color: "#a88761", annotation: true });
-  }
-  if (breached) annotations.push({ id: `${cityId}/objective`, kind: "landmark", point: settlement.objective,
-    label: "Capture point", labelAnchor: "center", color: "#F0CB83", radius: COURTYARD_RADIUS / atlas.coordinates.tacticalUnitsPerStep });
-  return annotations;
-}
-
-function pendingAction(state: BattleState, id: string) {
-  return state.pending.find(({ unitId, order }) => unitId === id && !isBattleConfigurationOrder(order));
-}
-
-function unitList(combat: Combat, location: CombatLocation, terrain: BattleTerrain): UnitView[] {
-  if (combat.kind === "land") {
-    const mountsByUnit = new Map<string, number>();
-    for (const { unitId, count } of combat.state.looseMounts ?? []) {
-      mountsByUnit.set(unitId, (mountsByUnit.get(unitId) ?? 0) + count);
-    }
-    return combat.state.units.filter((unit) => battleUnitVisibleTo(combat.state, unit, location.playerSide, terrain)).map((unit) => {
-      let formation = battleUnitFormation(unit);
-      let pace = battleUnitPace(unit);
-      let spacing = battleUnitSpacing(unit);
-      let dismounted = unit.dismounted;
-      for (const { unitId, order } of combat.state.pending) {
-        if (unitId !== unit.id) continue;
-        if (order.type === "formation") formation = order.formation;
-        if (order.type === "pace") pace = order.pace;
-        if (order.type === "spacing") spacing = order.spacing;
-        if (order.type === "dismount") dismounted = true;
-        if (order.type === "remount") dismounted = undefined;
-      }
-      const currentStance = dismounted === unit.dismounted ? unit : { ...unit, dismounted };
-      const canChangeSpacing = battleUnitCanChangeSpacing(currentStance);
-      const hasMount = landUnitCanDismount(unit.kind);
-      const figures = battleUnitFigureLimit(unit);
-      const riders = hasMount ? battleUnitMountedFigures(unit) : 0;
-      const onFoot = hasMount ? Math.ceil(figures * unit.strength / 100) - riders : undefined;
-      return {
-        id: unit.id, type: unit.kind,
-        label: unit.commander ? "Bodyguard" : unit.kind === "L" ? "Swordsmen" : unit.kind === "H" ? "Heavy swordsmen" : LAND_UNITS[unit.kind].name,
-        side: unit.side, faction: unit.faction ?? battleFaction(unit.side, location), allied: unit.allied,
-        point: unit.position, strength: unit.strength, morale: unit.morale,
-        battles: unit.commander ? undefined : unit.battles ?? 0,
-        canAct: unit.side === location.playerSide ? battleUnitCanReceiveOrders(unit) : battleUnitCanAct(unit),
-        figures, commander: unit.commander?.name, routed: unit.routed,
-        cavalry: battleUnitIsMounted(currentStance), canUseWedge: battleUnitCanUseWedge(currentStance),
-        hasMount, canChangeSpacing,
-        canRemount: !!(dismounted && !unit.dismounted) || (!!onFoot && battleUnitCanRemount(combat.state, unit, terrain)),
-        riders: hasMount ? riders : undefined, onFoot,
-        availableMounts: mountsByUnit.get(unit.id),
-        formation, pace, spacing: canChangeSpacing ? spacing : "close", fatigue: unit.fatigue, dismounted: unit.dismounted,
-        closeCombat: combat.state.tick > 0 && battleArcherInMelee(combat.state, unit, terrain),
-        meleeTargetId: combat.state.tick > 0 ? battleUnitMeleeOpponent(combat.state, unit, terrain) : undefined,
-        wall: battleUnitWallView(combat.state, unit, terrain),
-        path: pendingAction(combat.state, unit.id)?.path ?? unit.path,
-        moving: unit.destination !== null, heading: Math.atan2(unit.facing[0], -unit.facing[1]),
-        yieldingTo: unit.trafficYield?.forUnitId,
-        cover: unit.ambushReady ? "ambush" : terrain.forestAt?.(unit.position) ? "forest" : undefined,
-      };
-    });
-  }
-  return combat.state.ships.map((ship) => ({
-    id: ship.id, type: ship.kind, label: NAVAL_SHIPS[ship.kind].name, side: ship.side, faction: battleFaction(ship.side, location),
-    point: ship.position, strength: ship.condition, canAct: ship.condition > 0,
-    moving: ship.destination !== null, path: ship.path, heading: Math.atan2(ship.facing[0], -ship.facing[1]),
-    shipWeight: NAVAL_SHIPS[ship.kind].weight,
-    shipTask: { hold: "Hold position", move: "Move", contest: "Contest", circle: "Hold the circle" }[ship.order.type],
-  }));
-}
-
-function recentMoraleNotice(combat: Combat, friendly: UnitView[]) {
-  if (combat.kind !== "land" || !combat.state.spec.moraleRules) return;
-  const { logs, tick } = combat.state;
-  for (let index = logs.length - 1; index >= 0; index--) {
-    const event = logs[index];
-    if (tick - event.tick > 70) return;
-    if (event.type !== "rout" && event.type !== "morale-shock") continue;
-    const affected = friendly.find(({ id }) => id === event.unitId);
-    if (!affected) continue;
-    if (event.type === "rout") return `Unit “${affected.label}” is routing.`;
-    return friendly.some(({ id, commander }) => commander && event.sources.includes(id))
-      ? "The commander's loss shook morale." : "The loss of a nearby unit shook morale.";
-  }
-}
-
 export interface CombatControls {
   playing: boolean;
   speed: 1 | 2;
@@ -396,7 +127,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     const heightAt = land.elevationAt;
     return heightAt && ((point: Point) => heightAt(worldToTactical(point, field)));
   }, [land, field]);
-  const units = unitList(combat, location, land);
+  const units = combatUnits(combat, location, land);
   const friendly = units.filter((unit) => unit.side === location.playerSide && !unit.allied);
   const largeRoster = friendly.length > 10;
   const living = friendly.filter(({ canAct }) => canAct);
@@ -453,7 +184,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
   const towers = landBattle ? battleTowerSites(landBattle) : [];
   const siegeAttackers = !deploying && !ownDefender && (wallSections.length || towers.length)
     ? selectedLandUnits.filter(({ kind, commander }) => !commander && landUnitCanAttackWallSection(kind)) : [];
-  const activeSiegeOrder = landBattle && selectedLandUnits.map((unit) => pendingAction(landBattle, unit.id)?.order ?? unit.order)
+  const activeSiegeOrder = landBattle && selectedLandUnits.map((unit) => pendingCombatAction(landBattle, unit.id)?.order ?? unit.order)
     .find((order) => order.type === "wall-section" || order.type === "siege-tower");
   const aimed: SiegeTarget | undefined = siegeTarget ?? (activeSiegeOrder?.type === "wall-section" ? { kind: "wall", id: activeSiegeOrder.sectionId }
     : activeSiegeOrder?.type === "siege-tower" ? { kind: "tower", id: activeSiegeOrder.towerId } : undefined);
@@ -482,7 +213,7 @@ export function CombatView({ combat, location, controls, saveManual, notice, red
     const rail = cardRail.current;
     if (rail) rail.scrollBy({ left: direction * rail.clientWidth * .85, behavior: reducedMotion ? "instant" : "smooth" });
   }
-  const pendingEngineerAction = engineer && landBattle && pendingAction(landBattle, engineer.id);
+  const pendingEngineerAction = engineer && landBattle && pendingCombatAction(landBattle, engineer.id);
   const engineerOrder = pendingEngineerAction?.order ?? engineer?.order;
   const buildOrder = engineerOrder?.type === "build" ? engineerOrder : undefined;
   const construction = pendingEngineerAction && !buildOrder ? undefined : engineer?.construction;
